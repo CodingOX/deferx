@@ -22,6 +22,7 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 | Spring Boot | 3.0.x 起的 3.x，复用接入方的 Boot 依赖管理 |
 | 数据库 | V1 仅 MySQL 与 PostgreSQL；首批验收基线 MySQL 5.7.44 + InnoDB、PostgreSQL 15 |
 | Redis | 可选，显式启用；验证加速时使用 Redis 6.2 |
+| Maven 坐标 | `io.github.codingox`；模块 `deferx-core`、`deferx-spring-boot-autoconfigure`、`deferx-spring-boot-starter`；基础包名 `io.github.codingox.deferx` |
 | 模块划分 | `deferx-core`（稳定 API 与领域类型）、`deferx-spring-boot-autoconfigure`（自动配置、Worker、持久化与 SQL 方言）、`deferx-spring-boot-starter`（仅聚合依赖） |
 
 ## 目录结构

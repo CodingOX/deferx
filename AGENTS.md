@@ -19,7 +19,7 @@
 - **事件路由键**：`event_type` 必须来自显式稳定的 `@DeferXType` 名称，禁止用 Java 全限定类名作持久化路由键（ADR-0001/0011）。
 - **技术基线**：Java 17、Spring Boot 3.0.x 起的 3.x，三个 Maven 模块 `deferx-core` / `deferx-spring-boot-autoconfigure` / `deferx-spring-boot-starter`，统一 `maven.compiler.release=17`；不引入 Java 21 独有 API 或虚拟线程（ADR-0008）。
 - **Redis 可选且默认关闭**：只有显式 `deferx.redis.enabled=true` 才启用；配置错误启动失败，Redis 暂时离线不得阻断启动或 DB 调度；ZSET 与唤醒频道前缀按应用+环境隔离，无可靠前缀时启动失败，不用共享兜底值（ADR-0009/0013）。
-- **命名契约**（ADR-0016）：配置前缀 `deferx.*`、环境变量前缀 `DEFERX_`、表名 `deferx_task`、索引与约束 `uk_deferx_task_*` / `idx_deferx_task_*` / `ck_deferx_task_*`；公开配置 V1 仅 19 项（见 `docs/reviews/2026-12-23-v1-configuration.md`）。
+- **命名契约**（ADR-0016/0017）：Maven `groupId` `io.github.codingox`、基础包名 `io.github.codingox.deferx`；配置前缀 `deferx.*`、环境变量前缀 `DEFERX_`、表名 `deferx_task`、索引与约束 `uk_deferx_task_*` / `idx_deferx_task_*` / `ck_deferx_task_*`；公开配置 V1 仅 19 项（见 `docs/reviews/2026-12-23-v1-configuration.md`）。
 - **术语**：写作与命名使用 `GLOSSARY.md` 的定义，注意其 `_Avoid_` 条目（如避免把业务标识称作「任务 ID」「执行标识」）。
 
 ## 文档与 Git 约定
