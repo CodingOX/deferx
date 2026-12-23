@@ -19,18 +19,22 @@ JDK 17 的 [UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/ap
 
 ## 零字符处理（已确认）
 
-[PG 文本列不能存储零字符](https://www.postgresql.org/docs/15/datatype-character.html)。两库统一在执行 SQL 前拒绝含实际 `U+0000` 的业务标识和备注；检查完整备注后才按码点截断。失败摘要中将零字符转义为可打印文本，再按长度限制写入。JSON 字符串交给序列化器转义。空字符串仍是合法业务标识，字面文本 `\u0000` 不等于零字符。
+[PG 文本列不能存储零字符](https://www.postgresql.org/docs/15/datatype-character.html)。两库统一在执行 SQL 前拒绝含实际 `U+0000` 的业务标识和备注；检查完整备注后才按码点截断。JSON 字符串交给序列化器转义。空字符串仍是合法业务标识，字面文本 `\u0000` 不等于零字符。失败摘要见下一节。
+
+## 失败摘要（`last_error`）
+
+列类型仍为 `TEXT`，不新增列。落库以稳定原因分类为主（例如「租约过期」，不作为公开协议）；仅允许追加经白名单且脱敏的短技术摘要，不直接拼接原始异常消息、堆栈、载荷、业务标识、备注或凭据。写入前将实际 `U+0000` 转为字面 `\u0000`，再将完整摘要截断到最多 1000 个 Unicode 码点，不拆开 UTF-16 代理对。
 
 ## 写入与索引契约
 
-`event_type` 和 `active_key` 绑定 UTF-8 字节，不做归一化。`business_key` 存可读文本，`VARCHAR(512)` 按字符计，不能替代应用的 512 字节校验。无标识写两个 NULL；空串对应零长度字节而非 NULL。终态只清空 `active_key`，保留原文。时间均按 UTC 毫秒读写；`updated_at` 随每次变更更新，不靠会话时区或隐式默认值。
+`event_type` 和 `active_key` 绑定 UTF-8 字节，不做归一化。`business_key` 存可读文本，`VARCHAR(512)` 按字符计，不能替代应用的 512 字节校验。无标识写两个 NULL；空串对应零长度字节而非 NULL。终态只清空 `active_key`，保留原文。时间均按 UTC 毫秒绑定读写；`updated_at` 随每次变更更新，不靠会话时区或隐式默认值。计划时间入参窗口与对齐不在本文定义，见 [时间入参与持久化边界](../reviews/2026-12-23-java-api.md#时间入参与持久化边界)。
 
 | 索引 | 键列 | 用途 |
 | --- | --- | --- |
 | `uk_deferx_task_active` | `event_type, active_key` | 同类型活跃唯一与按键定位，两个索引列最多 576 字节 |
 | `idx_deferx_task_execute` | `status, execute_at, id` | 有界读取到期候选，按执行时间和 ID 排序 |
 | `idx_deferx_task_lease` | `status, lease_until, id` | 有界扫描过期领取 |
-| `idx_deferx_task_finished` | `finished_at, id` | 分批清理，同时校验终态及对应保留期 |
+| `idx_deferx_task_finished` | `status, finished_at, id` | 按终态、截止时间有界分批清理 |
 
 | 变更 | 必须满足 | 同一次变更写入 |
 | --- | --- | --- |
@@ -47,10 +51,17 @@ JDK 17 的 [UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/ap
 
 成功任务可用 `finished_at - scheduled_at` 统计计划到成功终态的时延，不等于监听耗时；`claimed_at` 在离开处理中清空，不能作为历史执行耗时来源。监听耗时按实际调用入口与退出采运行指标，不增加列。取消及最终失败分别统计，清理后无法从任务表追溯。
 
+## 终态清理契约
+
+- 清理独立于 Worker，见 [ADR-0015](../adr/0015-starter-switches-and-retention.md)。对成功、取消、最终失败按各自的保留期分别查询；配置为 `never` 的最终失败不发起候选查询或删除。
+- 每批使用 DB 当前时间减该状态保留期作为截止时间 `cutoff`。候选按 `status = ? AND finished_at < ?` 查询，`ORDER BY finished_at, id LIMIT ?`。删除仅作用于本批候选 ID，且重新核对相同的终态和同一截止时间；等于截止时间的不删，活跃任务不删。
+- 批大小和每轮工作量有内部上限。多个副本可发现同一候选，其他实例已删除的行允许影响零行，不是失败，也不补删范围外记录。索引按上述查询形态设计，扫描量和吞吐待两库实测。
+
 ## 验收清单（未执行）
 
 - 验证 UUIDv7 同毫秒批量生成、时钟回拨、多实例并发、任务重试 ID 稳定和两库字节序往返；比较 v4/v7 写入，不以 ID 顺序判定提交先后。
-- 验证含零字符的业务标识、超长备注在截断前被拒绝；错误摘要可正常记录，字面转义文本不被误拒绝。
-- 两库分别建空表，核对 19 列、主键和四个二级索引；验证字节边界、多字节字符、尾空格、空串、无键重复、终态释放及重新创建。验证清理后重启，新 ID 不会被旧句柄定位。
-- PG 仅针对活跃唯一索引用 `ON CONFLICT (event_type, active_key) DO NOTHING`；MySQL 只识别指定唯一索引重复，不用 `INSERT IGNORE`。真实 Spring 事务内验证冲突前后的业务写可一并提交、外层回滚不留任务，主键冲突、死锁和超时不能误报「已存在」。
+- 验证业务标识或完整备注含实际零字符时，写入前拒绝，字面 `\u0000` 不被误拒绝。失败摘要用含零字符、超长文字和补充平面字符的样本核对转义后的长度及无断裂代理对；含敏感原文的失败用例只保存分类或允许的脱敏摘要，失败状态仍能正常提交。
+- 两库分别建空表，核对 19 列、主键和四个二级索引（`idx_deferx_task_finished` 为 `status, finished_at, id`）；验证字节边界、多字节字符、尾空格、空串、无键重复、终态释放及重新创建。验证清理后重启，新 ID 不会被旧句柄定位。
+- PG 仅针对活跃唯一索引用 `ON CONFLICT (event_type, active_key) DO NOTHING`；MySQL 只识别指定唯一索引重复，不用 `INSERT IGNORE`。冲突分类、外层事务与验收归属 [活跃唯一冲突与事务](../reviews/2026-12-23-java-api.md#活跃唯一冲突与事务)。
 - 两 Worker 验证同批争抢、跨租约边界的锁等待、过期重领、迟到回写、最后一次领取崩溃、取消与改期竞争；核对纯 DB 与 Redis 降级两条路径。记录数据库和驱动实际版本，静态解析不能替代这些验收。
+- 清理（未执行）：混合三种终态与活跃/退避行时，只删各启用终态且 `finished_at <` 该状态 DB cutoff 的行；等于 cutoff 的行保留；`never` 即使更早积累的历史也跳过；删除复核不得误伤待执行或处理中。核对批上限与多副本并发可重复发现且幂等。双库对上述查询做 EXPLAIN，记录扫描量，不承诺性能。

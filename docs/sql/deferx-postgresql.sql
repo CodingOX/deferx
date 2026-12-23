@@ -57,4 +57,4 @@ CREATE TABLE deferx_task (
 
 CREATE INDEX idx_deferx_task_execute ON deferx_task (status, execute_at, id);
 CREATE INDEX idx_deferx_task_lease ON deferx_task (status, lease_until, id);
-CREATE INDEX idx_deferx_task_finished ON deferx_task (finished_at, id);
+CREATE INDEX idx_deferx_task_finished ON deferx_task (status, finished_at, id);

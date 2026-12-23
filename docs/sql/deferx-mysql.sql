@@ -29,5 +29,5 @@ CREATE TABLE deferx_task (
     UNIQUE KEY uk_deferx_task_active (event_type, active_key),
     KEY idx_deferx_task_execute (`status`, execute_at, id),
     KEY idx_deferx_task_lease (`status`, lease_until, id),
-    KEY idx_deferx_task_finished (finished_at, id)
+    KEY idx_deferx_task_finished (`status`, finished_at, id)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
