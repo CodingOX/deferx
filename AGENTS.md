@@ -3,7 +3,7 @@
 ## 仓库定位与真相源
 
 - DeferX 是 Spring Boot 延迟任务调度 Starter：DB 为任务真相源，Redis 为可选低延迟唤醒组件。
-- 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；Worker 实现与验收契约：`docs/specs/2026-12-23-deferx-v1-worker.md`；接口与配置评审：`docs/reviews/`；建表脚本：`docs/sql/`；V1 叙事总览：`docs/2026-12-22-v1-design.md`（不是可实现契约）。
+- 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；V1 整体实施及验收：`docs/specs/2026-12-23-deferx-v1.md`；Worker 实现与验收契约：`docs/specs/2026-12-23-deferx-v1-worker.md`；接口与配置评审：`docs/reviews/`；建表脚本：`docs/sql/`；V1 叙事总览：`docs/2026-12-22-v1-design.md`（不是可实现契约）。
 - 当前阶段：**设计与规格**。仓库内没有代码、`pom.xml` 或构建脚本，唯一可实现契约是 `docs/specs/` 与 ADR。
 
 ## 核心命令
