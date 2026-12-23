@@ -14,6 +14,9 @@ import java.sql.Connection;
  *
  * <p>直接读取仓库根目录 {@code docs/sql/} 下的权威 DDL 脚本并原样执行，
  * 严禁在 {@code src/test/resources} 中复制或改写方言副本。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class AuthoritativeDdlLoader {
 

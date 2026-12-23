@@ -20,6 +20,9 @@ import java.util.Map;
  *
  * <p>规则：禁止凭两个独立 {@code @Primary} Bean 猜测二者连接同一数据源；
  * 候选不唯一、非本地 JDBC 事务管理器或底层数据源不一致时，一律启动失败并列出候选 Bean 名称。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXJdbcResourceResolver {
 

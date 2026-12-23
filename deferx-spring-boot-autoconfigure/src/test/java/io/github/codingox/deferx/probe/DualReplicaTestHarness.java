@@ -21,6 +21,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>维护两个完全独立的 Spring 容器（replica-a、replica-b），各自拥有独立的
  * {@link HikariDataSource}、事务管理器与 {@link JdbcTemplate}；同时提供独立于
  * 两个副本的事务外观测连接池及基于 {@link System#nanoTime()} 的有序事件日志。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DualReplicaTestHarness implements AutoCloseable {
 

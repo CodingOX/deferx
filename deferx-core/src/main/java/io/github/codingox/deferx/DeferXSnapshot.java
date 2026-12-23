@@ -17,6 +17,9 @@ import java.util.UUID;
  * @param attempts    已消耗的执行尝试次数
  * @param maxAttempts 最大尝试次数
  * @param remark      可选任务备注
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public record DeferXSnapshot(
         UUID taskId,

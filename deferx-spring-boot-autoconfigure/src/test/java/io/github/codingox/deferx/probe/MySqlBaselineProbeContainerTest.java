@@ -39,6 +39,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * MySQL 5.7.44 / InnoDB 基础探针（仅验证环境、权威 DDL 与双副本夹具，不计 Worker/V1 验收）。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @Tag("container")
 @Timeout(60)

@@ -39,6 +39,9 @@ import static org.assertj.core.api.Assertions.fail;
 
 /**
  * autoconfigure 模块全局禁用分支零探测与启用缺 JDBC 对照测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 class DeferXDisabledModeAutoConfigurationTest {
 

@@ -5,6 +5,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 进程内事件注册表：维护事件类型名与事件类到监听元数据的双向唯一映射。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXEventRegistry {
 

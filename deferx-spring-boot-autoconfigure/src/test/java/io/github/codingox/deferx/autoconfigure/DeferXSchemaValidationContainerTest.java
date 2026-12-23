@@ -40,6 +40,9 @@ import static org.assertj.core.api.Assertions.fail;
 
 /**
  * 双库（MySQL 5.7.44 + PostgreSQL 15）缺表报错且不自动建表、加载权威 DDL 后正常装配测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @Tag("container")
 @Timeout(60)

@@ -5,6 +5,9 @@ import java.time.Duration;
 
 /**
  * 已校验并注册的单个延迟事件类型及其唯一监听入口元数据。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public record DeferXEventMetadata(
         String eventTypeName,

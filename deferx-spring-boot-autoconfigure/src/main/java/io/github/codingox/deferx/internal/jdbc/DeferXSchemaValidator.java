@@ -12,6 +12,9 @@ import java.util.Locale;
  * 数据库方言识别与 {@code deferx_task} 只读存在性校验器。
  *
  * <p>严禁自动建表或执行任何 DDL；只通过元数据识别方言，并用零行只读 SELECT 校验表及 19 列存在。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXSchemaValidator {
 

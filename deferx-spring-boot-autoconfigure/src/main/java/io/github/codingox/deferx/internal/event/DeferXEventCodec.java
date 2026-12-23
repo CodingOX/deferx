@@ -12,6 +12,9 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
  *
  * <p>独立实例，绝不发布为 Spring Bean，不借用或修改应用 Web {@link ObjectMapper}。
  * 显式注册 Java 时间模块并输出 ISO-8601 文本，不按类路径自动发现模块，也不写入 Java 类名。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXEventCodec {
 

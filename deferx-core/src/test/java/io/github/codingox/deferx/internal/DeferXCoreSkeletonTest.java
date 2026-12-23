@@ -10,6 +10,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * deferx-core 模块 L1 骨架快测：核验运行时 JVM 与编译字节码均为 Java 17。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 class DeferXCoreSkeletonTest {
 

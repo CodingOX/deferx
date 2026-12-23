@@ -4,6 +4,9 @@ package io.github.codingox.deferx;
  * 延迟任务改期裁决结果。
  *
  * <p>最终结果以事务内数据库裁决为准。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public enum RescheduleResult {
     /**

@@ -9,6 +9,9 @@ import java.lang.annotation.Target;
  * 声明延迟事件的稳定事件类型名称。
  *
  * <p>持久化路由键必须来自此显式名称，禁止使用 Java 全限定类名。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.TYPE)

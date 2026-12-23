@@ -6,6 +6,9 @@ import java.lang.reflect.RecordComponent;
 
 /**
  * 单个事件类型的 {@code @DeferXKey} 提取与元数据描述符。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXKeyDescriptor {
 

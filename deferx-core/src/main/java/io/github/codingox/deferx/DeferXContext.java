@@ -4,6 +4,9 @@ import java.util.UUID;
 
 /**
  * 监听方法执行时的只读上下文。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public interface DeferXContext {
 

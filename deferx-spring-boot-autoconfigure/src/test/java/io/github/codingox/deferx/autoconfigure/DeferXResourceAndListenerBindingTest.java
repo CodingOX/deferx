@@ -48,6 +48,9 @@ import static org.assertj.core.api.Assertions.fail;
 
 /**
  * JDBC 资源唯一匹配、方言拒绝与强类型事件/监听注册校验 L1 测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 class DeferXResourceAndListenerBindingTest {
 

@@ -16,6 +16,9 @@ import java.util.UUID;
  *
  * <p>保留可注入契约以维持应用装配稳定，但所有公开入口（含 {@code find}）均立即抛出
  * 明确指出 {@code deferx.enabled=false} 的 {@link IllegalStateException}，绝不静默返回空结果。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 final class DisabledDeferXScheduler implements DeferXScheduler {
 

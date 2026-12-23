@@ -19,6 +19,9 @@ import org.springframework.util.ClassUtils;
  *
  * <p>顶层类不直接引用任何 JDBC、事务或 Redis 可选类型，仅通过 {@code afterName} 声明顺序，
  * 确保在 {@code deferx.enabled=false} 且类路径缺少可选依赖时仍可安全加载。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @AutoConfiguration(afterName = {
         "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",

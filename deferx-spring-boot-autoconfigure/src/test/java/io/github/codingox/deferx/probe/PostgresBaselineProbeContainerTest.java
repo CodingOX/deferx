@@ -37,6 +37,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * PostgreSQL 15 基础探针（仅验证环境、权威 DDL 与双副本夹具，不计 Worker/V1 验收）。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @Tag("container")
 @Timeout(60)

@@ -13,6 +13,9 @@ import java.util.UUID;
  *
  * <p>当 {@code deferx.enabled=false} 时，Starter 仍提供可注入的本接口实现，但所有方法均抛出明确指出
  * {@code deferx.enabled=false} 的 {@link IllegalStateException}。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public interface DeferXScheduler {
 

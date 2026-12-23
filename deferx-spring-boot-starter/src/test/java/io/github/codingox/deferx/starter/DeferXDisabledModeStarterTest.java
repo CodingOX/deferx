@@ -22,6 +22,9 @@ import static org.assertj.core.api.Assertions.fail;
 
 /**
  * Starter 类路径（无 JDBC/Redis 依赖）下的全局禁用与启用缺依赖对照验收测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 class DeferXDisabledModeStarterTest {
 

@@ -29,6 +29,9 @@ import java.util.Map;
  *
  * <p>延迟至单例就绪阶段扫描，可彻底避免业务服务同时构造器注入 {@code DeferXScheduler}
  * 又声明 {@code @DeferXListener} 引发的循环依赖。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXListenerRegistrar implements SmartInitializingSingleton {
 

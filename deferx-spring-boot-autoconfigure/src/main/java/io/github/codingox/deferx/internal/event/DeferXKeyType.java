@@ -4,6 +4,9 @@ import java.util.UUID;
 
 /**
  * V1 支持的 {@code @DeferXKey} 业务标识类型及精确文本编码规则。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public enum DeferXKeyType {
     STRING,

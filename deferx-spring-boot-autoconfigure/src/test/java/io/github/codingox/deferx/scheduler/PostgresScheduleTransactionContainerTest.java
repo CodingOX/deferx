@@ -55,6 +55,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * PostgreSQL 15 真实事务贯通（提交、回滚、独立提交）、私有 Jackson 隔离与时间/文本边界验收测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @Tag("container")
 @Timeout(60)

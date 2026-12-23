@@ -15,6 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * deferx-spring-boot-starter 模块 L1 骨架快测：
  * 验证聚合 Starter 不强制引入 Redis、JDBC 与 Kotlin 运行时，且可被 Boot 3 自动发现并干净启停。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 class DeferXStarterSkeletonTest {
 

@@ -36,6 +36,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 调度入参（时间窗口、溢出、事件注册、空键、零字符与文本约束）公共接缝 L1 校验测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 class DeferXScheduleValidationTest {
 

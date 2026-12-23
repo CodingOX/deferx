@@ -4,6 +4,9 @@ package io.github.codingox.deferx;
  * 活跃任务状态。
  *
  * <p>等待重试的任务仍属于 {@link #PENDING}。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public enum ActiveTaskStatus {
     /**

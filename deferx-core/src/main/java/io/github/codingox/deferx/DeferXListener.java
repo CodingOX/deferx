@@ -9,6 +9,9 @@ import java.lang.annotation.Target;
  * 标记延迟任务的监听方法。
  *
  * <p>同一应用内每个事件类型只允许存在一个监听方法，重试相关属性未显式覆盖时沿用全局配置。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.METHOD)

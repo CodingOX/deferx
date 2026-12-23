@@ -9,6 +9,9 @@ import java.time.temporal.ChronoUnit;
  *
  * <p>采用保守的双库公共窗口闭区间 [{@code 1000-01-01T00:00:00Z}, {@code 9999-12-31T23:59:59Z}]；
  * 先检查输入或加法结果是否越界/溢出，再向上对齐到 UTC 毫秒并复核，严禁先做 epoch 毫秒转换或吞掉溢出。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXTimeRules {
 

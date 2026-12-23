@@ -4,6 +4,9 @@ package io.github.codingox.deferx;
  * 表示不可重试的延迟任务执行异常。
  *
  * <p>监听方法抛出此异常时，任务直接进入最终失败终态，不再自动重试。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public class NonRetryableDeferXException extends RuntimeException {
 

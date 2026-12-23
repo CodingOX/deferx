@@ -8,6 +8,9 @@ import java.time.Duration;
  * DeferX V1 公开配置属性（精确对应权威配置清单中的 19 项，不额外增加公开项）。
  *
  * <p>前缀固定为 {@code deferx}，对应环境变量前缀 {@code DEFERX_}。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 @ConfigurationProperties(prefix = "deferx")
 public class DeferXProperties {

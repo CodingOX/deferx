@@ -6,6 +6,9 @@ import java.util.UUID;
  * 安排延迟任务的结果。
  *
  * <p>V1 仅包含 {@link Created} 与 {@link AlreadyExists} 两种分支，不包含覆盖语义。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public sealed interface ScheduleResult {
 

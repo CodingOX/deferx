@@ -7,6 +7,9 @@ import java.nio.charset.StandardCharsets;
  *
  * <p>因 PostgreSQL 文本列拒绝 {@code U+0000}，两库均在执行 SQL 前拒绝含实际零字符的业务标识与完整备注；
  * 备注在完成全量零字符检查后才按 Unicode 码点截断至 255 个码点，绝不拆开 UTF-16 代理对。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXTextRules {
 
