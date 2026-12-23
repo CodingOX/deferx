@@ -1,6 +1,5 @@
 package io.github.codingox.deferx.internal.jdbc;
 
-import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 
 import javax.sql.DataSource;
@@ -17,10 +16,13 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
- * {@code deferx_task} 双库持久化访问层（本工单仅实现 DB 取时与新建待执行任务插入）。
+ * {@code deferx_task} 双库持久化访问层（创建、到期候选、领取与成功回写）。
  *
  * <p>通过 {@link DataSourceUtils} 获取与释放连接，确保自动加入当前 Spring 同数据源本地事务；
  * MySQL 时间列采用 UTC 字面量格式化绑定与读回，彻底规避 1000-01-01 的 Julian/Gregorian 日历偏移
@@ -30,6 +32,12 @@ import java.util.UUID;
  * @since 2026-12-23
  */
 public final class DeferXTaskRepository {
+
+    public static final short STATUS_PENDING = 0;
+    public static final short STATUS_PROCESSING = 1;
+    public static final short STATUS_SUCCESS = 2;
+    public static final short STATUS_CANCELLED = 3;
+    public static final short STATUS_FAILED = 4;
 
     private static final DateTimeFormatter MYSQL_WRITE_UTC =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
@@ -72,6 +80,67 @@ public final class DeferXTaskRepository {
             ON CONFLICT (event_type, active_key) DO NOTHING
             """;
 
+    private static final String MYSQL_LIST_DUE_SQL = """
+            SELECT id FROM deferx_task
+            WHERE `status` = 0 AND execute_at <= ?
+            ORDER BY execute_at, id
+            LIMIT ?
+            """;
+
+    private static final String POSTGRES_LIST_DUE_SQL = """
+            SELECT id FROM deferx_task
+            WHERE status = 0 AND execute_at <= ?
+            ORDER BY execute_at, id
+            LIMIT ?
+            """;
+
+    private static final String MYSQL_LOCK_BY_ID_SQL = """
+            SELECT id, event_type, payload, `status`, attempts, max_attempts, claim_token,
+                   DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at,
+                   DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until
+            FROM deferx_task
+            WHERE id = ?
+            FOR UPDATE
+            """;
+
+    private static final String POSTGRES_LOCK_BY_ID_SQL = """
+            SELECT id, event_type, payload, status, attempts, max_attempts, claim_token,
+                   execute_at, lease_until
+            FROM deferx_task
+            WHERE id = ?
+            FOR UPDATE
+            """;
+
+    private static final String MYSQL_MARK_CLAIMED_SQL = """
+            UPDATE deferx_task SET
+                `status` = 1, attempts = ?, claim_token = ?,
+                claimed_at = ?, lease_until = ?, execution_deadline = ?, updated_at = ?
+            WHERE id = ? AND `status` = 0
+            """;
+
+    private static final String POSTGRES_MARK_CLAIMED_SQL = """
+            UPDATE deferx_task SET
+                status = 1, attempts = ?, claim_token = ?,
+                claimed_at = ?, lease_until = ?, execution_deadline = ?, updated_at = ?
+            WHERE id = ? AND status = 0
+            """;
+
+    private static final String MYSQL_MARK_SUCCESS_SQL = """
+            UPDATE deferx_task SET
+                `status` = 2, finished_at = ?, active_key = NULL,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND `status` = 1 AND claim_token = ?
+            """;
+
+    private static final String POSTGRES_MARK_SUCCESS_SQL = """
+            UPDATE deferx_task SET
+                status = 2, finished_at = ?, active_key = NULL,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND status = 1 AND claim_token = ?
+            """;
+
     private final DataSource dataSource;
     private final DeferXDatabaseDialect dialect;
 
@@ -87,22 +156,30 @@ public final class DeferXTaskRepository {
     public Instant queryDbNow() {
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
-            if (dialect == DeferXDatabaseDialect.MYSQL) {
-                try (Statement stmt = conn.createStatement();
-                     ResultSet rs = stmt.executeQuery(MYSQL_NOW_SQL)) {
-                    rs.next();
-                    return LocalDateTime.parse(rs.getString(1), MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
-                }
-            }
-            try (Statement stmt = conn.createStatement();
-                 ResultSet rs = stmt.executeQuery(POSTGRES_NOW_SQL)) {
-                rs.next();
-                return rs.getObject(1, OffsetDateTime.class).toInstant();
-            }
+            return queryDbNow(conn);
         } catch (SQLException ex) {
             throw new IllegalStateException("查询数据库 UTC 当前时间失败: " + ex.getMessage(), ex);
         } finally {
             DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    private Instant queryDbNow(Connection conn) throws SQLException {
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery(MYSQL_NOW_SQL)) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
+                }
+                return LocalDateTime.parse(rs.getString(1), MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
+            }
+        }
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(POSTGRES_NOW_SQL)) {
+            if (!rs.next()) {
+                throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
+            }
+            return rs.getObject(1, OffsetDateTime.class).toInstant();
         }
     }
 
@@ -134,10 +211,114 @@ public final class DeferXTaskRepository {
                 return insertPostgres(conn, taskId, eventTypeBytes, businessKey, activeKey, payload, remark,
                         scheduledAt, maxAttempts, dbNow);
             }
-        } catch (CannotGetJdbcConnectionException ex) {
-            throw ex;
         } catch (SQLException ex) {
             throw new IllegalStateException("写入 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 非锁定查询已到期的 PENDING 任务 ID，按 {@code execute_at, id} 排序并限制条数。
+     * 在同一连接内完成 DB 采样与候选查询，避免非事务扫描重复借还连接。
+     */
+    public List<UUID> listDueTaskIds(int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            Instant dbNow = queryDbNow(conn);
+            String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_LIST_DUE_SQL : POSTGRES_LIST_DUE_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindInstant(ps, 1, dbNow);
+                ps.setInt(2, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<UUID> ids = new ArrayList<>();
+                    while (rs.next()) {
+                        ids.add(readUuid(rs, 1));
+                    }
+                    return ids;
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("查询到期待执行任务失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 按主键锁定任务行（须在 Spring 事务内调用，以便 FOR UPDATE 持续到提交）。
+     */
+    public Optional<LockedTaskRow> lockByIdForUpdate(UUID taskId) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_LOCK_BY_ID_SQL : POSTGRES_LOCK_BY_ID_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindUuid(ps, 1, taskId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(readLockedRow(rs));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("锁定 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 将已锁定的 PENDING 行更新为 PROCESSING，写入本轮领取字段。
+     *
+     * @return {@code true} 表示更新到 1 行
+     */
+    public boolean markClaimed(
+            UUID taskId,
+            int newAttempts,
+            UUID claimToken,
+            Instant dbNow,
+            Instant leaseUntil,
+            Instant executionDeadline) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_MARK_CLAIMED_SQL : POSTGRES_MARK_CLAIMED_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, newAttempts);
+                bindUuid(ps, 2, claimToken);
+                bindInstant(ps, 3, dbNow);
+                bindInstant(ps, 4, leaseUntil);
+                bindInstant(ps, 5, executionDeadline);
+                bindInstant(ps, 6, dbNow);
+                bindUuid(ps, 7, taskId);
+                return ps.executeUpdate() == 1;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("领取 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 在仍持有本轮 token 的 PROCESSING 行上写入 SUCCESS，并释放活跃键与领取字段。
+     */
+    public boolean markSuccess(UUID taskId, UUID claimToken, Instant dbNow) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_MARK_SUCCESS_SQL : POSTGRES_MARK_SUCCESS_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindInstant(ps, 1, dbNow);
+                bindInstant(ps, 2, dbNow);
+                bindUuid(ps, 3, taskId);
+                bindUuid(ps, 4, claimToken);
+                return ps.executeUpdate() == 1;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("回写 deferx_task 成功终态失败: " + ex.getMessage(), ex);
         } finally {
             DataSourceUtils.releaseConnection(conn, dataSource);
         }
@@ -230,5 +411,102 @@ public final class DeferXTaskRepository {
         buffer.putLong(uuid.getMostSignificantBits());
         buffer.putLong(uuid.getLeastSignificantBits());
         return buffer.array();
+    }
+
+    private static UUID bytesToUuid(byte[] bytes) {
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        return new UUID(buffer.getLong(), buffer.getLong());
+    }
+
+    private void bindUuid(PreparedStatement ps, int index, UUID uuid) throws SQLException {
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            if (uuid == null) {
+                ps.setNull(index, Types.BINARY);
+            } else {
+                ps.setBytes(index, uuidToBytes(uuid));
+            }
+            return;
+        }
+        if (uuid == null) {
+            ps.setNull(index, Types.OTHER);
+        } else {
+            ps.setObject(index, uuid);
+        }
+    }
+
+    private void bindInstant(PreparedStatement ps, int index, Instant instant) throws SQLException {
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            if (instant == null) {
+                ps.setNull(index, Types.VARCHAR);
+            } else {
+                ps.setString(index, MYSQL_WRITE_UTC.format(instant));
+            }
+            return;
+        }
+        if (instant == null) {
+            ps.setNull(index, Types.TIMESTAMP_WITH_TIMEZONE);
+        } else {
+            ps.setObject(index, OffsetDateTime.ofInstant(instant, ZoneOffset.UTC));
+        }
+    }
+
+    private UUID readUuid(ResultSet rs, int index) throws SQLException {
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            byte[] bytes = rs.getBytes(index);
+            return bytes == null ? null : bytesToUuid(bytes);
+        }
+        return rs.getObject(index, UUID.class);
+    }
+
+    private UUID readUuid(ResultSet rs, String column) throws SQLException {
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            byte[] bytes = rs.getBytes(column);
+            return bytes == null ? null : bytesToUuid(bytes);
+        }
+        return rs.getObject(column, UUID.class);
+    }
+
+    private Instant readInstant(ResultSet rs, String column) throws SQLException {
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            String raw = rs.getString(column);
+            if (raw == null) {
+                return null;
+            }
+            return LocalDateTime.parse(raw, MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
+        }
+        OffsetDateTime value = rs.getObject(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+
+    private LockedTaskRow readLockedRow(ResultSet rs) throws SQLException {
+        byte[] eventTypeBytes = rs.getBytes("event_type");
+        String eventType = eventTypeBytes == null ? null : new String(eventTypeBytes, StandardCharsets.UTF_8);
+        return new LockedTaskRow(
+                readUuid(rs, "id"),
+                eventType,
+                rs.getString("payload"),
+                rs.getShort("status"),
+                readInstant(rs, "execute_at"),
+                rs.getInt("attempts"),
+                rs.getInt("max_attempts"),
+                readUuid(rs, "claim_token"),
+                readInstant(rs, "lease_until")
+        );
+    }
+
+    /**
+     * 领取/回写短事务中锁定后的任务行。
+     */
+    public record LockedTaskRow(
+            UUID id,
+            String eventType,
+            String payload,
+            short status,
+            Instant executeAt,
+            int attempts,
+            int maxAttempts,
+            UUID claimToken,
+            Instant leaseUntil
+    ) {
     }
 }

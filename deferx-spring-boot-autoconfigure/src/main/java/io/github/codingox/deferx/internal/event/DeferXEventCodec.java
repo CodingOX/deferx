@@ -49,4 +49,15 @@ public final class DeferXEventCodec {
             throw new IllegalStateException("事件 JSON 序列化失败: " + ex.getMessage(), ex);
         }
     }
+
+    /**
+     * 将 JSON 文本解码为指定事件类型，不写入 Java 类名。
+     */
+    public Object decode(String payload, Class<?> eventClass) {
+        try {
+            return mapper.readValue(payload, eventClass);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getMessage(), ex);
+        }
+    }
 }

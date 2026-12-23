@@ -4,6 +4,7 @@ import io.github.codingox.deferx.DeferXScheduler;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -27,7 +28,8 @@ import org.springframework.util.ClassUtils;
         "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
         "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
         "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
-        "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
+        "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration",
+        "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration"
 })
 @EnableConfigurationProperties(DeferXProperties.class)
 public class DeferXAutoConfiguration {
@@ -120,13 +122,73 @@ public class DeferXAutoConfiguration {
             }
 
             @Bean
+            io.github.codingox.deferx.internal.event.DeferXEventCodec deferXEventCodec() {
+                return new io.github.codingox.deferx.internal.event.DeferXEventCodec();
+            }
+
+            @Bean
+            io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository deferXTaskRepository(
+                    io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources resources) {
+                return new io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository(resources);
+            }
+
+            @Bean
             DeferXScheduler deferXScheduler(
                     io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources resources,
-                    io.github.codingox.deferx.internal.event.DeferXEventRegistry eventRegistry) {
-                io.github.codingox.deferx.internal.event.DeferXEventCodec eventCodec =
-                        new io.github.codingox.deferx.internal.event.DeferXEventCodec();
+                    io.github.codingox.deferx.internal.event.DeferXEventRegistry eventRegistry,
+                    io.github.codingox.deferx.internal.event.DeferXEventCodec eventCodec,
+                    io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository taskRepository,
+                    org.springframework.beans.factory.ObjectProvider<io.github.codingox.deferx.internal.redis.DeferXRedisIndex> redisIndex) {
                 return new io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler(
-                        resources, eventRegistry, eventCodec);
+                        resources, eventRegistry, eventCodec, taskRepository, redisIndex.getIfAvailable());
+            }
+
+            @Bean
+            io.github.codingox.deferx.internal.worker.DeferXWorker deferXWorker(
+                    io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources resources,
+                    io.github.codingox.deferx.internal.event.DeferXEventRegistry eventRegistry,
+                    DeferXProperties properties,
+                    io.github.codingox.deferx.internal.event.DeferXEventCodec eventCodec,
+                    io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository taskRepository,
+                    org.springframework.beans.factory.ObjectProvider<io.github.codingox.deferx.internal.redis.DeferXRedisIndex> redisIndex) {
+                return new io.github.codingox.deferx.internal.worker.DeferXWorker(
+                        resources, eventRegistry, properties, eventCodec, taskRepository, redisIndex.getIfAvailable());
+            }
+
+            /**
+             * 显式开启 Redis 加速但类路径缺少 Spring Data Redis 时立即启动失败（ADR-0009），
+             * 与 {@link RedisEnabledConfiguration} 严格互补，禁止静默降级为纯 DB。
+             */
+            @Configuration(proxyBeanMethods = false)
+            @ConditionalOnProperty(prefix = "deferx.redis", name = "enabled", havingValue = "true")
+            @ConditionalOnMissingClass("org.springframework.data.redis.connection.RedisConnectionFactory")
+            static class MissingRedisDependenciesConfiguration {
+
+                @Bean
+                io.github.codingox.deferx.internal.redis.DeferXRedisIndex deferXMissingRedisDependenciesFailure() {
+                    throw new IllegalStateException(
+                            "DeferX Redis 加速已启用 (deferx.redis.enabled=true)，但当前类路径缺少必需的 Spring Data Redis 依赖（RedisConnectionFactory）；"
+                                    + "请引入 spring-boot-starter-data-redis 或显式设置 deferx.redis.enabled=false"
+                    );
+                }
+            }
+
+            /**
+             * Redis 加速：仅在显式启用且类路径存在 RedisConnectionFactory 时装配。
+             * 顶层类体不 import Redis 类型。
+             */
+            @Configuration(proxyBeanMethods = false)
+            @ConditionalOnProperty(prefix = "deferx.redis", name = "enabled", havingValue = "true")
+            @ConditionalOnClass(name = "org.springframework.data.redis.connection.RedisConnectionFactory")
+            static class RedisEnabledConfiguration {
+
+                @Bean
+                io.github.codingox.deferx.internal.redis.DeferXRedisIndex deferXRedisIndex(
+                        org.springframework.data.redis.connection.RedisConnectionFactory redisConnectionFactory,
+                        DeferXProperties properties) {
+                    return new io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex(
+                            redisConnectionFactory, properties.getRedis().getPrefix());
+                }
             }
         }
     }

@@ -1,0 +1,581 @@
+package io.github.codingox.deferx.internal.worker;
+
+import io.github.codingox.deferx.DeferXContext;
+import io.github.codingox.deferx.autoconfigure.DeferXProperties;
+import io.github.codingox.deferx.internal.event.DeferXEventCodec;
+import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
+import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
+import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
+import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
+import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.context.SmartLifecycle;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * DeferX Worker（支持纯 DB 与可选 Redis 加速）：先预留本地执行槽，再非锁定发现到期候选，
+ * 短事务锁定并采样 DB 时间裁决领取后，才交由固定大小执行池调用真实 Spring 代理监听并回写成功。
+ *
+ * <p>领取事务与监听调用隔离；监听必须在领取提交确认之后、成功回写之前执行。
+ * Redis 模式下仍按 {@code scanInterval} 保留独立 DB 兜底扫描机会，不被持续 Redis 流量饿死。
+ * {@code deferx.worker.enabled=false} 时不启动调度线程、不领取、不恢复。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
+ */
+public final class DeferXWorker implements SmartLifecycle, DisposableBean {
+
+    private static final Log log = LogFactory.getLog(DeferXWorker.class);
+    private static final int INTERNAL_CANDIDATE_LIMIT = 32;
+    private static final long MAX_EMPTY_CLAIM_BACKOFF_MS = 200L;
+
+    private final boolean enabled;
+    private final int concurrency;
+    private final Duration scanInterval;
+    private final Duration leaseDuration;
+    private final Duration maxDuration;
+    private final Duration shutdownTimeout;
+    private final Semaphore slots;
+    private final DeferXTaskRepository taskRepository;
+    private final DeferXEventRegistry eventRegistry;
+    private final DeferXEventCodec eventCodec;
+    private final DeferXRedisIndex redisIndex;
+    private final TransactionTemplate shortTx;
+    private final Object monitor = new Object();
+    private final Object lifecycleLock = new Object();
+    private final AtomicInteger fullLoadSkips = new AtomicInteger();
+    private final AtomicInteger redisPops = new AtomicInteger();
+    private final AtomicInteger dbFallbackScans = new AtomicInteger();
+    private final AtomicInteger execThreadSeq = new AtomicInteger();
+
+    private volatile boolean running;
+    private volatile long nextDbFallbackNanos;
+    private Thread loopThread;
+    private volatile ThreadPoolExecutor execPool;
+
+    public DeferXWorker(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXProperties properties,
+            DeferXEventCodec eventCodec) {
+        this(resources, eventRegistry, properties, eventCodec, new DeferXTaskRepository(resources), null);
+    }
+
+    public DeferXWorker(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXProperties properties,
+            DeferXEventCodec eventCodec,
+            DeferXRedisIndex redisIndex) {
+        this(resources, eventRegistry, properties, eventCodec, new DeferXTaskRepository(resources), redisIndex);
+    }
+
+    public DeferXWorker(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXProperties properties,
+            DeferXEventCodec eventCodec,
+            DeferXTaskRepository taskRepository,
+            DeferXRedisIndex redisIndex) {
+        validateProperties(properties);
+        this.enabled = properties.getWorker().isEnabled();
+        this.concurrency = properties.getWorker().getConcurrency();
+        this.scanInterval = resolveScanInterval(properties, redisIndex);
+        this.leaseDuration = properties.getExecution().getLeaseDuration();
+        this.maxDuration = properties.getExecution().getMaxDuration();
+        this.shutdownTimeout = properties.getWorker().getShutdownTimeout();
+        this.slots = new Semaphore(this.concurrency);
+        this.taskRepository = taskRepository;
+        this.eventRegistry = eventRegistry;
+        this.eventCodec = eventCodec;
+        this.redisIndex = redisIndex;
+        TransactionTemplate tx = new TransactionTemplate(resources.transactionManager());
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.shortTx = tx;
+    }
+
+    private static void validateProperties(DeferXProperties properties) {
+        DeferXProperties.Worker worker = properties.getWorker();
+        DeferXProperties.Execution execution = properties.getExecution();
+        if (worker.getConcurrency() < 1) {
+            throw new IllegalStateException(
+                    "deferx.worker.concurrency 必须 >= 1，当前: " + worker.getConcurrency());
+        }
+        Duration scan = worker.getScanInterval();
+        if (scan != null && (scan.isZero() || scan.isNegative())) {
+            throw new IllegalStateException(
+                    "deferx.worker.scan-interval 必须为正时长，当前: " + scan);
+        }
+        Duration shutdown = worker.getShutdownTimeout();
+        if (shutdown == null || shutdown.isNegative()) {
+            throw new IllegalStateException(
+                    "deferx.worker.shutdown-timeout 必须为非负时长，当前: " + shutdown);
+        }
+        Duration lease = execution.getLeaseDuration();
+        if (lease == null || lease.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalStateException(
+                    "deferx.execution.lease-duration 必须至少为 1ms，当前: " + lease);
+        }
+        Duration max = execution.getMaxDuration();
+        if (max == null || max.compareTo(lease) < 0) {
+            throw new IllegalStateException(
+                    "deferx.execution.max-duration (" + max
+                            + ") 不得小于 deferx.execution.lease-duration (" + lease + ")");
+        }
+    }
+
+    @Override
+    public boolean isAutoStartup() {
+        return enabled;
+    }
+
+    @Override
+    public boolean isRunning() {
+        return running;
+    }
+
+    @Override
+    public void start() {
+        if (!enabled) {
+            return;
+        }
+        synchronized (lifecycleLock) {
+            if (running) {
+                return;
+            }
+            running = true;
+            nextDbFallbackNanos = System.nanoTime() + scanInterval.toNanos();
+            execPool = newExecPool();
+            Thread thread = new Thread(this::runLoop, "deferx-worker");
+            thread.setDaemon(true);
+            loopThread = thread;
+            thread.start();
+        }
+    }
+
+    private ThreadPoolExecutor newExecPool() {
+        int queueCapacity = Math.max(concurrency, INTERNAL_CANDIDATE_LIMIT);
+        ThreadFactory factory = r -> {
+            Thread t = new Thread(r, "deferx-worker-exec-" + execThreadSeq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        };
+        return new ThreadPoolExecutor(
+                concurrency,
+                concurrency,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>(queueCapacity),
+                factory
+        );
+    }
+
+    @Override
+    public void stop() {
+        synchronized (lifecycleLock) {
+            long deadlineNanos = System.nanoTime() + shutdownTimeout.toNanos();
+            running = false;
+            wake();
+            Thread thread = loopThread;
+            loopThread = null;
+            ThreadPoolExecutor pool = execPool;
+            execPool = null;
+            if (thread != null) {
+                thread.interrupt();
+                long remainingMs = remainingMillis(deadlineNanos);
+                if (remainingMs > 0L) {
+                    try {
+                        thread.join(remainingMs);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+            if (pool != null) {
+                pool.shutdown();
+                long remainingMs = remainingMillis(deadlineNanos);
+                try {
+                    if (!pool.awaitTermination(Math.max(0L, remainingMs), TimeUnit.MILLISECONDS)) {
+                        log.warn("DeferX Worker 关停超时，仍有在途执行任务未退出");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private static long remainingMillis(long deadlineNanos) {
+        long remainingNanos = deadlineNanos - System.nanoTime();
+        if (remainingNanos <= 0L) {
+            return 0L;
+        }
+        return TimeUnit.NANOSECONDS.toMillis(remainingNanos);
+    }
+
+    @Override
+    public void destroy() {
+        stop();
+    }
+
+    /**
+     * 测试可见接缝：本实例因本地满载（reserved==0）而未发起候选拉取的扫描次数。
+     */
+    public int fullLoadSkipCount() {
+        return fullLoadSkips.get();
+    }
+
+    /**
+     * 测试可见接缝：Lua 实际弹出并从 ZSET 移除的成员累计数。未接 Redis 或未真正弹出时恒为 0。
+     */
+    public int redisPopCount() {
+        return redisPops.get();
+    }
+
+    /**
+     * 测试可见接缝：Redis 模式下触发独立 DB 兜底扫描的次数（含按 scanInterval 周期兜底与 Redis 空/异常回退）。
+     */
+    public int dbFallbackScanCount() {
+        return dbFallbackScans.get();
+    }
+
+    private void runLoop() {
+        while (running && !Thread.currentThread().isInterrupted()) {
+            try {
+                scanOnce();
+            } catch (RuntimeException ex) {
+                if (!running) {
+                    return;
+                }
+                log.warn("DeferX Worker 扫描循环异常，将等待下次扫描", ex);
+                awaitIdle(scanInterval);
+            }
+        }
+    }
+
+    private void scanOnce() {
+        int want = Math.min(slots.availablePermits(), INTERNAL_CANDIDATE_LIMIT);
+        int reserved = 0;
+        for (int i = 0; i < want; i++) {
+            if (!slots.tryAcquire()) {
+                break;
+            }
+            reserved++;
+        }
+        if (reserved == 0) {
+            // 满载只等还槽，不预领、不拉取候选
+            fullLoadSkips.incrementAndGet();
+            awaitSignal();
+            return;
+        }
+
+        int remaining = reserved;
+        List<UUID> due;
+        try {
+            due = discoverDue(reserved);
+        } catch (Throwable ex) {
+            releaseUnusedSlots(remaining);
+            throw ex;
+        }
+
+        if (due.size() > reserved) {
+            due = due.subList(0, reserved);
+        }
+        int unused = reserved - due.size();
+        if (unused > 0) {
+            releaseUnusedSlots(unused);
+            remaining -= unused;
+        }
+        if (due.isEmpty()) {
+            // 空查归还未用槽后进入扫描等待，不能因此自唤醒空转
+            awaitIdle(scanInterval);
+            return;
+        }
+
+        int claimedCount = 0;
+        boolean hadClaimError = false;
+        try {
+            for (UUID taskId : due) {
+                if (!running) {
+                    break;
+                }
+                ClaimedTask claimed;
+                try {
+                    claimed = claim(taskId);
+                } catch (RuntimeException ex) {
+                    // 锁超时或 SQL 异常不是“明确失权”，本轮未领成就归还槽，不调用监听
+                    hadClaimError = true;
+                    releaseUnusedSlots(1);
+                    remaining--;
+                    log.warn("DeferX 领取任务失败: " + taskId, ex);
+                    continue;
+                }
+                if (claimed == null) {
+                    releaseUnusedSlots(1);
+                    remaining--;
+                    continue;
+                }
+                ThreadPoolExecutor pool = execPool;
+                if (!running || pool == null) {
+                    // 关停窗口内已领但未交接：不启动监听，直接释放未交接槽位，任务交由 DB 租约恢复
+                    break;
+                }
+                try {
+                    pool.execute(() -> {
+                        try {
+                            executeClaimed(claimed);
+                        } catch (Throwable ex) {
+                            log.warn("DeferX 执行已领取任务失败: " + claimed.taskId(), ex);
+                        } finally {
+                            releaseSlotAfterWork();
+                        }
+                    });
+                    // 槽位正式移交给执行线程的 finally 释放
+                    remaining--;
+                    claimedCount++;
+                } catch (RejectedExecutionException ex) {
+                    // 执行池正在关停拒绝接收：不再启动监听，由外层 finally 归还当前与剩余槽位
+                    break;
+                }
+            }
+        } finally {
+            if (remaining > 0) {
+                releaseUnusedSlots(remaining);
+            }
+        }
+
+        // 候选非空但本轮零领取时必须短暂退避/等待，杜绝 0ms 热空转打满 CPU 与连接池
+        if (running && claimedCount == 0) {
+            Duration backoff = hadClaimError
+                    ? scanInterval
+                    : Duration.ofMillis(Math.min(Math.max(1L, scanInterval.toMillis()), MAX_EMPTY_CLAIM_BACKOFF_MS));
+            awaitIdle(backoff);
+        }
+    }
+
+    /**
+     * Redis 模式下按 {@code scanInterval} 保留独立 DB 兜底扫描机会，防止持续 Redis 流量饿死 DB 补偿；
+     * 未到 DB 兜底周期时优先走 Redis Lua 弹出，为空或异常再回退 {@code listDueTaskIds}。
+     */
+    private List<UUID> discoverDue(int reserved) {
+        if (redisIndex == null) {
+            return taskRepository.listDueTaskIds(reserved);
+        }
+        long nowNanos = System.nanoTime();
+        if (nowNanos - nextDbFallbackNanos >= 0L) {
+            // 先推进下次兜底时刻，避免本轮查空或异常时紧接着重复触发 DB 兜底
+            nextDbFallbackNanos = nowNanos + scanInterval.toNanos();
+            dbFallbackScans.incrementAndGet();
+            List<UUID> dbDue = taskRepository.listDueTaskIds(reserved);
+            if (!dbDue.isEmpty()) {
+                return dbDue;
+            }
+            return popFromRedis(reserved);
+        }
+        List<UUID> popped = popFromRedis(reserved);
+        if (!popped.isEmpty()) {
+            return popped;
+        }
+        nextDbFallbackNanos = System.nanoTime() + scanInterval.toNanos();
+        dbFallbackScans.incrementAndGet();
+        return taskRepository.listDueTaskIds(reserved);
+    }
+
+    private List<UUID> popFromRedis(int reserved) {
+        try {
+            List<UUID> popped = redisIndex.popDue(Instant.now().toEpochMilli(), reserved);
+            if (!popped.isEmpty()) {
+                redisPops.addAndGet(popped.size());
+                return popped;
+            }
+        } catch (RuntimeException ex) {
+            log.warn("DeferX Redis 弹出失败，回退 DB 发现", ex);
+        }
+        return List.of();
+    }
+
+    /**
+     * 短事务领取：先锁主键，再新语句采样 DB 时间，条件满足才写入 PROCESSING。
+     */
+    private ClaimedTask claim(UUID taskId) {
+        return shortTx.execute(status -> {
+            var locked = taskRepository.lockByIdForUpdate(taskId);
+            if (locked.isEmpty()) {
+                return null;
+            }
+            DeferXTaskRepository.LockedTaskRow row = locked.get();
+            Instant dbNow = taskRepository.queryDbNow();
+            if (row.status() != DeferXTaskRepository.STATUS_PENDING
+                    || row.executeAt().isAfter(dbNow)
+                    || row.attempts() >= row.maxAttempts()) {
+                return null;
+            }
+            UUID claimToken = UUID.randomUUID();
+            int newAttempts = row.attempts() + 1;
+            Instant leaseUntil = dbNow.plus(leaseDuration);
+            Instant executionDeadline = dbNow.plus(maxDuration);
+            if (leaseUntil.isAfter(executionDeadline)) {
+                leaseUntil = executionDeadline;
+            }
+            boolean updated = taskRepository.markClaimed(
+                    taskId, newAttempts, claimToken, dbNow, leaseUntil, executionDeadline);
+            if (!updated) {
+                return null;
+            }
+            return new ClaimedTask(
+                    taskId,
+                    claimToken,
+                    row.eventType(),
+                    row.payload(),
+                    newAttempts,
+                    row.maxAttempts()
+            );
+        });
+    }
+
+    private void executeClaimed(ClaimedTask claimed) {
+        DeferXEventMetadata metadata = eventRegistry.findByTypeName(claimed.eventType());
+        if (metadata == null) {
+            log.warn("DeferX 未找到事件类型路由，跳过监听执行: taskId=" + claimed.taskId()
+                    + ", eventType=" + claimed.eventType());
+            return;
+        }
+        Object event;
+        try {
+            event = eventCodec.decode(claimed.payload(), metadata.eventClass());
+        } catch (RuntimeException ex) {
+            log.warn("DeferX 任务载荷解码失败: " + claimed.taskId(), ex);
+            return;
+        }
+        // 领取事务已提交。监听不得包在任何 DeferX TransactionTemplate 内，以免占用回写连接。
+        if (!invokeListener(metadata, event, claimed)) {
+            return;
+        }
+        shortTx.execute(status -> completeSuccessInCurrentTx(claimed));
+    }
+
+    private boolean invokeListener(DeferXEventMetadata metadata, Object event, ClaimedTask claimed) {
+        try {
+            Method method = metadata.invocableMethod();
+            if (metadata.acceptsContext()) {
+                method.invoke(
+                        metadata.listenerBean(),
+                        event,
+                        new WorkerDeferXContext(claimed.taskId(), claimed.attempts(), claimed.maxAttempts())
+                );
+            } else {
+                method.invoke(metadata.listenerBean(), event);
+            }
+            return true;
+        } catch (InvocationTargetException ex) {
+            // 本切片只覆盖成功路径，监听异常不回写 SUCCESS
+            log.warn("DeferX 监听执行失败: " + claimed.taskId(), ex.getCause());
+            return false;
+        } catch (IllegalAccessException ex) {
+            throw new IllegalStateException("无法调用 DeferX 监听方法: " + metadata.invocableMethod(), ex);
+        }
+    }
+
+    /**
+     * 当前回写事务内：锁主键、新采样 DB 时间，仅当仍持有本轮执行权才写 SUCCESS。
+     */
+    private boolean completeSuccessInCurrentTx(ClaimedTask claimed) {
+        var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
+        if (locked.isEmpty()) {
+            return false;
+        }
+        DeferXTaskRepository.LockedTaskRow row = locked.get();
+        Instant dbNow = taskRepository.queryDbNow();
+        if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
+                || !claimed.claimToken().equals(row.claimToken())
+                || row.leaseUntil() == null
+                || !row.leaseUntil().isAfter(dbNow)) {
+            log.warn("DeferX 成功回写未获执行权: " + claimed.taskId());
+            return false;
+        }
+        return taskRepository.markSuccess(claimed.taskId(), claimed.claimToken(), dbNow);
+    }
+
+    private void releaseUnusedSlots(int count) {
+        if (count > 0) {
+            slots.release(count);
+        }
+    }
+
+    private void releaseSlotAfterWork() {
+        slots.release();
+        wake();
+    }
+
+    private void awaitSignal() {
+        synchronized (monitor) {
+            while (running && slots.availablePermits() == 0) {
+                try {
+                    monitor.wait();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    private void awaitIdle(Duration timeout) {
+        synchronized (monitor) {
+            if (!running) {
+                return;
+            }
+            long ms = timeout == null ? 1L : Math.max(1L, timeout.toMillis());
+            try {
+                monitor.wait(ms);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void wake() {
+        synchronized (monitor) {
+            monitor.notifyAll();
+        }
+    }
+
+    private static Duration resolveScanInterval(DeferXProperties properties, DeferXRedisIndex redisIndex) {
+        Duration configured = properties.getWorker().getScanInterval();
+        if (configured != null) {
+            return configured;
+        }
+        // 未配置时：仅当 Redis 加速实际装配才默认 10s；纯 DB 或未装配时为 1s
+        return redisIndex != null ? Duration.ofSeconds(10) : Duration.ofSeconds(1);
+    }
+
+    private record ClaimedTask(
+            UUID taskId,
+            UUID claimToken,
+            String eventType,
+            String payload,
+            int attempts,
+            int maxAttempts
+    ) {
+    }
+
+    private record WorkerDeferXContext(UUID executionId, int attempt, int maxAttempts) implements DeferXContext {
+    }
+}
