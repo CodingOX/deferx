@@ -48,7 +48,8 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 | [V1 Worker 规格](./docs/specs/2026-12-23-deferx-v1-worker.md) | Worker 调度与消费的可实现契约与验收边界 |
 | [ADR 目录](./docs/adr/) | 架构决策，含[业务标识与重试策略演进](./docs/adr/0018-event-key-and-retry-evolution.md) |
 | [建表说明](./docs/sql/2026-12-23-deferx-schema.md) · [MySQL](./docs/sql/deferx-mysql.sql) · [PostgreSQL](./docs/sql/deferx-postgresql.sql) | 双库 DDL 与字段说明 |
-| [设计评审记录](./docs/reviews/) | Java API 契约、Worker 引擎、配置基线、成功/失败语义、兼容性核验 |
+| [Java API 契约](./docs/reviews/2026-12-23-java-api.md) · [V1 配置](./docs/reviews/2026-12-23-v1-configuration.md) | 当前接口与配置契约，含禁用、时间和事务边界；尚未实现 |
+| [设计评审目录](./docs/reviews/) | 当前契约、历史评审与讨论稿同目录存放，以各文件的状态标记及规格引用为准 |
 
 ## 术语速览（详见 [GLOSSARY.md](./GLOSSARY.md)）
 
