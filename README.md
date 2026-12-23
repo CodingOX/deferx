@@ -30,8 +30,8 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 ```text
 .
 ├── GLOSSARY.md                  # 领域术语表（延迟事件、延迟任务、活跃/终态任务、业务补偿…）
-├── 2026-12-22-...draft.md       # V1 技术设计：问题陈述、方案对比、接入示例
 └── docs/
+    ├── 2026-12-22-v1-design.md  # V1 技术设计总览（叙事，非实现契约）
     ├── adr/                     # 架构决策记录
     ├── specs/                   # V1 Worker 实施与验收规格
     ├── reviews/                 # 设计评审记录（Java API、配置、失败策略、兼容性…）
@@ -43,7 +43,7 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 | 文档 | 说明 |
 | --- | --- |
 | [GLOSSARY.md](./GLOSSARY.md) | 领域术语与统一语言 |
-| [V1 技术设计](./2026-12-22-deferx-starter-v1-draft.md) | 问题陈述、解决方案、创建与消费规则、业务接入示例 |
+| [V1 技术设计](./docs/2026-12-22-v1-design.md) | 叙事总览：问题陈述、解决方案、创建与消费规则、业务接入示例；实现以 ADR / specs / DDL 为准 |
 | [V1 需求与技术方向](./docs/reviews/2026-12-23-v1-scope-alignment.md) | 订单超时关单示范、跨版本规则与分阶段观测 |
 | [V1 Worker 规格](./docs/specs/2026-12-23-deferx-v1-worker.md) | Worker 调度与消费的可实现契约与验收边界 |
 | [ADR 目录](./docs/adr/) | 架构决策，含[业务标识与重试策略演进](./docs/adr/0018-event-key-and-retry-evolution.md) |
