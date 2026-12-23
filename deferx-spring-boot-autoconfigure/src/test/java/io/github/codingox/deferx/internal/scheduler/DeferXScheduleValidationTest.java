@@ -117,7 +117,7 @@ class DeferXScheduleValidationTest {
     private static ConfigurableApplicationContext startValidationApp() {
         SpringApplication app = new SpringApplication(ValidationApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
-        return app.run("--deferx.redis.enabled=false");
+        return app.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false");
     }
 
     @DeferXType("ORDER_VAL")

@@ -102,7 +102,7 @@ class MySqlScheduleTransactionContainerTest {
         DbHolder.dataSource = dataSource;
         SpringApplication app = new SpringApplication(MySqlDemoApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
-        context = app.run("--deferx.redis.enabled=false");
+        context = app.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false");
         orderService = context.getBean(OrderTimeoutService.class);
         deferX = context.getBean(DeferXScheduler.class);
     }
@@ -301,7 +301,7 @@ class MySqlScheduleTransactionContainerTest {
     void shouldCommitAndRollbackWithTransactionAwareDataSourceProxy() throws SQLException {
         SpringApplication proxyApp = new SpringApplication(MySqlProxyDemoApp.class);
         proxyApp.setWebApplicationType(WebApplicationType.NONE);
-        try (ConfigurableApplicationContext proxyCtx = proxyApp.run("--deferx.redis.enabled=false")) {
+        try (ConfigurableApplicationContext proxyCtx = proxyApp.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false")) {
             OrderTimeoutService proxyOrderService = proxyCtx.getBean(OrderTimeoutService.class);
             Instant deadline = Instant.parse("2026-12-23T19:00:00Z");
 

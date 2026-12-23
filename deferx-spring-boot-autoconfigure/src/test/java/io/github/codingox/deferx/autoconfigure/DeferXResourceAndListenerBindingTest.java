@@ -219,7 +219,7 @@ class DeferXResourceAndListenerBindingTest {
     private static ConfigurableApplicationContext runSuccess(Class<?> config, String... args) {
         SpringApplication app = new SpringApplication(config);
         app.setWebApplicationType(WebApplicationType.NONE);
-        return app.run(args);
+        return app.run(withWorkerDisabled(args));
     }
 
     private static Throwable runExpectingFailure(Class<?> config, String... args) {
@@ -227,7 +227,7 @@ class DeferXResourceAndListenerBindingTest {
         app.setWebApplicationType(WebApplicationType.NONE);
         ConfigurableApplicationContext ctx = null;
         try {
-            ctx = app.run(args);
+            ctx = app.run(withWorkerDisabled(args));
         } catch (Throwable ex) {
             return ex;
         } finally {
@@ -237,6 +237,12 @@ class DeferXResourceAndListenerBindingTest {
         }
         fail("预期启动失败但实际静默启动成功: " + config.getSimpleName());
         return null;
+    }
+
+    private static String[] withWorkerDisabled(String... args) {
+        String[] merged = java.util.Arrays.copyOf(args, args.length + 1);
+        merged[args.length] = "--deferx.worker.enabled=false";
+        return merged;
     }
 
     private static String flattenMessages(Throwable root) {

@@ -143,7 +143,7 @@ class DeferXSchemaValidationContainerTest {
     private static ConfigurableApplicationContext runSuccess(Class<?> config) {
         SpringApplication app = new SpringApplication(config);
         app.setWebApplicationType(WebApplicationType.NONE);
-        return app.run("--deferx.redis.enabled=false");
+        return app.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false");
     }
 
     private static Throwable runExpectingFailure(Class<?> config) {
@@ -151,7 +151,7 @@ class DeferXSchemaValidationContainerTest {
         app.setWebApplicationType(WebApplicationType.NONE);
         ConfigurableApplicationContext ctx = null;
         try {
-            ctx = app.run("--deferx.redis.enabled=false");
+            ctx = app.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false");
         } catch (Throwable ex) {
             return ex;
         } finally {

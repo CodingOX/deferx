@@ -1,0 +1,375 @@
+package io.github.codingox.deferx.autoconfigure;
+
+import io.github.codingox.deferx.internal.worker.DeferXWorker;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.autoconfigure.sql.init.SqlInitializationAutoConfiguration;
+import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
+
+import javax.sql.DataSource;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.Locale;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
+
+/**
+ * Worker 与 Redis 配置校验、缺依赖启动失败与默认自启 L1 单元测试。
+ *
+ * @author CodingOX
+ * @since 2026-12-23
+ */
+class DeferXWorkerAndRedisConfigTest {
+
+    @Test
+    void shouldFailStartupWhenRedisEnabledButSpringDataRedisClassMissing() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withClassLoader(new FilteredClassLoader(
+                        "org.springframework.data.redis.connection.RedisConnectionFactory"))
+                .withPropertyValues(
+                        "deferx.enabled=true",
+                        "deferx.redis.enabled=true",
+                        "deferx.redis.prefix=deferx:test:missing-class",
+                        "deferx.worker.enabled=false"
+                )
+                .run(context -> {
+                    assertThat(context.getStartupFailure())
+                            .as("deferx.redis.enabled=true 且缺 spring-data-redis 时不得静默降级")
+                            .isNotNull();
+                    String msg = flattenMessages(context.getStartupFailure());
+                    assertThat(msg)
+                            .contains("deferx.redis.enabled=true")
+                            .contains("RedisConnectionFactory");
+                });
+    }
+
+    @Test
+    void shouldFailStartupWhenRedisEnabledButNoRedisConnectionFactoryBean() {
+        Throwable error = runExpectingFailure(
+                StubJdbcApp.class,
+                "--deferx.enabled=true",
+                "--deferx.redis.enabled=true",
+                "--deferx.redis.prefix=deferx:test:no-factory",
+                "--deferx.worker.enabled=false"
+        );
+        assertThat(error)
+                .as("deferx.redis.enabled=true 但缺失 RedisConnectionFactory Bean 时必须启动失败")
+                .isNotNull();
+        assertThat(flattenMessages(error))
+                .contains("RedisConnectionFactory");
+    }
+
+    @Test
+    void shouldFailStartupWhenRedisEnabledButPrefixBlank() {
+        Throwable error = runExpectingFailure(
+                StubJdbcAndRedisApp.class,
+                "--deferx.enabled=true",
+                "--deferx.redis.enabled=true",
+                "--deferx.redis.prefix=   ",
+                "--deferx.worker.enabled=false"
+        );
+        assertThat(error)
+                .as("deferx.redis.enabled=true 且 prefix 为空白时必须启动失败")
+                .isNotNull();
+        String msg = flattenMessages(error);
+        assertThat(msg).contains("deferx.redis.prefix");
+        assertThat(msg).doesNotContain("本切片");
+    }
+
+    @Test
+    void shouldRejectInvalidWorkerAndExecutionPropertiesAtStartup() {
+        String[][] invalidCases = {
+                {"--deferx.worker.concurrency=0"},
+                {"--deferx.worker.concurrency=-1"},
+                {"--deferx.execution.lease-duration=0s"},
+                {"--deferx.execution.max-duration=10s"},
+                {"--deferx.worker.scan-interval=0s"},
+                {"--deferx.worker.shutdown-timeout=-1s"}
+        };
+        for (String[] extraArgs : invalidCases) {
+            String[] args = new String[extraArgs.length + 1];
+            args[0] = "--deferx.redis.enabled=false";
+            System.arraycopy(extraArgs, 0, args, 1, extraArgs.length);
+            Throwable error = runExpectingFailure(StubJdbcApp.class, args);
+            assertThat(error)
+                    .as("非法配置 %s 应在启动期失败", String.join(",", extraArgs))
+                    .isNotNull();
+            assertThat(hasCauseOfType(error, IllegalStateException.class))
+                    .as("非法配置 %s 应抛 IllegalStateException，实际：%s",
+                            String.join(",", extraArgs), flattenMessages(error))
+                    .isTrue();
+        }
+    }
+
+    @Test
+    void shouldAutoStartWorkerByDefaultWhenWorkerEnabledPropertyOmitted() {
+        SpringApplication app = new SpringApplication(StubJdbcApp.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx = app.run("--deferx.redis.enabled=false")) {
+            DeferXWorker worker = ctx.getBean(DeferXWorker.class);
+            assertThat(worker.isAutoStartup())
+                    .as("省略 deferx.worker.enabled 时默认应自动启动 Worker")
+                    .isTrue();
+            assertThat(worker.isRunning())
+                    .as("应用启动后 Worker 应处于运行状态")
+                    .isTrue();
+        }
+    }
+
+    private static Throwable runExpectingFailure(Class<?> config, String... args) {
+        SpringApplication app = new SpringApplication(config);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        ConfigurableApplicationContext ctx = null;
+        try {
+            ctx = app.run(args);
+        } catch (Throwable ex) {
+            return ex;
+        } finally {
+            if (ctx != null) {
+                ctx.close();
+            }
+        }
+        fail("预期启动失败但实际成功启动，args=" + String.join(" ", args));
+        return null;
+    }
+
+    private static boolean hasCauseOfType(Throwable root, Class<? extends Throwable> type) {
+        Throwable cur = root;
+        while (cur != null) {
+            if (type.isInstance(cur)) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
+    }
+
+    private static String flattenMessages(Throwable root) {
+        StringBuilder sb = new StringBuilder();
+        Throwable cur = root;
+        while (cur != null) {
+            sb.append(cur.getClass().getName()).append(": ").append(cur.getMessage()).append('\n');
+            cur = cur.getCause();
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 轻量模拟 MySQL 5.7 元数据：表校验返回空集，UTC_TIMESTAMP 查询返回固定合法时间戳。
+     */
+    static DataSource stubMySqlDataSource() {
+        ResultSet emptyRs = (ResultSet) Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "next", "isClosed" -> false;
+                    case "close" -> null;
+                    case "toString" -> "StubEmptyResultSet";
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+        PreparedStatement ps = (PreparedStatement) Proxy.newProxyInstance(
+                PreparedStatement.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "executeQuery" -> emptyRs;
+                    case "close" -> null;
+                    case "isClosed" -> false;
+                    case "toString" -> "StubPreparedStatement";
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+        Statement stmt = (Statement) Proxy.newProxyInstance(
+                Statement.class.getClassLoader(),
+                new Class<?>[]{Statement.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "executeQuery" -> {
+                        String sql = String.valueOf(a[0]).toUpperCase(Locale.ROOT);
+                        if (sql.contains("UTC_TIMESTAMP")) {
+                            yield singleStringResultSet("2026-12-23T00:00:00.000000");
+                        }
+                        yield emptyRs;
+                    }
+                    case "close" -> null;
+                    case "isClosed" -> false;
+                    case "toString" -> "StubStatement";
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+        DatabaseMetaData meta = (DatabaseMetaData) Proxy.newProxyInstance(
+                DatabaseMetaData.class.getClassLoader(),
+                new Class<?>[]{DatabaseMetaData.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getDatabaseProductName" -> "MySQL";
+                    case "getDatabaseProductVersion" -> "5.7.44";
+                    case "getDriverName" -> "Stub MySQL Driver";
+                    case "getDriverVersion" -> "8.0.33";
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+        Connection conn = (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getMetaData" -> meta;
+                    case "createStatement" -> stmt;
+                    case "prepareStatement" -> ps;
+                    case "close" -> null;
+                    case "isClosed" -> false;
+                    case "getAutoCommit" -> true;
+                    case "toString" -> "StubMySqlConnection";
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getConnection" -> conn;
+                    case "unwrap" -> {
+                        Class<?> iface = (Class<?>) a[0];
+                        if (iface.isInstance(p)) {
+                            yield p;
+                        }
+                        throw new IllegalArgumentException("无法解包: " + iface.getName());
+                    }
+                    case "isWrapperFor" -> ((Class<?>) a[0]).isInstance(p);
+                    case "toString" -> "StubMySqlDataSource";
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+    }
+
+    private static ResultSet singleStringResultSet(String value) {
+        boolean[] moved = {false};
+        return (ResultSet) Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "next" -> {
+                        if (moved[0]) {
+                            yield false;
+                        }
+                        moved[0] = true;
+                        yield true;
+                    }
+                    case "getString" -> value;
+                    case "close" -> null;
+                    case "isClosed" -> false;
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+    }
+
+    private static RedisConnectionFactory stubRedisConnectionFactory() {
+        return (RedisConnectionFactory) Proxy.newProxyInstance(
+                RedisConnectionFactory.class.getClassLoader(),
+                new Class<?>[]{RedisConnectionFactory.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "toString" -> "StubRedisConnectionFactory";
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> throw new UnsupportedOperationException("不应在此测试调用 Redis: " + m.getName());
+                }
+        );
+    }
+
+    private static Object defaultReturn(Class<?> type) {
+        if (!type.isPrimitive()) {
+            return null;
+        }
+        if (type == boolean.class) return false;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == short.class) return (short) 0;
+        if (type == byte.class) return (byte) 0;
+        if (type == double.class) return 0.0d;
+        if (type == float.class) return 0.0f;
+        if (type == char.class) return '\0';
+        return null;
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class StubJdbcOnlyBeans {
+        @Bean
+        DataSource dataSource() {
+            return stubMySqlDataSource();
+        }
+
+        @Bean
+        PlatformTransactionManager transactionManager(DataSource ds) {
+            return new DataSourceTransactionManager(ds);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration(exclude = {
+            DataSourceAutoConfiguration.class,
+            DataSourceTransactionManagerAutoConfiguration.class,
+            JdbcTemplateAutoConfiguration.class,
+            RedisAutoConfiguration.class,
+            RedisRepositoriesAutoConfiguration.class,
+            SqlInitializationAutoConfiguration.class
+    })
+    static class StubJdbcApp {
+        @Bean
+        DataSource dataSource() {
+            return stubMySqlDataSource();
+        }
+
+        @Bean
+        PlatformTransactionManager transactionManager(DataSource ds) {
+            return new DataSourceTransactionManager(ds);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration(exclude = {
+            DataSourceAutoConfiguration.class,
+            DataSourceTransactionManagerAutoConfiguration.class,
+            JdbcTemplateAutoConfiguration.class,
+            RedisAutoConfiguration.class,
+            RedisRepositoriesAutoConfiguration.class,
+            SqlInitializationAutoConfiguration.class
+    })
+    static class StubJdbcAndRedisApp {
+        @Bean
+        DataSource dataSource() {
+            return stubMySqlDataSource();
+        }
+
+        @Bean
+        PlatformTransactionManager transactionManager(DataSource ds) {
+            return new DataSourceTransactionManager(ds);
+        }
+
+        @Bean
+        RedisConnectionFactory redisConnectionFactory() {
+            return stubRedisConnectionFactory();
+        }
+    }
+}

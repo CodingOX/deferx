@@ -135,7 +135,7 @@ class PostgresActiveKeyUniquenessContainerTest {
         DbHolder.dataSource = dataSource;
         SpringApplication app = new SpringApplication(PostgresApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
-        context = app.run("--deferx.redis.enabled=false");
+        context = app.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false");
         orderService = context.getBean(OrderTimeoutService.class);
         deferX = context.getBean(DeferXScheduler.class);
         DeferXJdbcResources resources = context.getBean(DeferXJdbcResources.class);

@@ -304,7 +304,7 @@ class MySqlActiveKeyConflictClassificationTest {
     private static ConfigurableApplicationContext startApp() {
         SpringApplication app = new SpringApplication(ClassificationTestApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
-        return app.run("--deferx.redis.enabled=false");
+        return app.run("--deferx.redis.enabled=false", "--deferx.worker.enabled=false");
     }
 
     static final class StubFailureHolder {
