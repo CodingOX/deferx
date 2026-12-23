@@ -28,6 +28,8 @@
         <spring-boot.version>3.0.13</spring-boot.version>
         <!-- Testcontainers 1.21.4 兼容 Docker Engine 29.x（API 1.44+） -->
         <testcontainers.version>1.21.4</testcontainers.version>
+        <!-- 应用侧生成 UUIDv7 任务 ID（ADR-0008），零传递依赖 -->
+        <uuid-creator.version>6.1.1</uuid-creator.version>
 
         <!-- 默认排除 container 标签测试，仅执行 L1 快测 -->
         <surefire.groups/>
@@ -51,6 +53,12 @@
                 <version>${spring-boot.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>com.github.f4b6a3</groupId>
+                <artifactId>uuid-creator</artifactId>
+                <version>${uuid-creator.version}</version>
             </dependency>
 
             <dependency>

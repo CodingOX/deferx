@@ -4,7 +4,7 @@
 
 - DeferX 是 Spring Boot 延迟任务调度 Starter：DB 为任务真相源，Redis 为可选低延迟唤醒组件。
 - 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；V1 整体实施及验收：`docs/specs/2026-12-23-deferx-v1.md`；Worker 实现与验收契约：`docs/specs/2026-12-23-deferx-v1-worker.md`；接口与配置评审：`docs/reviews/`；建表脚本：`docs/sql/`；V1 叙事总览：`docs/2026-12-22-v1-design.md`（不是可实现契约）。
-- 当前阶段：**Java 17 骨架与双库基础探针已落地**（仅消除工程与环境前置，尚无调度、Worker、Redis 客户端或公开业务 API 实现；W-01～W-03 与 V1 验收仍未执行）。唯一可实现契约仍是 `docs/specs/` 与 ADR。
+- 当前阶段：**Java 17 骨架、双库基础探针（`#2`）与 V1 公开 API、自动装配及双库事务创建（`#3`）已落地**（已完成 11 个公开契约、19 项配置、全局禁用零探测、JDBC 唯一匹配与方言/缺表校验、私有 Jackson 隔离、监听注册及 4 个 `schedule` 重载；活跃唯一冲突 `AlreadyExists` `#4`、`reschedule`/`cancel`/`find` `#8`、Worker W-01～W-03 `#5`–`#7`、Redis 与 V1 整体验收仍未实现/未验证）。唯一可实现契约仍是 `docs/specs/` 与 ADR。
 
 ## 核心命令
 
@@ -29,7 +29,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 ## 架构与修改红线
 
 - **不重开已批准的 ADR**：ADR 标题下标注「已确认」的内容视为定案；待决项集中在 `docs/reviews/2026-12-23-v1-scope-alignment.md`。
-- **文档状态如实标注**：区分「已确认」「讨论中」「待工程/实库验证」。当前骨架编译、Starter 依赖树与双库基础探针（权威 DDL 建表结构、双连接事务可见性、双副本独立启停夹具）已实测；调度、Worker、Redis 及 W-01～W-03 / V1 验收仍**未实现、未实测**，不得写成已验证。
+- **文档状态如实标注**：区分「已确认」「讨论中」「待工程/实库验证」。当前骨架编译、Starter 依赖树、双库基础探针、`#3` 公开 API / 自动装配 / 双库事务创建与时间边界已实测；`#4` 活跃唯一冲突、`#8` 改期/取消/查询、Worker、Redis 及 W-01～W-03 / V1 验收仍**未实现、未实测**，不得写成已验证。
 - **双库 DDL 是唯一来源**：`docs/sql/deferx-mysql.sql` 与 `docs/sql/deferx-postgresql.sql` 必须语义同步；验收直接用这两份脚本，禁止复制出只为测试过关的方言变体；Starter 不自动建表。
 - **持久化与调度契约禁止偏离**（见 ADR-0002/0004/0007/0012）：单表 `deferx_task` 保存活跃与终态任务，唯一约束只限制活跃任务；不引入 Leader、额外待执行队列或 `SKIP LOCKED`；租约以 DB 时间裁决。
 - **事件路由键**：`event_type` 必须来自显式稳定的 `@DeferXType` 名称，禁止用 Java 全限定类名作持久化路由键（ADR-0001/0011）。

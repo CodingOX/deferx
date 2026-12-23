@@ -38,10 +38,10 @@ class DeferXStarterSkeletonTest {
     }
 
     @Test
-    void shouldAutoConfigureAndCloseWithoutDatabaseOrRedis() {
+    void shouldAutoConfigureAndCloseWithoutDatabaseOrRedisWhenDisabled() {
         SpringApplication application = new SpringApplication(EmptyApplicationConfig.class);
         application.setWebApplicationType(WebApplicationType.NONE);
-        try (ConfigurableApplicationContext context = application.run()) {
+        try (ConfigurableApplicationContext context = application.run("--deferx.enabled=false")) {
             assertThat(context.isActive()).isTrue();
             assertThat(context.getBean(DeferXAutoConfiguration.class)).isNotNull();
         }

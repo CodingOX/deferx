@@ -1,12 +1,130 @@
 package io.github.codingox.deferx.autoconfigure;
 
+import io.github.codingox.deferx.DeferXScheduler;
+import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.type.AnnotatedTypeMetadata;
+import org.springframework.util.ClassUtils;
 
 /**
- * DeferX Spring Boot 3 自动配置入口（骨架占位）。
+ * DeferX Spring Boot 3 自动配置入口。
  *
- * <p>当前阶段不注册任何 Bean，不探测数据库或 Redis，也不启动任何后台线程。</p>
+ * <p>顶层类不直接引用任何 JDBC、事务或 Redis 可选类型，仅通过 {@code afterName} 声明顺序，
+ * 确保在 {@code deferx.enabled=false} 且类路径缺少可选依赖时仍可安全加载。</p>
  */
-@AutoConfiguration
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration",
+        "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
+        "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
+        "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
+})
+@EnableConfigurationProperties(DeferXProperties.class)
 public class DeferXAutoConfiguration {
+
+    private static final String JDBC_TX_MANAGER_CLASS =
+            "org.springframework.jdbc.datasource.DataSourceTransactionManager";
+    private static final String PLATFORM_TX_MANAGER_CLASS =
+            "org.springframework.transaction.PlatformTransactionManager";
+    private static final String DATASOURCE_CLASS = "javax.sql.DataSource";
+
+    /**
+     * 全局禁用分支：{@code deferx.enabled=false} 优先于全部子开关，零 DB/Redis 探测、零后台活动。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "deferx", name = "enabled", havingValue = "false")
+    static class DisabledConfiguration {
+
+        @Bean
+        DeferXScheduler deferXScheduler() {
+            return new DisabledDeferXScheduler();
+        }
+    }
+
+    /**
+     * 全局启用分支（默认启用）。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "deferx", name = "enabled", havingValue = "true", matchIfMissing = true)
+    static class EnabledConfiguration {
+
+        /**
+         * 类路径缺少任一必需的 JDBC / 事务 API 时立即启动失败，与 {@link JdbcEnabledConfiguration} 严格互补。
+         */
+        @Configuration(proxyBeanMethods = false)
+        @Conditional(AnyJdbcClassMissingCondition.class)
+        static class MissingJdbcDependenciesConfiguration {
+
+            @Bean
+            DeferXScheduler deferXMissingJdbcDependenciesFailure() {
+                throw new IllegalStateException(
+                        "DeferX 已启用 (deferx.enabled=true)，但当前类路径缺少必需的 Spring JDBC / DataSource 依赖；"
+                                + "请引入 spring-boot-starter-jdbc 或显式设置 deferx.enabled=false"
+                );
+            }
+        }
+
+        /**
+         * 当 {@code javax.sql.DataSource}、{@code DataSourceTransactionManager}、
+         * {@code PlatformTransactionManager} 中任一缺失时匹配，避免手工剔除依赖时出现启动静默空档。
+         */
+        static final class AnyJdbcClassMissingCondition implements Condition {
+            @Override
+            public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+                ClassLoader cl = context.getClassLoader();
+                return !ClassUtils.isPresent(DATASOURCE_CLASS, cl)
+                        || !ClassUtils.isPresent(JDBC_TX_MANAGER_CLASS, cl)
+                        || !ClassUtils.isPresent(PLATFORM_TX_MANAGER_CLASS, cl);
+            }
+        }
+
+        /**
+         * JDBC 类存在时解析唯一匹配的 DataSource / 事务管理器，校验方言与表结构，并注册监听器与调度器。
+         */
+        @Configuration(proxyBeanMethods = false)
+        @ConditionalOnClass(name = {
+                DATASOURCE_CLASS,
+                JDBC_TX_MANAGER_CLASS,
+                PLATFORM_TX_MANAGER_CLASS
+        })
+        static class JdbcEnabledConfiguration {
+
+            @Bean
+            io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources deferXJdbcResources(
+                    ListableBeanFactory beanFactory) {
+                return io.github.codingox.deferx.internal.jdbc.DeferXJdbcResourceResolver.resolve(beanFactory);
+            }
+
+            @Bean
+            io.github.codingox.deferx.internal.event.DeferXEventRegistry deferXEventRegistry() {
+                return new io.github.codingox.deferx.internal.event.DeferXEventRegistry();
+            }
+
+            @Bean
+            io.github.codingox.deferx.internal.event.DeferXListenerRegistrar deferXListenerRegistrar(
+                    ListableBeanFactory beanFactory,
+                    io.github.codingox.deferx.internal.event.DeferXEventRegistry eventRegistry,
+                    DeferXProperties properties) {
+                return new io.github.codingox.deferx.internal.event.DeferXListenerRegistrar(
+                        beanFactory, eventRegistry, properties);
+            }
+
+            @Bean
+            DeferXScheduler deferXScheduler(
+                    io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources resources,
+                    io.github.codingox.deferx.internal.event.DeferXEventRegistry eventRegistry) {
+                io.github.codingox.deferx.internal.event.DeferXEventCodec eventCodec =
+                        new io.github.codingox.deferx.internal.event.DeferXEventCodec();
+                return new io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler(
+                        resources, eventRegistry, eventCodec);
+            }
+        }
+    }
 }
