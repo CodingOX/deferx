@@ -3,7 +3,7 @@
 Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在同一应用内完成任务创建与消费，支持多实例部署；Redis 是可选的低延迟唤醒组件，不可用时自动退回 DB 兜底调度。
 
 > [!WARNING]
-> 当前进度：**V1 需求与技术设计已确认；Java 17 三模块骨架与双库基础探针（`#2`）及公开 API、自动装配与双库事务创建（`#3`）已落地**。活跃唯一冲突 `AlreadyExists`（`#4`）、改期/取消/查询（`#8`）、Worker / 清理 / Redis 客户端与 W-01～W-03 / V1 整体验收尚未实现与执行，未发布任何 Maven 制品。
+> 当前进度：**V1 需求与技术设计已确认；Java 17 三模块骨架与双库基础探针（`#2`）、公开 API / 自动装配与双库事务创建（`#3`）及活跃唯一冲突 `AlreadyExists` 与外层事务保护（`#4`，覆盖 MySQL 5.7.44 / 8.0.45 与 PostgreSQL 15）已落地**。改期/取消/查询（`#8`）、Worker / 清理 / Redis 客户端与 W-01～W-03 / V1 整体验收尚未实现与执行，未发布任何 Maven 制品。
 
 ## 已确认的核心能力
 
@@ -69,7 +69,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 | [V1 Worker 规格](./docs/specs/2026-12-23-deferx-v1-worker.md) | Worker 调度与消费的可实现契约与验收边界 |
 | [ADR 目录](./docs/adr/) | 架构决策，含[业务标识与重试策略演进](./docs/adr/0018-event-key-and-retry-evolution.md) |
 | [建表说明](./docs/sql/2026-12-23-deferx-schema.md) · [MySQL](./docs/sql/deferx-mysql.sql) · [PostgreSQL](./docs/sql/deferx-postgresql.sql) | 双库 DDL 与字段说明 |
-| [Java API 契约](./docs/reviews/2026-12-23-java-api.md) · [V1 配置](./docs/reviews/2026-12-23-v1-configuration.md) | 当前接口与配置契约；公开 API、配置绑定、禁用态与 `schedule` 创建已实现，改期/取消/查询及 Worker 待实现 |
+| [Java API 契约](./docs/reviews/2026-12-23-java-api.md) · [V1 配置](./docs/reviews/2026-12-23-v1-configuration.md) | 当前接口与配置契约；公开 API、配置绑定、禁用态、`schedule` 创建及 `#4` 活跃唯一冲突 `AlreadyExists` 已实现并实测，改期/取消/查询（`#8`）及 Worker 待实现 |
 | [设计评审目录](./docs/reviews/) | 当前契约、历史评审与讨论稿同目录存放，以各文件的状态标记及规格引用为准 |
 
 ## 术语速览（详见 [GLOSSARY.md](./GLOSSARY.md)）

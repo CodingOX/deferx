@@ -18,11 +18,16 @@ import java.util.List;
  * 双库基础探针容器工厂与元信息采集工具。
  *
  * <p>固定使用 Docker Hub 官方镜像与 digest，严格禁止写入任何内网镜像仓库地址。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class BaselineDatabaseContainers {
 
     public static final String MYSQL_57_IMAGE =
             "docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb";
+    public static final String MYSQL_80_IMAGE =
+            "docker.io/library/mysql:8.0.45@sha256:529b4afa138686871cf698617ef6e347a857179fa2c58e6811b6c20862a1cd6a";
     public static final String POSTGRES_15_IMAGE =
             "docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd";
 
@@ -55,6 +60,29 @@ public final class BaselineDatabaseContainers {
                 .withUrlParam("connectionTimeZone", "UTC")
                 .withUrlParam("forceConnectionTimeZoneToSession", "true")
                 .withUrlParam("useSSL", "false");
+    }
+
+    /**
+     * 创建隔离的 MySQL 8.0.45 容器（用于补测带表名前缀的活跃唯一键冲突报告，不固定 amd64 平台）。
+     */
+    public static MySQLContainer<?> newMySql80Container() {
+        DockerImageName imageName = DockerImageName.parse(MYSQL_80_IMAGE).asCompatibleSubstituteFor("mysql");
+        return new MySQLContainer<>(imageName)
+                .withCommand(
+                        "--character-set-server=utf8mb4",
+                        "--collation-server=utf8mb4_unicode_ci",
+                        "--sql-mode=STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION,ERROR_FOR_DIVISION_BY_ZERO"
+                )
+                .withDatabaseName(DATABASE_NAME)
+                .withUsername(USERNAME)
+                .withPassword(PASSWORD)
+                .withStartupTimeout(Duration.ofSeconds(180))
+                .withUrlParam("useUnicode", "true")
+                .withUrlParam("characterEncoding", "UTF-8")
+                .withUrlParam("connectionTimeZone", "UTC")
+                .withUrlParam("forceConnectionTimeZoneToSession", "true")
+                .withUrlParam("useSSL", "false")
+                .withUrlParam("allowPublicKeyRetrieval", "true");
     }
 
     /**

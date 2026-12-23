@@ -25,6 +25,9 @@ import java.util.UUID;
  * <p>通过 {@link DataSourceUtils} 获取与释放连接，确保自动加入当前 Spring 同数据源本地事务；
  * MySQL 时间列采用 UTC 字面量格式化绑定与读回，彻底规避 1000-01-01 的 Julian/Gregorian 日历偏移
  * 以及客户端会话时区差异。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class DeferXTaskRepository {
 
@@ -47,13 +50,26 @@ public final class DeferXTaskRepository {
             ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, NULL)
             """;
 
-    private static final String POSTGRES_INSERT_SQL = """
+    // 无业务标识插入绝不走活跃键冲突分支，维持普通 INSERT
+    private static final String POSTGRES_INSERT_KEYLESS_SQL = """
             INSERT INTO deferx_task (
                 id, event_type, business_key, active_key, payload, remark,
                 status, scheduled_at, execute_at, attempts, max_attempts,
                 claim_token, claimed_at, lease_until, execution_deadline,
                 last_error, created_at, updated_at, finished_at
             ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, NULL)
+            """;
+
+    // 有业务标识插入仅针对 (event_type, active_key) 定向 ON CONFLICT DO NOTHING，
+    // 避免活跃唯一冲突触发 PG 25P02 中止外层事务，同时保留主键冲突/锁超时/死锁原样传播
+    private static final String POSTGRES_INSERT_KEYED_SQL = """
+            INSERT INTO deferx_task (
+                id, event_type, business_key, active_key, payload, remark,
+                status, scheduled_at, execute_at, attempts, max_attempts,
+                claim_token, claimed_at, lease_until, execution_deadline,
+                last_error, created_at, updated_at, finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, NULL)
+            ON CONFLICT (event_type, active_key) DO NOTHING
             """;
 
     private final DataSource dataSource;
@@ -91,9 +107,11 @@ public final class DeferXTaskRepository {
     }
 
     /**
-     * 插入一条新建的 PENDING 任务行（活跃唯一冲突处理归属工单 #4，此处原样传播数据库异常）。
+     * 插入一条新建的 PENDING 任务行。
+     *
+     * @return {@code true} 表示写入成功；{@code false} 表示有业务标识且明确命中活跃唯一约束冲突（不抛出异常以保护外层事务）
      */
-    public void insertPendingTask(
+    public boolean insertPendingTask(
             UUID taskId,
             String eventTypeName,
             String businessKey,
@@ -103,14 +121,17 @@ public final class DeferXTaskRepository {
             Instant scheduledAt,
             int maxAttempts,
             Instant dbNow) {
+        if ((businessKey == null) != (activeKey == null)) {
+            throw new IllegalArgumentException("businessKey 与 activeKey 必须同时为空或同时非空");
+        }
         byte[] eventTypeBytes = eventTypeName.getBytes(StandardCharsets.UTF_8);
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
             if (dialect == DeferXDatabaseDialect.MYSQL) {
-                insertMySql(conn, taskId, eventTypeBytes, businessKey, activeKey, payload, remark,
+                return insertMySql(conn, taskId, eventTypeBytes, businessKey, activeKey, payload, remark,
                         scheduledAt, maxAttempts, dbNow);
             } else {
-                insertPostgres(conn, taskId, eventTypeBytes, businessKey, activeKey, payload, remark,
+                return insertPostgres(conn, taskId, eventTypeBytes, businessKey, activeKey, payload, remark,
                         scheduledAt, maxAttempts, dbNow);
             }
         } catch (CannotGetJdbcConnectionException ex) {
@@ -122,7 +143,7 @@ public final class DeferXTaskRepository {
         }
     }
 
-    private static void insertMySql(
+    private static boolean insertMySql(
             Connection conn,
             UUID taskId,
             byte[] eventTypeBytes,
@@ -148,10 +169,17 @@ public final class DeferXTaskRepository {
             ps.setString(10, nowLiteral);
             ps.setString(11, nowLiteral);
             ps.executeUpdate();
+            return true;
+        } catch (SQLException ex) {
+            // 仅在有业务标识且明确命中 MySQL 活跃唯一键冲突时返回 false，避免异常离开事务边界污染外层事务
+            if (activeKey != null && MySqlActiveKeyConflictClassifier.isActiveKeyConflict(ex)) {
+                return false;
+            }
+            throw ex;
         }
     }
 
-    private static void insertPostgres(
+    private static boolean insertPostgres(
             Connection conn,
             UUID taskId,
             byte[] eventTypeBytes,
@@ -164,7 +192,8 @@ public final class DeferXTaskRepository {
             Instant dbNow) throws SQLException {
         OffsetDateTime scheduledUtc = OffsetDateTime.ofInstant(scheduledAt, ZoneOffset.UTC);
         OffsetDateTime nowUtc = OffsetDateTime.ofInstant(dbNow, ZoneOffset.UTC);
-        try (PreparedStatement ps = conn.prepareStatement(POSTGRES_INSERT_SQL)) {
+        String sql = activeKey != null ? POSTGRES_INSERT_KEYED_SQL : POSTGRES_INSERT_KEYLESS_SQL;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setObject(1, taskId);
             ps.setBytes(2, eventTypeBytes);
             bindNullableString(ps, 3, businessKey);
@@ -176,7 +205,7 @@ public final class DeferXTaskRepository {
             ps.setInt(9, maxAttempts);
             ps.setObject(10, nowUtc);
             ps.setObject(11, nowUtc);
-            ps.executeUpdate();
+            return ps.executeUpdate() == 1;
         }
     }
 

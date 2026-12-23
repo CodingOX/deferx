@@ -17,15 +17,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * 基于 JDBC 的 {@link DeferXScheduler} 实现。
  *
- * <p>本工单（#3）实现全部 4 个 {@code schedule} 重载，参与同数据源本地事务（无外层事务时自开短事务）；
- * 活跃唯一冲突转 {@link ScheduleResult.AlreadyExists} 归属工单 #4，
+ * <p>已实现工单 #3（全部 4 个 {@code schedule} 重载与双库事务创建）及工单 #4
+ * （活跃唯一冲突转 {@link ScheduleResult.AlreadyExists} 且不破坏外层事务），
  * {@code reschedule}/{@code cancel}/{@code find} 归属工单 #8。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-23
  */
 public final class JdbcDeferXScheduler implements DeferXScheduler {
 
@@ -57,9 +61,9 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
         Instant alignedScheduledAt = DeferXTimeRules.validateAndCeilToMillis(scheduledAt);
         UUID taskId = UuidCreator.getTimeOrderedEpoch();
 
-        transactionTemplate.executeWithoutResult(status -> {
+        Boolean inserted = transactionTemplate.execute(status -> {
             Instant dbNow = taskRepository.queryDbNow();
-            taskRepository.insertPendingTask(
+            return taskRepository.insertPendingTask(
                     taskId,
                     prepared.metadata().eventTypeName(),
                     prepared.businessKey(),
@@ -71,7 +75,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
                     dbNow
             );
         });
-        return new ScheduleResult.Created(taskId);
+        boolean created = Objects.requireNonNull(inserted, "insertPendingTask 事务回调返回空值");
+        return created ? new ScheduleResult.Created(taskId) : new ScheduleResult.AlreadyExists();
     }
 
     @Override
@@ -89,7 +94,7 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
         Instant alignedScheduledAt = DeferXTimeRules.resolveFromDbNow(dbNow, delay);
         UUID taskId = UuidCreator.getTimeOrderedEpoch();
 
-        transactionTemplate.executeWithoutResult(status -> taskRepository.insertPendingTask(
+        Boolean inserted = transactionTemplate.execute(status -> taskRepository.insertPendingTask(
                 taskId,
                 prepared.metadata().eventTypeName(),
                 prepared.businessKey(),
@@ -100,7 +105,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
                 prepared.metadata().resolvedMaxAttempts(),
                 dbNow
         ));
-        return new ScheduleResult.Created(taskId);
+        boolean created = Objects.requireNonNull(inserted, "insertPendingTask 事务回调返回空值");
+        return created ? new ScheduleResult.Created(taskId) : new ScheduleResult.AlreadyExists();
     }
 
     /**
