@@ -18,7 +18,7 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 
 | 项 | 约束 |
 | --- | --- |
-| Java | 17+（三个模块统一 `maven.compiler.release=17`，不依赖虚拟线程或 Java 21 API） |
+| Java | 纯 Java 17（三个模块统一 `maven.compiler.release=17`，不引入 Kotlin 运行时依赖、虚拟线程或 Java 21 API） |
 | Spring Boot | 3.0.x 起的 3.x，复用接入方的 Boot 依赖管理 |
 | 数据库 | V1 仅 MySQL 与 PostgreSQL；首批验收基线 MySQL 5.7.44 + InnoDB、PostgreSQL 15 |
 | Redis | 可选，显式启用；验证加速时使用 Redis 6.2 |

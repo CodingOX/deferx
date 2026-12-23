@@ -4,7 +4,7 @@
 
 ## 1. 交付边界
 
-- 沿用 Java 17、Boot 3.0.x 起的 3.x、三个 Maven 模块和[公开 Java API](../reviews/2026-12-23-java-api.md)。Worker 与 JDBC、Redis 接缝在 autoconfigure，core 不引用实现，starter 只聚合。首批依赖真实 MySQL 5.7.44/InnoDB、PG 15；Redis 6.2 只在要验证加速时使用，纯 DB 必须可以独立启动。
+- 采用纯 Java 17 实现（不引入 Kotlin 运行时依赖），沿用 Boot 3.0.x 起的 3.x、三个 Maven 模块和[公开 Java API](../reviews/2026-12-23-java-api.md)。Worker 与 JDBC、Redis 接缝在 autoconfigure，core 不引用实现，starter 只聚合。首批依赖真实 MySQL 5.7.44/InnoDB、PG 15；Redis 6.2 只在要验证加速时使用，纯 DB 必须可以独立启动。
 - 使用仓库同一份 [MySQL](../sql/deferx-mysql.sql) / [PostgreSQL](../sql/deferx-postgresql.sql) DDL 作为验收结构；不复制出只给测试过关的方言变体。验收沿用现有表结构、API、状态及重试/幂等语义，不自动建表；不引入 Leader、额外待执行队列或 `SKIP LOCKED`。
 - 尚未选择首个接入方，也没有业务流量数据。订单超时关单是已确认的代表用例，测试中用作 fixture，不代替真实接入方；延迟 SLA、集中到期规模、生产默认值和连接池配额不在首批验收内。测试可以用明确的小租期，但不发布测试覆盖值作为默认配置。
 
