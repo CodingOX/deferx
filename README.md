@@ -3,7 +3,7 @@
 Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在同一应用内完成任务创建与消费，支持多实例部署；Redis 是可选的低延迟唤醒组件，不可用时自动退回 DB 兜底调度。
 
 > [!WARNING]
-> 当前进度：**V1 需求与技术设计已确认，工程及验收延期**。仓库内只有设计文档、ADR 与建表脚本，尚无代码与构建配置，未发布任何 Maven 制品，也未做过工程与实库/Redis 验证。
+> 当前进度：**V1 需求与技术设计已确认，Java 17 三模块骨架与双库基础探针已落地**。尚无调度、Worker 或 Redis 客户端实现，未发布任何 Maven 制品；W-01～W-03 与 V1 验收尚未执行。
 
 ## 已确认的核心能力
 
@@ -29,13 +29,33 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 
 ```text
 .
-├── GLOSSARY.md                  # 领域术语表（延迟事件、延迟任务、活跃/终态任务、业务补偿…）
+├── pom.xml                               # 多模块父工程（Java 17 / Spring Boot 3.0.13 / Testcontainers 1.21.4）
+├── deferx-core/                          # 核心模块（骨架占位，零 Spring/Redis/Kotlin 运行时依赖）
+├── deferx-spring-boot-autoconfigure/     # 自动配置模块（空入口 + 双库基础探针与双副本夹具）
+├── deferx-spring-boot-starter/           # 依赖聚合 Starter（无源码，不强制引入 Redis/JDBC/Kotlin）
+├── GLOSSARY.md                           # 领域术语表（延迟事件、延迟任务、活跃/终态任务、业务补偿…）
 └── docs/
-    ├── 2026-12-22-v1-design.md  # V1 技术设计总览（叙事，非实现契约）
-    ├── adr/                     # 架构决策记录
-    ├── specs/                   # V1 整体及 Worker 实施与验收规格
-    ├── reviews/                 # 设计评审记录（Java API、配置、失败策略、兼容性…）
-    └── sql/                     # 双库建表脚本与 DDL 说明
+    ├── 2026-12-22-v1-design.md           # V1 技术设计总览（叙事，非实现契约）
+    ├── adr/                              # 架构决策记录
+    ├── specs/                            # V1 整体及 Worker 实施与验收规格
+    ├── reviews/                          # 设计评审记录（Java API、配置、失败策略、兼容性…）
+    └── sql/                              # 双库建表脚本与 DDL 说明
+```
+
+## 本地构建与基础探针
+
+以下命令显式指定 JDK 17（本机默认 JDK 若为 21 请勿省略 `JAVA_HOME`）：
+
+```bash
+# 编译与 L1 快测（默认排除 container 标签）
+JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn clean test
+
+# 核验 Starter 聚合依赖树
+JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn dependency:tree -pl deferx-spring-boot-starter -am
+
+# 双库基础探针（需要 Docker；直接读取执行 docs/sql/ 权威 DDL）
+JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=MySqlBaselineProbeContainerTest
+JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=PostgresBaselineProbeContainerTest
 ```
 
 ## 文档导航
