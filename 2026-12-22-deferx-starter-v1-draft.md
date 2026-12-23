@@ -1,7 +1,7 @@
-# DeferX：Spring Boot 3 延迟任务 Starter · V1 技术初稿
+# DeferX：Spring Boot 3 延迟任务 Starter · V1 技术设计
 
 - 日期：2026-12-22
-- 状态：本地技术初稿，供评审；不是已批准的实现规格。
+- 状态：2026-12-23 [整体需求与技术设计已确认](./docs/reviews/2026-12-23-v1-scope-alignment.md)。实现依据为 ADR 与实施规格；尚未完成工程和实库验收。
 - **已确认方向**：做一个以 Java 17、Spring Boot 3.0.x 为最低兼容目标的 Spring Boot 3 Starter。DB 是任务真相源，Redis 是可选的低延迟唤醒组件；纯 DB 可独立运行，启用 Redis 后依然保留 DB 兜底。
 - **已确认接入范围**：V1 同时支持 MySQL 和 PostgreSQL，不支持其他数据库。业务侧只提供强类型事件 + 注解监听这一套编程模型；同应用内生产和消费，允许多实例部署，不做跨应用投递。事件以显式稳定 `@DeferXType` 名称作为 `event_type` 路由键，payload 持久化为 JSON，并要求部署期间新旧版本双向可读的向后兼容；不使用 Java 全限定类名作为持久化路由键。
 - **已确认调度方式**：Redis 模式采用「ZSET 队头 + Worker 本地等待 + Pub/Sub 提前唤醒 + 有限重查」。所有启用 Worker 的应用实例独立参与调度和消费，不选 Leader。执行期间由 Worker 自动续租，单次领取有最大执行期限。固定频率轮询 Redis 只用于对照测试。
@@ -31,7 +31,7 @@
 
 ## 业务接入示例：订单超时关闭
 
-[Java API 契约](./docs/reviews/2026-12-23-java-api.md) 已确认，尚未实现或发布。取舍见 [ADR-0010](./docs/adr/0010-java-api-contract.md)。订单仅用于推演，不代表已选定首个接入方。
+[Java API 契约](./docs/reviews/2026-12-23-java-api.md) 已确认，尚未实现或发布。取舍见 [ADR-0010](./docs/adr/0010-java-api-contract.md)。已确认以订单超时未支付自动关闭为 V1 代表用例，不绑定首个真实接入方。
 
 - 创建支持 `Instant` 或 `Duration`，改期只收 `Instant`。相对延迟从调用时的 DB 时间算起；负延迟非法，零延迟或已过去的计划时间在提交后即可竞争领取。
 - 创建返回 `Created(taskId)` 或不带 ID 的 `AlreadyExists`；取消和改期分别返回 `CancelResult` 和 `RescheduleResult`。查询只返回活跃任务的 `Optional<DeferXSnapshot>`。按业务标识定位到具体任务后，即使发生竞争，也不能转而修改同标识的新任务。
@@ -51,7 +51,7 @@ public record OrderTimeoutEvent(@DeferXKey long orderId) {}
 public void createOrder(Order order) {
     orders.save(order);
     // 最后一个参数是给排查人员看的备注，可以省略。
-    var result = jobs.schedule(new OrderTimeoutEvent(order.id()), order.expiresAt(),
+    var result = deferX.schedule(new OrderTimeoutEvent(order.id()), order.expiresAt(),
             "订单到期后检查支付状态，仍未支付则关闭");
     // 本例要求新订单必须创建对应任务；回滚是业务选择，不是重复创建的默认行为。
     if (result instanceof ScheduleResult.AlreadyExists) {
@@ -63,19 +63,19 @@ public void createOrder(Order order) {
 **查询活跃任务**：按类型和订单 ID 查当前任务，不必先查再创建。查询只是当前快照，并发创建的结果以 DB 裁决为准。
 
 ```java
-var active = jobs.find(OrderTimeoutEvent.class, order.id());
+var active = deferX.find(OrderTimeoutEvent.class, order.id());
 ```
 
 **改期与取消**：例如订单 10:30 到期，10:20 延长到 10:45；若改期成功，10:30 的旧唤醒不能领取。若 10:35 已支付，则尝试取消。以下是两个独立的业务入口片段，不是创建后的连续调用。
 
 ```java
 // 延长支付期限：在同一事务里同步更新订单截止时间，并检查改期结果。
-var change = jobs.reschedule(OrderTimeoutEvent.class, order.id(), newExpiresAt);
+var change = deferX.reschedule(OrderTimeoutEvent.class, order.id(), newExpiresAt);
 ```
 
 ```java
 // 支付成功：已领取不代表支付失败，也不代表正在执行的动作已撤回。
-var cancellation = jobs.cancel(OrderTimeoutEvent.class, order.id());
+var cancellation = deferX.cancel(OrderTimeoutEvent.class, order.id());
 ```
 
 **执行与重试**：如果没有支付或取消，任务到期后由获得执行权的实例调用监听方法。业务更新必须原子校验当前仍未支付且已过最新截止时间；条件不成立时正常返回。
@@ -146,14 +146,18 @@ public class OrderTimeoutListener {
 - 以已提交的 `FAILED` 为准，保留期内按任务 ID 只读排障。确认提交后尽力记录结构化日志与指标；等待重试、失权和结果未知均不算已确认的最终失败。日志可能漏报，不替代 DB 记录。
 - 接入方使用已有平台告警，核实业务现状后决定是否直接补偿或创建新任务。跨新旧任务必须按业务操作防重；不复活原任务，不内置可靠失败回调或通用重放。见 [ADR-0014](./docs/adr/0014-final-failure-and-compensation.md)。
 
-### 已确认：终态时间与监听耗时
+### 已确认：终态时间与分阶段观测
 
 - 复用 `finished_at`，在成功、取消、最终失败的状态变更中按 DB 时间写入；活跃时为空。只对成功任务用 `finished_at - scheduled_at` 统计从计划到成功终态的时延，不与取消或失败混算。
 - 监听耗时按调用入口到退出计为运行指标，与计划到成功的时延分开，不新增任务字段或尝试流水。未进入监听、进程崩溃没有完整耗时样本；终态记录清理后，任务表不再提供相应历史。
 
+- 按来源记录候选取得、领取请求及提交确认、监听进入及退出、结果回写及其提交结果。用运行指标区分发现、领取、交接、监听和回写，不增加任务字段或尝试流水。计时和故障对照见 [Worker 规格](./docs/specs/2026-12-23-deferx-v1-worker.md)。
+
 ### 已确认：持久化事件身份与 payload 兼容
 
-`event_type` 只取自非空且稳定的 `@DeferXType` 名称；同一 `event_type` 在一个应用中只能有一个监听方法，按名称检查重复而不是只比较 Java 类。不同任务用独立任务主键区分。事件 payload 以 JSON 文本整体读写（MySQL `LONGTEXT` / utf8mb4，PG `TEXT`），不依赖数据库 JSON 运算；V1 不另加 schema version。字段演进须满足滚动部署期间新旧消费者都能读取新旧 payload：允许新增可选字段并兼容未知字段；不得在仍可能存在对应活跃任务时删除、重命名或改变旧字段类型。需要破坏性变更时，先排空/迁移旧任务再发布。
+`event_type` 只取自非空且稳定的 `@DeferXType` 名称；同一 `event_type` 在一个应用中只能有一个监听方法，按名称检查重复而不是只比较 Java 类。不同任务用独立任务主键区分。事件 payload 以 JSON 文本整体读写（MySQL `LONGTEXT` / utf8mb4，PG `TEXT`），不依赖数据库 JSON 运算；V1 不另加 schema version。字段演进须满足滚动部署期间新旧消费者都能读取新旧 payload：允许新增可选字段并兼容未知字段；不得在仍可能存在对应活跃任务时删除、重命名或改变旧字段类型。需要破坏性变更时，按下述规则切换。
+
+同一事件名的业务标识也是持久化契约。即使 JSON 不变，增删或更换 `@DeferXKey`、改变标识类型、组合含义或编码也属于破坏性变更。发布或回滚时先停相关旧写入，排空或迁移受影响的活跃任务，退出不兼容副本后再启用新规则。见 [ADR-0018](./docs/adr/0018-event-key-and-retry-evolution.md)。
 
 ### 已确认：事件编解码、监听注册与自动装配
 
@@ -165,6 +169,7 @@ public class OrderTimeoutListener {
 
 - 全局配置提供重试策略，监听注解仅允许逐项覆盖 `maxAttempts`、`initialBackoff`、`maxBackoff`；未设置的项继承全局配置，租约和线程池参数不可覆盖。`attempts` 在 DB 成功领取时原子递增，`max-attempts` 是最大成功领取次数，包含初次领取；即使进程在调用 Handler 前崩溃，该次领取也占用一次额度，避免预处理崩溃循环绕过上限。
 - 监听方法正常返回即成功；普通异常按策略重试；明确标记为不可重试的异常直接进入终态失败；达到上限后进入终态失败。Starter 不猜测某个异常是否代表暂时性故障，业务处理器可以显式标记不可重试。
+- 创建时固定 `max_attempts`，后续始终按任务行裁决。普通失败及租约恢复需重试时，由作出裁决的副本使用当前监听逐项覆盖全局的退避参数；缺路由不调用监听，记录原因并使用全局退避。允许混跑期间间隔不同，配置变更不重算已提交的 `execute_at`。见 [ADR-0018](./docs/adr/0018-event-key-and-retry-evolution.md)。
 - 重试使用有上限的指数退避。首轮基线为最多领取 5 次，初始退避 10 秒、封顶 1 分钟；是否引入抖动待实测。
 - 监听异常或租约过期回收都以已消耗的领取次数裁定：仍有额度时转回 `PENDING` 并设置下一次 `execute_at`；没有额度时转终态 `FAILED`。转回 `PENDING` 时必须清空本轮 `claim_token`、`claimed_at`、`lease_until`、`execution_deadline`，以免被过期租约恢复路径再次领取。
 - `PENDING` 包含首次等待与退避等待，查询不引入独立的 `RETRYING` 存储状态。对尚未重新领取的等待重试任务，改期只更新下一次执行时间并保留 `attempts`；取消仍按普通活跃任务取消。`PROCESSING` 任务的改期/取消遵循领取竞态结果，返回「已领取」不假装撤回或修改正在运行的处理。
@@ -249,6 +254,9 @@ public class OrderTimeoutListener {
 | 改期或取消先提交；领取先成功 | 前者不能被旧唤醒错误执行；后者返回明确的已领取边界，不假装撤回 |
 | Redis 写失败、断连、旧索引覆盖新分值、提前弹出，或者 Worker 弹出后退出 | DB 不接受未到期任务；已经到期的任务仍可由 DB 补偿领取 |
 | 首次执行抛普通异常、显式不可重试异常、达到最大尝试次数 | 普通异常按指数退避重试；不可重试立即终态失败；尝试上限包含首次执行 |
+| JSON 不变但发布或回滚时改变业务标识；对照仅新增可选字段 | 前者按破坏性变更检查切换前提，后者需双向可读且去重、定位一致 |
+| 存量任务跨版本失败、过期恢复或缺路由 | 额度不变，当前裁决副本计算退避，缺路由用全局值并记录原因；不因配置变化改写已有排期 |
+| 分别制造 Redis 漏索引、领取锁等待、慢监听及慢回写 | 能从发现来源和各阶段证据区分延迟；提交结果未知不记成功 |
 | 监听注解只覆盖初始退避 | 仅该监听方法生效，最大领取次数和最大退避仍继承全局设置 |
 | 名称 64/65 字节、业务标识 512/513 字节，包含多字节字符；空串与未声明 | 边界值可用，超长拒绝；空串参与去重，未声明不占键 |
 | 业务标识含 U+0000、备注第 256 个码点为 U+0000、失败消息含 U+0000 | 前两者在执行 SQL 前拒绝，失败摘要转义后可记录；空串和字面文本 `\u0000` 不误判 |
@@ -279,7 +287,7 @@ public class OrderTimeoutListener {
 
 ## 补充说明
 
-- **技术核验门禁**：当前目录仅有设计文档，不是 Git 仓库。此轮只沉淀代码无关的设计初稿，没有既有模块、数据库方言、测试历史或工单配置可核验，因此跳过代码级 Technical Discovery；未建仓、未发布工单、未作性能承诺。若后续选定已有接入服务，再核验其事务边界、数据库版本、Redis 拓扑和现有测试接缝。
-- **当前阶段**：优先讨论并确认 [V1 需求与技术方向](./docs/reviews/2026-12-23-v1-scope-alignment.md)。不同应用隔离及[时间统计口径](./docs/reviews/2026-12-23-v1-scope-alignment.md#任务时间与统计口径)已确认；[最终失败的运维边界](./docs/reviews/2026-12-23-v1-failure-operations.md)已确认，示范场景仍可随真实接入方调整。见[首个应用接入清单](./docs/reviews/2026-12-23-first-app-checklist.md)。首个真实接入方、正常与降级的延迟预算、集中到期规模仍未确定；运行参数已有首轮基线，后续按实测调整。
+- **技术核验门禁**：当前仓库有设计文档与双库 DDL，尚无 Starter 工程或可核验的业务接入代码。选定接入服务后再核验其事务边界、数据库与驱动版本、Redis 拓扑和现有测试接缝。
+- **当前阶段**：[整体需求与技术设计已收口](./docs/reviews/2026-12-23-v1-scope-alignment.md)，详见[审查记录](./docs/reviews/2026-12-23-v1-closure-review.md)。首个实际接入方、正常及降级延迟预算、集中到期规模等留待[接入核实](./docs/reviews/2026-12-23-first-app-checklist.md)；首轮参数基线不是性能承诺。
 - **验证排期**：实库与 Redis 容器验证延期，不作为本轮讨论的前置条件。保留 [Worker 实施与验收规格](./docs/specs/2026-12-23-deferx-v1-worker.md) 的 W-01～W-03、双库版本和原始证据要求；恢复验证时先跑隔离环境探针，再逐片实测。不得把延期表述成已通过。
 - **技术来源**：[Spring Boot 3 自定义自动配置](https://github.com/spring-projects/spring-boot/blob/v3.5.9/spring-boot-project/spring-boot-docs/src/docs/antora/modules/reference/pages/features/developing-auto-configuration.adoc)、[Redis BZPOPMIN（仅等待非空，不等待到期）](https://redis.io/docs/latest/commands/bzpopmin/)、[Redis Lua 原子性](https://redis.io/docs/latest/develop/programmability/eval-intro/)、[Redis Pub/Sub 投递语义](https://redis.io/docs/latest/develop/pubsub/#delivery-semantics)。
