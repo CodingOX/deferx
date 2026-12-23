@@ -4,7 +4,7 @@
 
 - DeferX 是 Spring Boot 延迟任务调度 Starter：DB 为任务真相源，Redis 为可选低延迟唤醒组件。
 - 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；V1 整体实施及验收：`docs/specs/2026-12-23-deferx-v1.md`；Worker 实现与验收契约：`docs/specs/2026-12-23-deferx-v1-worker.md`；接口与配置评审：`docs/reviews/`；建表脚本：`docs/sql/`；V1 叙事总览：`docs/2026-12-22-v1-design.md`（不是可实现契约）。
-- 当前阶段：**Java 17 骨架、双库基础探针（`#2`）、V1 公开 API / 自动装配 / 双库事务创建（`#3`）与活跃唯一冲突 `AlreadyExists` 及外层事务保护（`#4`，覆盖 MySQL 5.7.44 / 8.0.45 与 PostgreSQL 15）已落地**（已完成 11 个公开契约、19 项配置、全局禁用零探测、JDBC 唯一匹配与方言/缺表校验、私有 Jackson 隔离、监听注册、4 个 `schedule` 重载及双库活跃唯一键冲突分类/不破坏外层事务；`reschedule`/`cancel`/`find` `#8`、Worker W-01～W-03 `#5`–`#7`、Redis 与 V1 整体验收仍未实现/未验证）。唯一可实现契约仍是 `docs/specs/` 与 ADR。
+- 当前阶段：**Java 17 骨架、双库基础探针（`#2`）、V1 公开 API / 自动装配 / 双库事务创建（`#3`）与活跃唯一冲突 `AlreadyExists` 及外层事务保护（`#4`，覆盖 MySQL 5.7.44 / 8.0.45 与 PostgreSQL 15）、Worker W-01 到期可执行与满载不预领（`#5`，MySQL 5.7.44 / PostgreSQL 15.20 × 纯 DB / Redis 6.2.24）已落地**（已完成 11 个公开契约、19 项配置、全局禁用零探测、JDBC 唯一匹配与方言/缺表校验、私有 Jackson 隔离、监听注册、4 个 `schedule` 重载、双库活跃唯一键冲突分类/不破坏外层事务，以及 W-01 领取循环 / 固定执行池 / 满载不预领 / Redis Lua 弹出 / 独立 DB 兜底 / 缺 Redis 依赖快速失败与参数校验；`reschedule`/`cancel`/`find` `#8`、W-02/W-03 `#6`–`#7`、R-01～R-04 `#15`、Redis 故障矩阵 `#10` 与 V1 整体验收仍未实现/未验证）。W-01 核验见 [docs/reviews/2026-12-23-w01-verification.md](docs/reviews/2026-12-23-w01-verification.md)。唯一可实现契约仍是 `docs/specs/` 与 ADR。
 
 ## 核心命令
 
@@ -29,7 +29,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 ## 架构与修改红线
 
 - **不重开已批准的 ADR**：ADR 标题下标注「已确认」的内容视为定案；待决项集中在 `docs/reviews/2026-12-23-v1-scope-alignment.md`。
-- **文档状态如实标注**：区分「已确认」「讨论中」「待工程/实库验证」。当前骨架编译、Starter 依赖树、双库基础探针、`#3` 公开 API / 自动装配 / 双库事务创建与时间边界及 `#4` 活跃唯一冲突 `AlreadyExists`（MySQL 5.7.44 / 8.0.45 与 PostgreSQL 15）已实测；`#8` 改期/取消/查询、Worker、Redis 及 W-01～W-03 / V1 验收仍**未实现、未实测**，不得写成已验证。
+- **文档状态如实标注**：区分「已确认」「讨论中」「待工程/实库验证」。当前骨架编译、Starter 依赖树、双库基础探针、`#3` 公开 API / 自动装配 / 双库事务创建与时间边界、`#4` 活跃唯一冲突 `AlreadyExists`（MySQL 5.7.44 / 8.0.45 与 PostgreSQL 15）及 `#5` W-01（双库纯 DB + Redis 6.2.24 到期/满载/独立 DB 兜底/`@Transactional` 代理）已实测；`#8` 改期/取消/查询（含 `find(UUID)`）、W-02/W-03、R-01～R-04、Redis 断连/隔离矩阵及 V1 整体验收仍**未实现、未实测**，不得写成已验证。
 - **双库 DDL 是唯一来源**：`docs/sql/deferx-mysql.sql` 与 `docs/sql/deferx-postgresql.sql` 必须语义同步；验收直接用这两份脚本，禁止复制出只为测试过关的方言变体；Starter 不自动建表。
 - **持久化与调度契约禁止偏离**（见 ADR-0002/0004/0007/0012）：单表 `deferx_task` 保存活跃与终态任务，唯一约束只限制活跃任务；不引入 Leader、额外待执行队列或 `SKIP LOCKED`；租约以 DB 时间裁决。
 - **事件路由键**：`event_type` 必须来自显式稳定的 `@DeferXType` 名称，禁止用 Java 全限定类名作持久化路由键（ADR-0001/0011）。
