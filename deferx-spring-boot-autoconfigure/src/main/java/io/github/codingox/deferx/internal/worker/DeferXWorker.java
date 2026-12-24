@@ -21,8 +21,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -34,6 +38,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 短事务锁定并采样 DB 时间裁决领取后，才交由固定大小执行池调用真实 Spring 代理监听并回写成功。
  *
  * <p>领取事务与监听调用隔离；监听必须在领取提交确认之后、成功回写之前执行。
+ * 执行中的独立续租不占用执行槽：锁主键后再采样 DB 时间，仅 {@code lease_until > dbNow} 且 token 未变才延长租约。
+ * 续租线程池宽度与执行槽相同，单个任务的行锁等待不得占满全部续租能力；领取先登记再解码，旧轮次不得覆盖新领取的续租表项。
+ * 过期恢复由独立调度驱动，不以空闲执行槽为前提：锁后确认 token 未变且 {@code lease_until <= dbNow}，
+ * 不改 attempts，按监听覆盖的封顶指数退避回到 PENDING；额度耗尽则 FAILED。
  * Redis 模式下仍按 {@code scanInterval} 保留独立 DB 兜底扫描机会，不被持续 Redis 流量饿死。
  * {@code deferx.worker.enabled=false} 时不启动调度线程、不领取、不恢复。</p>
  *
@@ -49,10 +57,15 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final boolean enabled;
     private final int concurrency;
     private final Duration scanInterval;
+    private final Duration recoveryInterval;
     private final Duration leaseDuration;
+    private final Duration renewInterval;
     private final Duration maxDuration;
     private final Duration shutdownTimeout;
+    private final Duration defaultInitialBackoff;
+    private final Duration defaultMaxBackoff;
     private final Semaphore slots;
+    private final ConcurrentMap<UUID, ClaimedTask> inFlight = new ConcurrentHashMap<>();
     private final DeferXTaskRepository taskRepository;
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
@@ -69,6 +82,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private volatile long nextDbFallbackNanos;
     private Thread loopThread;
     private volatile ThreadPoolExecutor execPool;
+    private volatile ScheduledExecutorService renewScheduler;
+    private volatile ScheduledExecutorService recoveryScheduler;
 
     public DeferXWorker(
             DeferXJdbcResources resources,
@@ -98,7 +113,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         this.enabled = properties.getWorker().isEnabled();
         this.concurrency = properties.getWorker().getConcurrency();
         this.scanInterval = resolveScanInterval(properties, redisIndex);
+        this.recoveryInterval = properties.getWorker().getRecoveryInterval();
         this.leaseDuration = properties.getExecution().getLeaseDuration();
+        this.defaultInitialBackoff = properties.getRetry().getInitialBackoff();
+        this.defaultMaxBackoff = properties.getRetry().getMaxBackoff();
+        this.renewInterval = properties.getExecution().getRenewInterval();
         this.maxDuration = properties.getExecution().getMaxDuration();
         this.shutdownTimeout = properties.getWorker().getShutdownTimeout();
         this.slots = new Semaphore(this.concurrency);
@@ -128,10 +147,20 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             throw new IllegalStateException(
                     "deferx.worker.shutdown-timeout 必须为非负时长，当前: " + shutdown);
         }
+        Duration recovery = worker.getRecoveryInterval();
+        if (recovery == null || recovery.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalStateException(
+                    "deferx.worker.recovery-interval 必须至少为 1ms，当前: " + recovery);
+        }
         Duration lease = execution.getLeaseDuration();
         if (lease == null || lease.compareTo(Duration.ofMillis(1)) < 0) {
             throw new IllegalStateException(
                     "deferx.execution.lease-duration 必须至少为 1ms，当前: " + lease);
+        }
+        Duration renew = execution.getRenewInterval();
+        if (renew == null || renew.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalStateException(
+                    "deferx.execution.renew-interval 必须至少为 1ms，当前: " + renew);
         }
         Duration max = execution.getMaxDuration();
         if (max == null || max.compareTo(lease) < 0) {
@@ -163,11 +192,36 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             running = true;
             nextDbFallbackNanos = System.nanoTime() + scanInterval.toNanos();
             execPool = newExecPool();
+            renewScheduler = newRenewScheduler();
+            recoveryScheduler = newRecoveryScheduler();
+            recoveryScheduler.scheduleWithFixedDelay(
+                    this::runRecoverySafely,
+                    recoveryInterval.toMillis(),
+                    recoveryInterval.toMillis(),
+                    TimeUnit.MILLISECONDS);
             Thread thread = new Thread(this::runLoop, "deferx-worker");
             thread.setDaemon(true);
             loopThread = thread;
             thread.start();
         }
+    }
+
+    private ScheduledExecutorService newRenewScheduler() {
+        AtomicInteger renewThreadSeq = new AtomicInteger();
+        // 续租并发与执行槽同宽：单个任务的行锁等待不能占满全部续租能力
+        return Executors.newScheduledThreadPool(Math.max(1, concurrency), r -> {
+            Thread t = new Thread(r, "deferx-worker-renew-" + renewThreadSeq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+    }
+
+    private ScheduledExecutorService newRecoveryScheduler() {
+        return Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "deferx-worker-recover");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
     private ThreadPoolExecutor newExecPool() {
@@ -214,6 +268,33 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 try {
                     if (!pool.awaitTermination(Math.max(0L, remainingMs), TimeUnit.MILLISECONDS)) {
                         log.warn("DeferX Worker 关停超时，仍有在途执行任务未退出");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            // 关停预算内仍为在途监听续租；执行池等待结束后再停续租与恢复线程
+            ScheduledExecutorService renew = renewScheduler;
+            renewScheduler = null;
+            if (renew != null) {
+                renew.shutdownNow();
+                long remainingMs = remainingMillis(deadlineNanos);
+                try {
+                    if (!renew.awaitTermination(Math.max(0L, remainingMs), TimeUnit.MILLISECONDS)) {
+                        log.warn("DeferX Worker 续租线程关停超时");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            ScheduledExecutorService recovery = recoveryScheduler;
+            recoveryScheduler = null;
+            if (recovery != null) {
+                recovery.shutdownNow();
+                long remainingMs = remainingMillis(deadlineNanos);
+                try {
+                    if (!recovery.awaitTermination(Math.max(0L, remainingMs), TimeUnit.MILLISECONDS)) {
+                        log.warn("DeferX Worker 恢复线程关停超时");
                     }
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
@@ -457,18 +538,181 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     + ", eventType=" + claimed.eventType());
             return;
         }
-        Object event;
+        // 先按本轮领取登记，避免解码停顿期间被同任务新领取覆盖后续续租表项
+        inFlight.put(claimed.taskId(), claimed);
         try {
-            event = eventCodec.decode(claimed.payload(), metadata.eventClass());
+            Object event;
+            try {
+                event = eventCodec.decode(claimed.payload(), metadata.eventClass());
+            } catch (RuntimeException ex) {
+                log.warn("DeferX 任务载荷解码失败: " + claimed.taskId(), ex);
+                return;
+            }
+            scheduleNextRenew(claimed);
+            // 领取事务已提交。监听不得包在任何 DeferX TransactionTemplate 内，以免占用回写连接。
+            if (!invokeListener(metadata, event, claimed)) {
+                return;
+            }
+            shortTx.execute(status -> completeSuccessInCurrentTx(claimed));
+        } finally {
+            inFlight.remove(claimed.taskId(), claimed);
+        }
+    }
+
+    /**
+     * 按 renew-interval 为在途任务排队下一次续租。在途续租未结束前不重叠发起。
+     */
+    private void scheduleNextRenew(ClaimedTask claimed) {
+        ScheduledExecutorService scheduler = renewScheduler;
+        if (scheduler == null || inFlight.get(claimed.taskId()) != claimed) {
+            return;
+        }
+        try {
+            scheduler.schedule(() -> runOneRenew(claimed), renewInterval.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException ignored) {
+            // 续租调度器已关停，不再发起
+        }
+    }
+
+    private void runOneRenew(ClaimedTask claimed) {
+        if (inFlight.get(claimed.taskId()) != claimed) {
+            return;
+        }
+        try {
+            renewLease(claimed);
         } catch (RuntimeException ex) {
-            log.warn("DeferX 任务载荷解码失败: " + claimed.taskId(), ex);
+            // 锁超时或 SQL 异常不是明确失权，由独立恢复流程按 DB 实际租约处理
+            log.warn("DeferX 续租失败: " + claimed.taskId(), ex);
+        } finally {
+            if (inFlight.get(claimed.taskId()) == claimed) {
+                scheduleNextRenew(claimed);
+            }
+        }
+    }
+
+    /**
+     * 短事务锁主键后另采 DB 时间：租约仍有效才延长；跨过旧租约则拒绝，影响行数 0，租约保持原值。
+     */
+    private boolean renewLease(ClaimedTask claimed) {
+        Boolean renewed = shortTx.execute(status -> {
+            var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
+            if (locked.isEmpty()) {
+                return false;
+            }
+            DeferXTaskRepository.LockedTaskRow row = locked.get();
+            Instant dbNow = taskRepository.queryDbNow();
+            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
+                    || !claimed.claimToken().equals(row.claimToken())
+                    || row.leaseUntil() == null
+                    || !row.leaseUntil().isAfter(dbNow)) {
+                return false;
+            }
+            Instant newLease = dbNow.plus(leaseDuration);
+            Instant deadline = row.executionDeadline();
+            if (deadline != null && newLease.isAfter(deadline)) {
+                newLease = deadline;
+            }
+            if (!newLease.isAfter(dbNow)) {
+                return false;
+            }
+            return taskRepository.markLeaseRenewed(
+                    claimed.taskId(), claimed.claimToken(), newLease, dbNow);
+        });
+        return Boolean.TRUE.equals(renewed);
+    }
+
+    /**
+     * 独立恢复扫描：不占用执行槽。异常不得打掉调度线程。
+     */
+    private void runRecoverySafely() {
+        if (!running) {
             return;
         }
-        // 领取事务已提交。监听不得包在任何 DeferX TransactionTemplate 内，以免占用回写连接。
-        if (!invokeListener(metadata, event, claimed)) {
+        try {
+            List<UUID> expired = taskRepository.listExpiredProcessingIds(INTERNAL_CANDIDATE_LIMIT);
+            for (UUID taskId : expired) {
+                if (!running) {
+                    return;
+                }
+                try {
+                    recoverOne(taskId);
+                } catch (RuntimeException ex) {
+                    log.warn("DeferX 过期恢复失败: " + taskId, ex);
+                }
+            }
+        } catch (RuntimeException ex) {
+            log.warn("DeferX 过期恢复扫描异常", ex);
+        }
+    }
+
+    /**
+     * 短事务锁主键后另采 DB 时间：token 未变且租约已过期才恢复；不改 attempts。
+     */
+    private void recoverOne(UUID taskId) {
+        RecoveryWrite write = shortTx.execute(status -> {
+            var locked = taskRepository.lockByIdForUpdate(taskId);
+            if (locked.isEmpty()) {
+                return RecoveryWrite.NONE;
+            }
+            DeferXTaskRepository.LockedTaskRow row = locked.get();
+            Instant dbNow = taskRepository.queryDbNow();
+            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
+                    || row.claimToken() == null
+                    || row.leaseUntil() == null
+                    || row.leaseUntil().isAfter(dbNow)) {
+                return RecoveryWrite.NONE;
+            }
+            if (row.attempts() >= row.maxAttempts()) {
+                boolean failed = taskRepository.markExpiredFailed(taskId, row.claimToken(), dbNow);
+                return failed ? RecoveryWrite.failed() : RecoveryWrite.NONE;
+            }
+            Duration initial = defaultInitialBackoff;
+            Duration max = defaultMaxBackoff;
+            DeferXEventMetadata metadata = eventRegistry.findByTypeName(row.eventType());
+            if (metadata != null) {
+                initial = metadata.resolvedInitialBackoff();
+                max = metadata.resolvedMaxBackoff();
+            }
+            Instant executeAt = dbNow.plus(computeBackoff(row.attempts(), initial, max));
+            boolean pending = taskRepository.markExpiredRecoveredPending(
+                    taskId, row.claimToken(), executeAt, dbNow);
+            return pending ? RecoveryWrite.pending(taskId, executeAt) : RecoveryWrite.NONE;
+        });
+        if (write == null || !write.written()) {
             return;
         }
-        shortTx.execute(status -> completeSuccessInCurrentTx(claimed));
+        if (write.executeAt() != null && redisIndex != null) {
+            try {
+                redisIndex.enqueue(write.taskId(), write.executeAt().toEpochMilli());
+            } catch (RuntimeException ex) {
+                log.warn("DeferX 过期恢复后写入 Redis 索引失败: " + write.taskId(), ex);
+            }
+        }
+        wake();
+    }
+
+    /**
+     * 封顶指数退避，无抖动。{@code attempts} 为已消耗次数（首次过期恢复为 1 → initialBackoff）。
+     */
+    private static Duration computeBackoff(int attempts, Duration initial, Duration max) {
+        Duration boundedInitial = initial == null ? Duration.ZERO : initial;
+        Duration boundedMax = max == null ? boundedInitial : max;
+        if (boundedInitial.compareTo(boundedMax) > 0) {
+            boundedMax = boundedInitial;
+        }
+        int shifts = Math.max(0, attempts - 1);
+        if (shifts >= 63) {
+            return boundedMax;
+        }
+        try {
+            long millis = Math.multiplyExact(boundedInitial.toMillis(), 1L << shifts);
+            if (millis >= boundedMax.toMillis()) {
+                return boundedMax;
+            }
+            return Duration.ofMillis(millis);
+        } catch (ArithmeticException ex) {
+            return boundedMax;
+        }
     }
 
     private boolean invokeListener(DeferXEventMetadata metadata, Object event, ClaimedTask claimed) {
@@ -574,6 +818,18 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             int attempts,
             int maxAttempts
     ) {
+    }
+
+    private record RecoveryWrite(boolean written, UUID taskId, Instant executeAt) {
+        static final RecoveryWrite NONE = new RecoveryWrite(false, null, null);
+
+        static RecoveryWrite pending(UUID taskId, Instant executeAt) {
+            return new RecoveryWrite(true, taskId, executeAt);
+        }
+
+        static RecoveryWrite failed() {
+            return new RecoveryWrite(true, null, null);
+        }
     }
 
     private record WorkerDeferXContext(UUID executionId, int attempt, int maxAttempts) implements DeferXContext {
