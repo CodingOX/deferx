@@ -100,6 +100,41 @@ class DeferXWorkerAndRedisConfigTest {
     }
 
     @Test
+    void resolvesPrefixFromOneActiveProfileAndApplicationName() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcAndRedisApp.class)
+                .withPropertyValues("deferx.redis.enabled=true", "deferx.worker.enabled=false",
+                        "spring.application.name=orders", "spring.profiles.active=staging")
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).as("reliable automatic Redis prefix").isNull();
+                    assertThat(context.getBean(io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex.class)
+                            .wakeChannel()).isEqualTo("deferx:staging:orders:wake");
+                });
+    }
+
+    @Test
+    void rejectsAmbiguousEnvironmentAndRedisFactories() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcAndRedisApp.class)
+                .withPropertyValues("deferx.redis.enabled=true", "deferx.worker.enabled=false",
+                        "spring.application.name=orders", "spring.profiles.active=blue,green")
+                .run(context -> assertThat(flattenMessages(context.getStartupFailure()))
+                        .contains("deferx.redis.prefix"));
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcAndRedisApp.class)
+                .withBean("secondaryRedisFactory", RedisConnectionFactory.class,
+                        () -> org.mockito.Mockito.mock(RedisConnectionFactory.class))
+                .withPropertyValues("deferx.redis.enabled=true", "deferx.worker.enabled=false",
+                        "deferx.redis.prefix=explicit")
+                .run(context -> assertThat(flattenMessages(context.getStartupFailure()))
+                        .contains("RedisConnectionFactory", "secondaryRedisFactory"));
+    }
+
+    @Test
     void shouldRejectInvalidWorkerAndExecutionPropertiesAtStartup() {
         String[][] invalidCases = {
                 {"--deferx.worker.concurrency=0"},

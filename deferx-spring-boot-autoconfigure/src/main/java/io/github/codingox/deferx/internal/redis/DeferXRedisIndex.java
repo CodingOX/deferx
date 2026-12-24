@@ -23,6 +23,10 @@ public interface DeferXRedisIndex {
      */
     List<UUID> popDue(long cutoffEpochMillis, int batch);
 
+    default Long headEpochMillis() {
+        return null;
+    }
+
     /**
      * 成功取消后从 ZSET 移除成员；不发布唤醒。
      */

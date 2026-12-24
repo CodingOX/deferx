@@ -157,6 +157,62 @@ class DeferXWorkerUnitTest {
     }
 
     @Test
+    void shouldBackOffRedisDiscoveryAndRetryAfterFailureWindow() throws Exception {
+        UUID redisCandidate = UUID.randomUUID();
+        AtomicInteger redisPopCalls = new AtomicInteger();
+        AtomicInteger dbDueCalls = new AtomicInteger();
+        DataSource ds = newStubMySqlDataSource(
+                () -> {
+                    dbDueCalls.incrementAndGet();
+                    return List.of();
+                },
+                () -> null,
+                () -> false
+        );
+        DeferXRedisIndex recoveringRedis = new DeferXRedisIndex() {
+            @Override
+            public void enqueue(UUID taskId, long executeAtEpochMillis) {
+            }
+
+            @Override
+            public List<UUID> popDue(long cutoffEpochMillis, int batch) {
+                if (redisPopCalls.incrementAndGet() == 1) {
+                    throw new IllegalStateException("simulated Redis blackout");
+                }
+                return List.of(redisCandidate);
+            }
+
+            @Override
+            public void remove(UUID taskId) {
+            }
+        };
+
+        DeferXProperties props = newProperties(1, null, Duration.ZERO);
+        DeferXWorker worker = new DeferXWorker(
+                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), recoveringRedis);
+        Field nextFallback = DeferXWorker.class.getDeclaredField("nextDbFallbackNanos");
+        nextFallback.setAccessible(true);
+        nextFallback.setLong(worker, System.nanoTime() + Duration.ofSeconds(10).toNanos());
+        Method discoverDue = DeferXWorker.class.getDeclaredMethod("discoverDue", int.class);
+        discoverDue.setAccessible(true);
+
+        assertThat(discoverDue.invoke(worker, 1)).isEqualTo(List.of());
+        assertThat(discoverDue.invoke(worker, 1))
+                .as("DB discovery should continue while Redis is inside its failure window")
+                .isEqualTo(List.of());
+        assertThat(redisPopCalls.get())
+                .as("Redis discovery should stay off the hot path during its failure window")
+                .isEqualTo(1);
+
+        Thread.sleep(1_100);
+        assertThat(discoverDue.invoke(worker, 1)).isEqualTo(List.of(redisCandidate));
+        assertThat(redisPopCalls.get())
+                .as("Redis discovery must receive a timed half-open retry")
+                .isEqualTo(2);
+        assertThat(dbDueCalls.get()).isGreaterThanOrEqualTo(3);
+    }
+
+    @Test
     void shouldWaitForInFlightExecutionWithinShutdownTimeoutOnStop() throws Exception {
         UUID taskId = UUID.randomUUID();
         AtomicBoolean claimedOnce = new AtomicBoolean(false);

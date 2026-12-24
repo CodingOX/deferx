@@ -60,10 +60,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Timeout(60)
 class MySqlIssue11C1ContainerTest {
 
-    private static final short STATUS_PROCESSING = 1;
     private static final short STATUS_SUCCESS = 2;
+    private static final short STATUS_FAILED = 4;
     private static final Duration LISTENER_WAIT = Duration.ofSeconds(15);
-    private static final Duration QUIET_WINDOW = Duration.ofSeconds(2);
 
     private static MySQLContainer<?> container;
     private static DriverManagerDataSource dataSource;
@@ -202,7 +201,7 @@ class MySqlIssue11C1ContainerTest {
 
     @Test
     void shouldNotEnterListenerWhenDecodedKeyDoesNotMatchPersistedBusinessKey()
-            throws SQLException, InterruptedException {
+            throws SQLException {
         UUID taskId = UUID.randomUUID();
         try (Connection arrange = openIndependentConnection();
              PreparedStatement insertTask = arrange.prepareStatement("""
@@ -211,10 +210,10 @@ class MySqlIssue11C1ContainerTest {
                          `status`, scheduled_at, execute_at, attempts, max_attempts,
                          claim_token, claimed_at, lease_until, execution_deadline,
                          last_error, created_at, updated_at, finished_at
-                     ) VALUES (?, ?, ?, ?, ?, NULL, 0, '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000',
-                               0, 5, NULL, NULL, NULL, NULL, NULL,
-                               '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000', NULL)
-                     """)) {
+                      ) VALUES (?, ?, ?, ?, ?, NULL, 0, '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000',
+                                0, 1, NULL, NULL, NULL, NULL, NULL,
+                                '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000', NULL)
+                      """)) {
             insertTask.setBytes(1, uuidToBytes(taskId));
             insertTask.setBytes(2, "C1_KEYED".getBytes(StandardCharsets.UTF_8));
             insertTask.setString(3, "10002");
@@ -223,19 +222,15 @@ class MySqlIssue11C1ContainerTest {
             insertTask.executeUpdate();
         }
 
-        boolean entered = ListenerProbe.entered.await(QUIET_WINDOW.toMillis(), TimeUnit.MILLISECONDS);
-        assertThat(entered)
-                .as("JSON 键 10001 与任务行 business_key=10002 不一致时不得进入监听")
-                .isFalse();
-        assertThat(ListenerProbe.calls.get()).isZero();
+        // #9 会按额度收敛解码失败；等独立连接看到最终回写，再证明未进入监听。
+        awaitStatus(taskId, STATUS_FAILED, LISTENER_WAIT);
+        assertThat(ListenerProbe.calls.get()).as("business_key 不一致时不得进入监听").isZero();
 
         try (Connection observer = openIndependentConnection()) {
             TaskRow row = readTask(observer, taskId);
-            assertThat(row.status())
-                    .as("错键任务应已被领取，失败发生在交接而非发现")
-                    .isEqualTo(STATUS_PROCESSING);
             assertThat(row.attempts()).isEqualTo(1);
             assertThat(row.businessKey()).isEqualTo("10002");
+            assertThat(row.lastError()).startsWith("DECODE:");
         }
     }
 
@@ -265,12 +260,13 @@ class MySqlIssue11C1ContainerTest {
     }
 
     private static TaskRow readTask(Connection conn, UUID taskId) throws SQLException {
-        String sql = "SELECT `status`, attempts, business_key FROM deferx_task WHERE id = ?";
+        String sql = "SELECT `status`, attempts, business_key, last_error FROM deferx_task WHERE id = ?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setBytes(1, uuidToBytes(taskId));
             try (ResultSet rs = ps.executeQuery()) {
                 assertThat(rs.next()).as("独立连接应查到任务 %s", taskId).isTrue();
-                return new TaskRow(rs.getShort("status"), rs.getInt("attempts"), rs.getString("business_key"));
+                return new TaskRow(rs.getShort("status"), rs.getInt("attempts"),
+                        rs.getString("business_key"), rs.getString("last_error"));
             }
         }
     }
@@ -282,7 +278,7 @@ class MySqlIssue11C1ContainerTest {
         return buf.array();
     }
 
-    record TaskRow(short status, int attempts, String businessKey) {
+    record TaskRow(short status, int attempts, String businessKey, String lastError) {
     }
 
     static final class DbHolder {
