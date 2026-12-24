@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="21.938" tests="6" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="17"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Mac OS X"/>
+    <property name="java.vm.specification.version" value="17"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home/lib"/>
+    <property name="sun.java.command" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261224223307762_3.jar /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/surefire 2026-12-24T22-33-04_411-jvmRun1 surefire-20261224223307762_1tmp surefire_0-20261224223307762_2tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="test" value="MySqlIssue13TimeoutAndClassificationContainerTest,PostgresIssue13TimeoutAndClassificationContainerTest,MySqlIssue13CommitUnknownContainerTest,PostgresIssue13CommitUnknownContainerTest,MySqlIssue13PoolStarvationContainerTest,PostgresIssue13PoolStarvationContainerTest,MySqlIssue13ThunderingHerdContainerTest,PostgresIssue13ThunderingHerdContainerTest"/>
+    <property name="surefire.test.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/Users/alistar"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2025-04-15"/>
+    <property name="java.home" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure"/>
+    <property name="java.vm.compressedOopsMode" value="Non-zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="FILE_LOG_CHARSET" value="UTF-8"/>
+    <property name="java.awt.headless" value="true"/>
+    <property name="surefire.real.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261224223307762_3.jar"/>
+    <property name="user.script" value="Hans"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="17.0.15+6"/>
+    <property name="user.name" value="alistar"/>
+    <property name="path.separator" value=":"/>
+    <property name="os.version" value="15.8.1"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="surefire.failIfNoSpecifiedTests" value="false"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-17.0.15+6"/>
+    <property name="localRepository" value="/Users/alistar/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/var/folders/9d/9h82dpl54yd3zf71nvl8b9qm0000gn/T/"/>
+    <property name="java.version" value="17.0.15"/>
+    <property name="user.dir" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="PID" value="67420"/>
+    <property name="CONSOLE_LOG_CHARSET" value="UTF-8"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/Users/alistar/Library/Java/Extensions:/Library/Java/Extensions:/Network/Library/Java/Extensions:/System/Library/Java/Extensions:/usr/lib/java:."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="17.0.15+6"/>
+    <property name="java.specification.maintenance.version" value="1"/>
+    <property name="deferx.repo.root" value="/Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeBig"/>
+    <property name="java.class.version" value="61.0"/>
+  </properties>
+  <testcase name="shouldHonorOriginalDbLeaseOnRenewCommitUnknownWhenActuallyUncommitted" classname="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="2.438">
+    <system-out><![CDATA[2026-12-24T22:34:43.480+08:00  INFO 67420 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-24T22:34:43.531+08:00  INFO 67420 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 69b49bd369606322f710dcad2e01f82f92c918d9554f623fb79e1fc8deeb99b4
+2026-12-24T22:34:43.594+08:00  WARN 67420 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-24T22:34:43.594+08:00  INFO 67420 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:33956/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-24T22:34:53.290+08:00  INFO 67420 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.809808S
+2026-12-24T22:34:53.290+08:00  INFO 67420 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:33956/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+[MySQL-Issue13Slice2 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+2026-12-24T22:34:53.392+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Starting...
+2026-12-24T22:34:53.395+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue13-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@684aac7
+2026-12-24T22:34:53.395+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T22:34:53.400+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 67420 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure)
+2026-12-24T22:34:53.401+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T22:34:53.445+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.05 seconds (process running for 105.643)
+2026-12-24T22:34:54.943+08:00  WARN 67420 --- [-worker-renew-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 续租未确认成功（不视为明确失权）: taskId=01a2a879-f09f-7d0e-8074-75d789c7e1d1, outcome=COMMIT_UNKNOWN
+[Issue13-Slice2 GREEN RenewUncommitted] db=mysql-5.7.44 dbNowAtFault=2026-12-24T14:34:54.985Z originalLeaseUntil=2026-12-24T14:34:55.694Z recoverDbNow=2026-12-24T14:34:55.756Z gapAfterFaultMs=771
+2026-12-24T22:34:55.790+08:00  WARN 67420 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 成功回写未获执行权: 01a2a879-f09f-7d0e-8074-75d789c7e1d1
+2026-12-24T22:34:55.791+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown initiated...
+2026-12-24T22:34:55.792+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldStopAfterExplicitRefusalOnCommittedWritebackSuccessWithoutRerunningListener" classname="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="1.034">
+    <system-out><![CDATA[2026-12-24T22:34:55.830+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Starting...
+2026-12-24T22:34:55.835+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue13-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@32561cd5
+2026-12-24T22:34:55.835+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T22:34:55.840+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 67420 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure)
+2026-12-24T22:34:55.840+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T22:34:55.877+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.04 seconds (process running for 108.074)
+2026-12-24T22:34:56.286+08:00  WARN 67420 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 成功回写未获执行权: 01a2a879-fa10-7800-8664-8c1f2cbb7cf0
+[Issue13-Slice2 GREEN WritebackCommitted] db=mysql-5.7.44 claimToken=5f7b00ce-ea1e-415d-bdd0-facbdb28cf3e writebacks=[COMMIT_UNKNOWN, EXPLICIT_REFUSAL] listenerEntries=1 finalStatus=2
+2026-12-24T22:34:56.825+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown initiated...
+2026-12-24T22:34:56.826+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldRecoverAfterClaimCommitUnknownWhenActuallyCommitted" classname="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="2.638">
+    <system-out><![CDATA[2026-12-24T22:34:56.868+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Starting...
+2026-12-24T22:34:56.873+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue13-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@73eed7b0
+2026-12-24T22:34:56.873+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T22:34:56.878+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 67420 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure)
+2026-12-24T22:34:56.878+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T22:34:56.913+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.039 seconds (process running for 109.111)
+2026-12-24T22:34:57.146+08:00  WARN 67420 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 领取任务失败: taskId=01a2a879-fe1c-77d2-bc82-f448383384a6, outcome=COMMIT_UNKNOWN
+
+org.springframework.transaction.TransactionSystemException: JDBC commit failed
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.translateException(DataSourceTransactionManager.java:439) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.doCommit(DataSourceTransactionManager.java:340) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:743) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:711) ~[spring-tx-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1255) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:635) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:477) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:413) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:249) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+Caused by: java.sql.SQLNonTransientConnectionException: commit ack lost (CLAIM)
+	at io.github.codingox.deferx.scheduler.support.CommitFaultDataSource$FaultInjectingConnectionHandler.invoke(CommitFaultDataSource.java:209) ~[test-classes/:na]
+	at jdk.proxy2/jdk.proxy2.$Proxy67.commit(Unknown Source) ~[na:na]
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.doCommit(DataSourceTransactionManager.java:337) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	... 8 common frames omitted
+
+[Issue13-Slice2 GREEN ClaimCommitted] db=mysql-5.7.44 firstToken=7fcfcc01-fefc-45fe-ac46-19fa2ffee4d5 secondToken=9285c1dc-e1cd-4f9e-8046-2a0522057500 firstLeaseUntil=2026-12-24T14:34:58.935Z recoverDbNow=2026-12-24T14:34:58.988Z finalAttempts=2 listenerEntries=1
+2026-12-24T22:34:59.464+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown initiated...
+2026-12-24T22:34:59.464+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldRescanAfterClaimCommitUnknownWhenActuallyUncommitted" classname="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="0.979">
+    <system-out><![CDATA[2026-12-24T22:34:59.514+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Starting...
+2026-12-24T22:34:59.519+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue13-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@2a4cf2d1
+2026-12-24T22:34:59.519+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T22:34:59.524+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 67420 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure)
+2026-12-24T22:34:59.524+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T22:34:59.558+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.038 seconds (process running for 111.756)
+2026-12-24T22:34:59.981+08:00  WARN 67420 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 领取任务失败: taskId=01a2a87a-0870-7d12-9617-89ab26b39ba4, outcome=COMMIT_UNKNOWN
+
+org.springframework.transaction.TransactionSystemException: JDBC commit failed
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.translateException(DataSourceTransactionManager.java:439) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.doCommit(DataSourceTransactionManager.java:340) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:743) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:711) ~[spring-tx-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1255) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:635) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:477) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:413) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:249) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+Caused by: java.sql.SQLNonTransientConnectionException: commit connection dropped (CLAIM)
+	at io.github.codingox.deferx.scheduler.support.CommitFaultDataSource$FaultInjectingConnectionHandler.invoke(CommitFaultDataSource.java:215) ~[test-classes/:na]
+	at jdk.proxy2/jdk.proxy2.$Proxy67.commit(Unknown Source) ~[na:na]
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.doCommit(DataSourceTransactionManager.java:337) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	... 8 common frames omitted
+
+[Issue13-Slice2 GREEN ClaimUncommitted] db=mysql-5.7.44 afterFaultStatus=0 afterFaultAttempts=0 claimCountSoon=1 finalAttempts=1 listenerEntries=1
+2026-12-24T22:35:00.443+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown initiated...
+2026-12-24T22:35:00.443+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldRetryUncommittedWritebackSuccessWithSameTokenWithoutRerunningListener" classname="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="0.535">
+    <system-out><![CDATA[2026-12-24T22:35:00.483+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Starting...
+2026-12-24T22:35:00.486+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue13-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@1f17fe4c
+2026-12-24T22:35:00.486+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T22:35:00.491+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 67420 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure)
+2026-12-24T22:35:00.491+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T22:35:00.529+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.042 seconds (process running for 112.726)
+[Issue13-Slice2 GREEN WritebackUncommitted] db=mysql-5.7.44 claimToken=715f44ff-a6ad-46db-91e4-52ffe7a7967a writebacks=[COMMIT_UNKNOWN, COMMITTED] listenerEntries=1 finalStatus=2
+2026-12-24T22:35:00.978+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown initiated...
+2026-12-24T22:35:00.978+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldHonorExtendedDbLeaseOnRenewCommitUnknownWhenActuallyCommitted" classname="io.github.codingox.deferx.scheduler.MySqlIssue13CommitUnknownContainerTest" time="4.199">
+    <system-out><![CDATA[2026-12-24T22:35:01.024+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Starting...
+2026-12-24T22:35:01.029+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue13-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@2de77ecf
+2026-12-24T22:35:01.029+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T22:35:01.034+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 67420 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-13-db-timeouts-starvation-unknown/deferx-spring-boot-autoconfigure)
+2026-12-24T22:35:01.034+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T22:35:01.071+08:00  INFO 67420 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.041 seconds (process running for 113.268)
+2026-12-24T22:35:02.416+08:00  WARN 67420 --- [-worker-renew-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 续租未确认成功（不视为明确失权）: taskId=01a2a87a-0e5a-7389-888b-e532850bd703, outcome=COMMIT_UNKNOWN
+[Issue13-Slice2 GREEN RenewCommitted] db=mysql-5.7.44 claimToken=582b9696-074e-448a-ba06-eef8a1f8f303 initialLeaseUntil=2026-12-24T14:35:03.783Z extendedLeaseUntil=2026-12-24T14:35:04.908Z checkedAtDbNow=2026-12-24T14:35:03.955Z recoverDbNow=2026-12-24T14:35:05.156Z
+2026-12-24T22:35:05.175+08:00  WARN 67420 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 成功回写未获执行权: 01a2a87a-0e5a-7389-888b-e532850bd703
+2026-12-24T22:35:05.177+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown initiated...
+2026-12-24T22:35:05.178+08:00  INFO 67420 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue13-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+</testsuite>

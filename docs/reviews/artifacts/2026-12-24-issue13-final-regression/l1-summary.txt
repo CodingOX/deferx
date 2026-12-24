@@ -1,0 +1,55 @@
+[INFO] Building DeferX Parent 0.1.0-SNAPSHOT                              [1/4]
+[INFO] --- clean:3.5.0:clean (default-clean) @ deferx-parent ---
+[INFO] Building DeferX Core 0.1.0-SNAPSHOT                                [2/4]
+[INFO] --- clean:3.5.0:clean (default-clean) @ deferx-core ---
+[INFO] --- resources:3.5.0:resources (default-resources) @ deferx-core ---
+[INFO] --- compiler:3.11.0:compile (default-compile) @ deferx-core ---
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ deferx-core ---
+[INFO] --- compiler:3.11.0:testCompile (default-testCompile) @ deferx-core ---
+[INFO] --- surefire:3.2.5:test (default-test) @ deferx-core ---
+[INFO] Running io.github.codingox.deferx.internal.DeferXCoreSkeletonTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.033 s -- in io.github.codingox.deferx.internal.DeferXCoreSkeletonTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Building DeferX Spring Boot Autoconfigure 0.1.0-SNAPSHOT           [3/4]
+[INFO] --- clean:3.5.0:clean (default-clean) @ deferx-spring-boot-autoconfigure ---
+[INFO] --- resources:3.5.0:resources (default-resources) @ deferx-spring-boot-autoconfigure ---
+[INFO] --- compiler:3.11.0:compile (default-compile) @ deferx-spring-boot-autoconfigure ---
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ deferx-spring-boot-autoconfigure ---
+[INFO] --- compiler:3.11.0:testCompile (default-testCompile) @ deferx-spring-boot-autoconfigure ---
+[INFO] --- surefire:3.2.5:test (default-test) @ deferx-spring-boot-autoconfigure ---
+[INFO] Running io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscriptionTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 8.255 s -- in io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscriptionTest
+[INFO] Running io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndexMutationTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.818 s -- in io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndexMutationTest
+[INFO] Running io.github.codingox.deferx.internal.scheduler.DeferXScheduleValidationTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.735 s -- in io.github.codingox.deferx.internal.scheduler.DeferXScheduleValidationTest
+[INFO] Running io.github.codingox.deferx.internal.scheduler.JdbcDeferXSchedulerRedisIndexSyncTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.007 s -- in io.github.codingox.deferx.internal.scheduler.JdbcDeferXSchedulerRedisIndexSyncTest
+[INFO] Running io.github.codingox.deferx.internal.jdbc.MySqlActiveKeyConflictClassificationTest
+[INFO] Tests run: 21, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.885 s -- in io.github.codingox.deferx.internal.jdbc.MySqlActiveKeyConflictClassificationTest
+[INFO] Running io.github.codingox.deferx.internal.worker.DeferXWorkerUnitTest
+[INFO] Tests run: 19, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 5.051 s -- in io.github.codingox.deferx.internal.worker.DeferXWorkerUnitTest
+[INFO] Running io.github.codingox.deferx.internal.event.DeferXEventCodecC1Test
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in io.github.codingox.deferx.internal.event.DeferXEventCodecC1Test
+[INFO] Running io.github.codingox.deferx.autoconfigure.DeferXDisabledModeAutoConfigurationTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.071 s -- in io.github.codingox.deferx.autoconfigure.DeferXDisabledModeAutoConfigurationTest
+[INFO] Running io.github.codingox.deferx.autoconfigure.DeferXResourceAndListenerBindingTest
+[INFO] Tests run: 17, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.003 s -- in io.github.codingox.deferx.autoconfigure.DeferXResourceAndListenerBindingTest
+[INFO] Running io.github.codingox.deferx.autoconfigure.DeferXWorkerAndRedisConfigTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.523 s -- in io.github.codingox.deferx.autoconfigure.DeferXWorkerAndRedisConfigTest
+[INFO] Tests run: 88, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Building DeferX Spring Boot Starter 0.1.0-SNAPSHOT                 [4/4]
+[INFO] --- clean:3.5.0:clean (default-clean) @ deferx-spring-boot-starter ---
+[INFO] --- resources:3.5.0:resources (default-resources) @ deferx-spring-boot-starter ---
+[INFO] --- compiler:3.11.0:compile (default-compile) @ deferx-spring-boot-starter ---
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ deferx-spring-boot-starter ---
+[INFO] --- compiler:3.11.0:testCompile (default-testCompile) @ deferx-spring-boot-starter ---
+[INFO] --- surefire:3.2.5:test (default-test) @ deferx-spring-boot-starter ---
+[INFO] Running io.github.codingox.deferx.starter.DeferXDisabledModeStarterTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.453 s -- in io.github.codingox.deferx.starter.DeferXDisabledModeStarterTest
+[INFO] Running io.github.codingox.deferx.starter.DeferXStarterSkeletonTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.052 s -- in io.github.codingox.deferx.starter.DeferXStarterSkeletonTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Reactor Summary for DeferX Parent 0.1.0-SNAPSHOT:
+[INFO] BUILD SUCCESS
+[INFO] Total time:  22.965 s
