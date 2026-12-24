@@ -29,6 +29,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,6 +84,57 @@ class DeferXScheduleValidationTest {
     }
 
     @Test
+    void shouldRejectNullAndOutOfRangeRescheduleTimesBeforeTouchingDatabase() {
+        try (ConfigurableApplicationContext ctx = startValidationApp()) {
+            DeferXScheduler deferX = ctx.getBean(DeferXScheduler.class);
+            UUID taskId = UUID.fromString("01900000-0000-7000-8000-000000000001");
+            CONNECTION_CALLS.set(0);
+
+            assertThatThrownBy(() -> deferX.reschedule(taskId, (Instant) null))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> deferX.reschedule(taskId, Instant.MIN))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> deferX.reschedule(taskId, Instant.MAX))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> deferX.reschedule(OrderEvent.class, "ord-1", null))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> deferX.reschedule(OrderEvent.class, "ord-1", Instant.parse("0999-12-31T23:59:59.999999999Z")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> deferX.reschedule(OrderEvent.class, "ord-1", Instant.parse("9999-12-31T23:59:59.000000001Z")))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(CONNECTION_CALLS.get()).as("非法改期时间拒绝前不得获取数据库连接").isZero();
+        }
+    }
+
+    @Test
+    void shouldRejectIntegerKeyForLongDeferXKeyWithExpectedActualEventType() {
+        try (ConfigurableApplicationContext ctx = startValidationApp()) {
+            DeferXScheduler deferX = ctx.getBean(DeferXScheduler.class);
+            Instant validTime = Instant.parse("2026-12-24T12:00:00Z");
+            CONNECTION_CALLS.set(0);
+
+            assertThatThrownBy(() -> deferX.find(LongKeyEvent.class, 10001))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("expected")
+                    .hasMessageContaining("actual")
+                    .hasMessageContaining("eventType")
+                    .hasMessageContaining("ISSUE8_LONG_KEY")
+                    .hasMessageContaining(Integer.class.getName());
+            assertThatThrownBy(() -> deferX.cancel(LongKeyEvent.class, 10001))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("expected")
+                    .hasMessageContaining("actual")
+                    .hasMessageContaining("eventType");
+            assertThatThrownBy(() -> deferX.reschedule(LongKeyEvent.class, 10001, validTime))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("expected")
+                    .hasMessageContaining("actual")
+                    .hasMessageContaining("eventType");
+            assertThat(CONNECTION_CALLS.get()).as("键类型不匹配拒绝前不得获取数据库连接").isZero();
+        }
+    }
+
+    @Test
     void shouldRejectUnregisteredEventNullDeclaredKeyAndNulCharacters() {
         try (ConfigurableApplicationContext ctx = startValidationApp()) {
             DeferXScheduler deferX = ctx.getBean(DeferXScheduler.class);
@@ -128,6 +180,10 @@ class DeferXScheduleValidationTest {
     record UnregisteredEvent(@DeferXKey String id) {
     }
 
+    @DeferXType("ISSUE8_LONG_KEY")
+    record LongKeyEvent(@DeferXKey long orderId) {
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = {
             DataSourceAutoConfiguration.class, DataSourceTransactionManagerAutoConfiguration.class,
@@ -150,6 +206,10 @@ class DeferXScheduleValidationTest {
             return new Object() {
                 @DeferXListener
                 public void handle(OrderEvent e) {
+                }
+
+                @DeferXListener
+                public void handleLong(LongKeyEvent e) {
                 }
             };
         }
