@@ -38,3 +38,5 @@
 
 [冻结补丁](artifacts/2026-12-24-issue21-c2-02-regression/frozen.patch) SHA-256：`b1e4242bb5f5bcbd2371f94a81384f3f02eaf6632aecb50ea176124a506c0c9a`。在仓库根目录运行 `shasum -a 256 -c docs/reviews/artifacts/2026-12-24-issue21-c2-02-regression/files.sha256` 对照本地 8 个文件。每轮复跑命令见对应 run.txt；原始日志、XML 可能含本机路径和容器环境信息，不向 GitHub 上传原件。
 
+> **冻结后补充**：[独立复评与证据边界](2026-12-24-issue20-c2-rereview.md)（`c56541b`）。red2 的失败断言存在，但其 Worker 散列对应修复后版本，不能据此确认隔离重放的生产基线。以下保留历史记录。
+
