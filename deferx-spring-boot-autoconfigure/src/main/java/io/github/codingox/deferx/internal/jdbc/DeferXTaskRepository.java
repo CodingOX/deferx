@@ -103,6 +103,7 @@ public final class DeferXTaskRepository {
 
     private static final String MYSQL_LOCK_BY_ID_SQL = """
             SELECT id, event_type, payload, business_key, `status`, attempts, max_attempts, claim_token,
+                   DATE_FORMAT(scheduled_at, '%Y-%m-%dT%H:%i:%s.%f') AS scheduled_at,
                    DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at,
                    DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until,
                    DATE_FORMAT(execution_deadline, '%Y-%m-%dT%H:%i:%s.%f') AS execution_deadline
@@ -113,7 +114,7 @@ public final class DeferXTaskRepository {
 
     private static final String POSTGRES_LOCK_BY_ID_SQL = """
             SELECT id, event_type, payload, business_key, status, attempts, max_attempts, claim_token,
-                   execute_at, lease_until, execution_deadline
+                   scheduled_at, execute_at, lease_until, execution_deadline
             FROM deferx_task
             WHERE id = ?
             FOR UPDATE
@@ -268,6 +269,20 @@ public final class DeferXTaskRepository {
                    DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at
             FROM deferx_task
             WHERE id = ? AND `status` IN (0, 1)
+            """;
+
+    private static final String MYSQL_FIND_TERMINAL_FAILED_BY_ID_SQL = """
+            SELECT id, event_type, attempts, max_attempts,
+                   DATE_FORMAT(finished_at, '%Y-%m-%dT%H:%i:%s.%f') AS finished_at,
+                   last_error
+            FROM deferx_task
+            WHERE id = ? AND `status` = 4
+            """;
+
+    private static final String POSTGRES_FIND_TERMINAL_FAILED_BY_ID_SQL = """
+            SELECT id, event_type, attempts, max_attempts, finished_at, last_error
+            FROM deferx_task
+            WHERE id = ? AND status = 4
             """;
 
     private static final String POSTGRES_FIND_ACTIVE_BY_ID_SQL = """
@@ -664,6 +679,40 @@ public final class DeferXTaskRepository {
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("写入 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 内部只读最终失败定位查询（不影响公开 {@code DeferXScheduler.find()}；仅查 status=4 且不选 payload/business_key/remark）。
+     */
+    public Optional<FailedTaskDiagnostic> findTerminalFailedById(UUID taskId) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_FIND_TERMINAL_FAILED_BY_ID_SQL
+                    : POSTGRES_FIND_TERMINAL_FAILED_BY_ID_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindUuid(ps, 1, taskId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    byte[] eventTypeBytes = rs.getBytes("event_type");
+                    String eventType = eventTypeBytes == null
+                            ? null : new String(eventTypeBytes, StandardCharsets.UTF_8);
+                    return Optional.of(new FailedTaskDiagnostic(
+                            readUuid(rs, "id"),
+                            eventType,
+                            rs.getInt("attempts"),
+                            rs.getInt("max_attempts"),
+                            readInstant(rs, "finished_at"),
+                            rs.getString("last_error")));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("查询最终失败任务诊断信息失败: " + ex.getMessage(), ex);
         } finally {
             DataSourceUtils.releaseConnection(conn, dataSource);
         }
@@ -1382,6 +1431,7 @@ public final class DeferXTaskRepository {
                 rs.getString("payload"),
                 rs.getString("business_key"),
                 rs.getShort("status"),
+                readInstant(rs, "scheduled_at"),
                 readInstant(rs, "execute_at"),
                 rs.getInt("attempts"),
                 rs.getInt("max_attempts"),
@@ -1406,12 +1456,26 @@ public final class DeferXTaskRepository {
     ) {
     }
 
+    /**
+     * 内部只读最终失败诊断快照（不含 payload / business_key / remark）。
+     */
+    public record FailedTaskDiagnostic(
+            UUID taskId,
+            String eventType,
+            int attempts,
+            int maxAttempts,
+            Instant finishedAt,
+            String lastError
+    ) {
+    }
+
     public record LockedTaskRow(
             UUID id,
             String eventType,
             String payload,
             String businessKey,
             short status,
+            Instant scheduledAt,
             Instant executeAt,
             int attempts,
             int maxAttempts,
