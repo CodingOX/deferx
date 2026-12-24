@@ -1,6 +1,10 @@
 package io.github.codingox.deferx.scheduler;
 
+import io.github.codingox.deferx.ActiveTaskStatus;
+import io.github.codingox.deferx.CancelResult;
 import io.github.codingox.deferx.RescheduleResult;
+import io.github.codingox.deferx.ScheduleResult;
+import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness;
@@ -8,6 +12,8 @@ import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.Cap1T
 import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.Dialect;
 import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.ListenerGate;
 import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.OrderTimeoutEvent;
+import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.RemovedRouteEvent;
+
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -40,15 +46,130 @@ class C2ReplicaSwitchContainerTest {
         verifySwitch(BaselineDatabaseContainers.newPostgresContainer(), Dialect.POSTGRES);
     }
 
+    @Test
+    void mysqlShouldUseCurrentGlobalBackoffAfterRouteRemoval() throws Exception {
+        verifyRouteRemoval(BaselineDatabaseContainers.newMySqlContainer(), Dialect.MYSQL);
+    }
+
+    @Test
+    void postgresShouldUseCurrentGlobalBackoffAfterRouteRemoval() throws Exception {
+        verifyRouteRemoval(BaselineDatabaseContainers.newPostgresContainer(), Dialect.POSTGRES);
+    }
+
+    // 先复核恢复行冻结，再公开取消该样本。后续启动消费时库内只剩一条活跃任务。
+    private void verifyRouteRemoval(JdbcDatabaseContainer<?> container, Dialect dialect) throws Exception {
+        try (container) {
+            container.start();
+            ListenerGate.reset();
+            UUID expired;
+            UUID due;
+            try (var creator = C2RetryContainerHarness.startCreator(container, dialect)) {
+                expired = createBeforeRouteRemoval(creator, 21005L);
+                creator.expireFirstClaim(expired);
+                try (var conn = creator.openIndependentConnection()) {
+                    var row = creator.readTask(conn, expired);
+                    assertThat(row.status()).isEqualTo((short) 1);
+                    assertThat(row.claimToken()).isNotNull();
+                    assertThat(row.leaseUntil()).isBefore(creator.readDbNow(conn));
+                    System.out.println("[C2 无路由过期预置] " + dialect + " " + expired + " " + row);
+                }
+            }
+            Instant recoveryTime = assertGlobalRetry(container, dialect, expired, false);
+            try (var creator = C2RetryContainerHarness.reopenCreator(container, dialect)) {
+                assertFrozen(creator, expired, recoveryTime, "ROUTE:missing");
+                assertThat(creator.scheduler().cancel(expired)).isEqualTo(CancelResult.CANCELLED);
+                due = createBeforeRouteRemoval(creator, 21006L);
+            }
+            Instant claimTime = assertGlobalRetry(container, dialect, due, true);
+            try (var observer = C2RetryContainerHarness.reopenCreator(container, dialect)) {
+                assertFrozen(observer, due, claimTime, "ROUTE:missing");
+            }
+            assertThat(ListenerGate.invocations.get()).isZero();
+        }
+    }
+
+    private UUID createBeforeRouteRemoval(C2RetryContainerHarness creator, long key) throws Exception {
+        assertPolicy(creator, C2RetryContainerHarness.UNROUTED_EVENT_TYPE, 5, 60);
+        var result = creator.scheduler().schedule(new RemovedRouteEvent(key),
+                Instant.parse("2020-01-01T00:00:00Z"), "C2 创建后移除路由");
+        assertThat(result).isInstanceOf(ScheduleResult.Created.class);
+        UUID id = ((ScheduleResult.Created) result).taskId();
+        try (var conn = creator.openIndependentConnection()) {
+            var row = creator.readTask(conn, id);
+            assertThat(row.status()).isZero();
+            assertThat(row.attempts()).isZero();
+            assertThat(row.maxAttempts()).isEqualTo(5);
+        }
+        return id;
+    }
+
+    private Instant assertGlobalRetry(JdbcDatabaseContainer<?> container, Dialect dialect, UUID id, boolean claim)
+            throws Exception {
+        String path = claim ? "领取" : "恢复";
+        try (var judge = claim ? C2RetryContainerHarness.startClaimObserver(container, dialect, id)
+                : C2RetryContainerHarness.startDecisionReplica(container, dialect, 1)) {
+            assertPolicy(judge, "C2_CAP1_TIMEOUT", 1, 20);
+            var retry = judge.context().getBean(DeferXProperties.class).getRetry();
+            assertThat(retry.getMaxAttempts()).isOne();
+            assertThat(retry.getInitialBackoff()).isEqualTo(Duration.ofSeconds(10));
+            assertThat(judge.context().getBean(DeferXEventRegistry.class)
+                    .findByTypeName(C2RetryContainerHarness.UNROUTED_EVENT_TYPE)).isNull();
+            var row = judge.awaitPendingWithLastError(id, Duration.ofSeconds(claim ? 5 : 18)).row();
+            if (claim) {
+                var claimed = judge.observedClaim();
+                assertThat(claimed).as("独立连接须实际看到首次领取提交").isNotNull();
+                assertThat(claimed.status()).isEqualTo((short) 1);
+                assertThat(claimed.claimToken()).isNotNull();
+                assertThat(claimed.attempts()).isOne();
+                assertThat(claimed.maxAttempts()).isEqualTo(5);
+                assertThat(claimed.lastError()).isNull();
+                assertThat(row.updatedAt()).isBefore(claimed.leaseUntil());
+                System.out.println("[C2 无路由已领取] " + dialect + " " + id + " " + claimed);
+            }
+            assertThat(row.lastError()).isEqualTo("ROUTE:missing");
+            assertThat(row.attempts()).isOne();
+            assertThat(row.maxAttempts()).isEqualTo(5);
+            assertThat(row.activeKeyPresent()).isTrue();
+            assertThat(row.claimToken()).isNull();
+            assertThat(row.executeAt()).isEqualTo(row.updatedAt().plusSeconds(10));
+            var view = judge.scheduler().find(id).orElseThrow();
+            assertThat(view.status()).isEqualTo(ActiveTaskStatus.PENDING);
+            assertThat(view.maxAttempts()).isEqualTo(5);
+            assertThat(view.attempts()).isOne();
+            assertThat(view.executeAt()).isEqualTo(row.executeAt());
+            assertThat(ListenerGate.invocations.get()).isZero();
+            System.out.println("[C2 无路由" + path + "] " + dialect + " " + id + " " + row);
+            return row.executeAt();
+        }
+    }
+
+    private void assertFrozen(C2RetryContainerHarness observer, UUID id, Instant expected, String reason) throws Exception {
+        // 验证配置已真实切回 60 秒。既核对公开快照，也核对独立连接，不触发改期。
+        var retry = observer.context().getBean(DeferXProperties.class).getRetry();
+        assertThat(retry.getInitialBackoff()).isEqualTo(Duration.ofSeconds(60));
+        assertThat(observer.scheduler().find(id).orElseThrow().executeAt()).isEqualTo(expected);
+        try (var conn = observer.openIndependentConnection()) {
+            var row = observer.readTask(conn, id);
+            assertThat(row.status()).isZero();
+            assertThat(row.maxAttempts()).isEqualTo(5);
+            assertThat(row.lastError()).isEqualTo(reason);
+            assertThat(row.attempts()).isOne();
+            assertThat(row.executeAt()).isEqualTo(expected);
+            System.out.println("[C2 已切回 60s] " + observer.dialect() + " " + id + " " + row);
+        }
+    }
+
     private void verifySwitch(JdbcDatabaseContainer<?> container, Dialect dialect) throws Exception {
         try (container) {
             container.start();
+            // 先测反向过期，避免等待恢复扫描期间前一轮的 20s 重试提前进入下一轮领取。
+            verifyExpiredTerminal(container, dialect);
             UUID ordinary;
             UUID expired;
             UUID terminal;
             Instant ordinaryRetry;
             Instant expiredRetry;
-            try (var creator = C2RetryContainerHarness.startCreator(container, dialect)) {
+            try (var creator = C2RetryContainerHarness.reopenCreator(container, dialect)) {
                 assertPolicy(creator, "C2_CAP1_TIMEOUT", 5, 60);
                 assertPolicy(creator, "C2_ORDER_TIMEOUT", 1, 60);
                 ordinary = creator.scheduleDueCap1Order(21001L);
@@ -77,6 +198,13 @@ class C2ReplicaSwitchContainerTest {
                 assertListener(ordinary, 5);
             }
 
+            // 当前监听退避 20s → 60s。暂停消费，仅核实落库时间不因重启而重算。
+            try (var observer = C2RetryContainerHarness.reopenCreator(container, dialect)) {
+                assertPolicy(observer, "C2_CAP1_TIMEOUT", 5, 60);
+                assertFrozen(observer, ordinary, ordinaryRetry, "LISTENER:RuntimeException");
+                assertFrozen(observer, expired, expiredRetry, "LEASE:expired");
+            }
+
             ListenerGate.reset();
             try (var judge = C2RetryContainerHarness.startDecisionReplica(container, dialect, 5)) {
                 assertPolicy(judge, "C2_ORDER_TIMEOUT", 5, 20);
@@ -97,6 +225,40 @@ class C2ReplicaSwitchContainerTest {
                 assertThat(judge.scheduler().find(OrderTimeoutEvent.class, 21003L)).isEmpty();
                 System.out.println("[C2-02 1→5] " + dialect + " " + failed);
             }
+        }
+    }
+
+    private void verifyExpiredTerminal(JdbcDatabaseContainer<?> container, Dialect dialect) throws Exception {
+        UUID expiredTerminal;
+        ListenerGate.reset();
+        try (var creator = C2RetryContainerHarness.startCreator(container, dialect)) {
+            assertPolicy(creator, "C2_ORDER_TIMEOUT", 1, 60);
+            expiredTerminal = creator.scheduleDueOrder(21004L);
+            try (var conn = creator.openIndependentConnection()) {
+                var created = creator.readTask(conn, expiredTerminal);
+                assertThat(created.maxAttempts()).isOne();
+                assertThat(created.attempts()).isZero();
+                System.out.println("[C2 反向创建] " + dialect + " " + expiredTerminal + " " + created);
+            }
+            creator.expireFirstClaim(expiredTerminal);
+        }
+        try (var judge = C2RetryContainerHarness.startDecisionReplica(container, dialect, 5)) {
+            assertPolicy(judge, "C2_ORDER_TIMEOUT", 5, 20);
+            var recovered = judge.awaitRecoveredFailed(expiredTerminal, Duration.ofSeconds(16)).row();
+            assertThat(ListenerGate.invocations.get()).isZero();
+            assertThat(recovered.status()).isEqualTo((short) 4);
+            assertThat(recovered.attempts()).isOne();
+            assertThat(recovered.maxAttempts()).isOne();
+            assertThat(recovered.claimToken()).isNull();
+            assertThat(recovered.leaseUntil()).isNull();
+            assertThat(recovered.claimedAt()).isNull();
+            assertThat(recovered.executionDeadline()).isNull();
+            assertThat(recovered.lastError()).isEqualTo("LEASE:expired");
+            assertThat(recovered.finishedAt()).isNotNull();
+            assertThat(recovered.activeKeyPresent()).isFalse();
+            assertThat(judge.scheduler().find(expiredTerminal)).isEmpty();
+            assertThat(judge.scheduler().find(OrderTimeoutEvent.class, 21004L)).isEmpty();
+            System.out.println("[C2 1→5 过期] " + dialect + " " + expiredTerminal + " " + recovered);
         }
     }
 

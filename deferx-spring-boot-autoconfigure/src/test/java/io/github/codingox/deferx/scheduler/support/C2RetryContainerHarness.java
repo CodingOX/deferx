@@ -25,6 +25,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
@@ -85,7 +86,8 @@ public final class C2RetryContainerHarness implements AutoCloseable {
     private static final short STATUS_SUCCESS = 2;
     private static final short STATUS_FAILED = 4;
 
-    private static DataSource beanDataSource;
+    // 与夹具原有的串行上下文边界一致，事务管理器和数据源由同一轮装配，不在副本间共享观察结果。
+    private static DataSourceTransactionManager beanManager;
 
     private final Dialect dialect;
     private final JdbcDatabaseContainer<?> container;
@@ -111,7 +113,13 @@ public final class C2RetryContainerHarness implements AutoCloseable {
     /** 创建端只建表一次且禁用 Worker；切换上下文后沿用同一个容器，绝不重建任务表。 */
     public static C2RetryContainerHarness startCreator(JdbcDatabaseContainer<?> container, Dialect dialect)
             throws SQLException {
-        return openReplica(container, dialect, loadDdl(container, dialect), true, 5, GLOBAL_INITIAL_BACKOFF);
+        return openReplica(container, dialect, loadDdl(container, dialect), true, 5, Duration.ofSeconds(60));
+    }
+
+    /** 恢复创建配置但不重建表、不启动消费；即使退避已到期，也能观察原行而不触发新领取。 */
+    public static C2RetryContainerHarness reopenCreator(JdbcDatabaseContainer<?> container, Dialect dialect) {
+        return openReplica(container, dialect, new DriverManagerDataSource(
+                container.getJdbcUrl(), container.getUsername(), container.getPassword()), true, 5, Duration.ofSeconds(60));
     }
 
     public static C2RetryContainerHarness startDecisionReplica(
@@ -129,7 +137,21 @@ public final class C2RetryContainerHarness implements AutoCloseable {
     private static C2RetryContainerHarness openReplica(
             JdbcDatabaseContainer<?> container, Dialect dialect, DataSource dataSource, boolean creator, int currentMax,
             Duration initialBackoff) {
-        beanDataSource = dataSource;
+        return openReplica(container, dialect, new DataSourceTransactionManager(dataSource), creator,
+                currentMax, initialBackoff);
+    }
+
+    /** 在真实 JDBC 提交之后、Worker 拿到领取结果之前，从第二条连接读取目标任务。 */
+    public static C2RetryContainerHarness startClaimObserver(
+            JdbcDatabaseContainer<?> container, Dialect dialect, UUID id) {
+        var ds = new DriverManagerDataSource(container.getJdbcUrl(), container.getUsername(), container.getPassword());
+        return openReplica(container, dialect, new ClaimObserver(ds, dialect, id), false, 1, GLOBAL_INITIAL_BACKOFF);
+    }
+
+    private static C2RetryContainerHarness openReplica(
+            JdbcDatabaseContainer<?> container, Dialect dialect, DataSourceTransactionManager manager,
+            boolean creator, int currentMax, Duration initialBackoff) {
+        beanManager = manager;
         SpringApplication app = new SpringApplication(C2RetryApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
         ConfigurableApplicationContext context = app.run(
@@ -420,6 +442,10 @@ public final class C2RetryContainerHarness implements AutoCloseable {
     }
 
     public RawTask readTask(Connection conn, UUID taskId) throws SQLException {
+        return readTask(conn, taskId, dialect);
+    }
+
+    private static RawTask readTask(Connection conn, UUID taskId, Dialect dialect) throws SQLException {
         if (dialect == Dialect.MYSQL) {
             String sql = """
                     SELECT `status`, attempts, max_attempts, claim_token, last_error, active_key,
@@ -752,7 +778,43 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         if (context != null) {
             context.close();
         }
-        beanDataSource = null;
+        beanManager = null;
+    }
+
+    /**
+     * 失败回写可能快于观察端轮询。只给首次无路由领取启用探针，保持原有事务和 SQL；
+     * 先真实提交，再用独立连接读取可见状态。没有拿到 PROCESSING 证据时绝不以终态代替。
+     */
+    private static final class ClaimObserver extends DataSourceTransactionManager {
+        private final Dialect dialect;
+        private final UUID id;
+        private volatile RawTask observed;
+
+        private ClaimObserver(DataSource ds, Dialect dialect, UUID id) {
+            super(ds);
+            this.dialect = dialect;
+            this.id = id;
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+            super.doCommit(status);
+            if (observed != null) {
+                return;
+            }
+            try (Connection conn = obtainDataSource().getConnection()) {
+                RawTask row = readTask(conn, id, dialect);
+                if (row.status() == 1) {
+                    observed = row;
+                }
+            } catch (SQLException e) {
+                throw new AssertionError("无法独立观察首次领取提交", e);
+            }
+        }
+    }
+
+    public RawTask observedClaim() {
+        return context.getBean(ClaimObserver.class).observed;
     }
 
     public record RawTask(
@@ -932,8 +994,18 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         }
     }
 
-    /** 与裁决副本使用相同事件类型及业务标识，只有监听配置不同。创建端不得消费。 */
+    /** 仅在创建端注册；裁决端不再认识该类型，保留真实 schedule 产生的额度、键和载荷。 */
+    @DeferXType(UNROUTED_EVENT_TYPE)
+    public record RemovedRouteEvent(@DeferXKey long orderId) {
+    }
+
+    /** 创建端停用消费，裁决端的监听配置和可用路由均可不同。 */
     public static class CreationListeners {
+        @DeferXListener(maxAttempts = 5, initialBackoff = "60s", maxBackoff = "60s")
+        public void removed(RemovedRouteEvent event) {
+            throw new AssertionError("创建端不应执行任务");
+        }
+
         @DeferXListener(maxAttempts = 5, initialBackoff = "60s", maxBackoff = "60s")
         public void five(Cap1TimeoutEvent event) {
             throw new AssertionError("创建端不应执行任务");
@@ -955,12 +1027,12 @@ public final class C2RetryContainerHarness implements AutoCloseable {
     static class C2RetryApp {
         @Bean
         DataSource dataSource() {
-            return beanDataSource;
+            return beanManager.getDataSource();
         }
 
         @Bean
-        PlatformTransactionManager transactionManager(DataSource ds) {
-            return new DataSourceTransactionManager(ds);
+        PlatformTransactionManager transactionManager() {
+            return beanManager;
         }
 
         @Bean
