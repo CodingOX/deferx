@@ -1,0 +1,1 @@
+JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=MySqlIssue13ThunderingHerdContainerTest,PostgresIssue13ThunderingHerdContainerTest

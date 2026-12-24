@@ -10,14 +10,27 @@ import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.event.DeferXKeyDescriptor;
 import io.github.codingox.deferx.internal.event.DeferXKeyType;
 import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
+import io.github.codingox.deferx.internal.jdbc.DeferXDbTimeouts;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
+import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbCallEvent;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.UnexpectedRollbackException;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -38,12 +51,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * {@link DeferXWorker} L1 单元测试：覆盖全失败不空转、Redis 持续流量下独立 DB 兜底与关停有界等待。
@@ -58,6 +73,606 @@ class DeferXWorkerUnitTest {
     private static final String FUTURE_LITERAL = "2026-12-23T00:00:30.000000";
 
     /** 退避先指数倍增再封顶，最后才向上对齐到双库共同支持的毫秒刻度。 */
+    @Test
+    void shouldParsePostgresTimeoutDurationsToMillis() {
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis(null)).isZero();
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("")).isZero();
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("0")).isZero();
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("off")).isZero();
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("5s")).isEqualTo(5_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("5000ms")).isEqualTo(5_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1min")).isEqualTo(60_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("2h")).isEqualTo(7_200_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1d")).isEqualTo(86_400_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("500us")).isEqualTo(1L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("2500")).isEqualTo(2_500L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("5 s")).isEqualTo(5_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1min 30s")).isEqualTo(90_000L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1h 2min 500ms")).isEqualTo(3_720_500L);
+        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1min 500us")).isEqualTo(60_001L);
+        assertThatThrownBy(() -> DeferXDbTimeouts.parsePgDurationMillis("1x"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DeferXDbTimeouts.parsePgDurationMillis("1min abc"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void shouldIsolateQueryDbNowTimeoutBetweenUserAndWorkerPaths() {
+        List<Integer> capturedTimeouts = new CopyOnWriteArrayList<>();
+        Statement stmt = (Statement) Proxy.newProxyInstance(
+                Statement.class.getClassLoader(),
+                new Class<?>[]{Statement.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "setQueryTimeout" -> {
+                        capturedTimeouts.add((Integer) a[0]);
+                        yield null;
+                    }
+                    case "executeQuery" -> singleNowResultSet();
+                    case "close" -> null;
+                    case "isClosed" -> false;
+                    default -> defaultReturn(m.getReturnType());
+                });
+        Connection conn = (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "createStatement" -> stmt;
+                    case "getAutoCommit" -> true;
+                    case "isClosed" -> false;
+                    case "close", "commit", "rollback", "setAutoCommit" -> null;
+                    default -> defaultReturn(m.getReturnType());
+                });
+        DataSource ds = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getConnection" -> conn;
+                    case "toString" -> "TimeoutCheckStubDs";
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> defaultReturn(m.getReturnType());
+                });
+        DeferXTaskRepository repo = new DeferXTaskRepository(newResources(ds));
+
+        repo.queryDbNow();
+        assertThat(capturedTimeouts)
+                .as("用户/清理路径 queryDbNow 不得调用 stmt.setQueryTimeout")
+                .isEmpty();
+
+        repo.queryWorkerDbNow();
+        assertThat(capturedTimeouts)
+                .as("Worker 路径 queryWorkerDbNow 必须调用 stmt.setQueryTimeout(10)")
+                .containsExactly(10);
+    }
+
+    @Test
+    void shouldIsolateObserverRuntimeExceptionWithoutFlippingOutcomeOrRetrying() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        AtomicInteger commitCalls = new AtomicInteger();
+        AtomicBoolean rowRefused = new AtomicBoolean(false);
+        DataSource ds = newStubMySqlDataSource(
+                List::of,
+                () -> rowRefused.get()
+                        ? new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 2,
+                                PAST_LITERAL, 1, 5, null, null)
+                        : new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 0,
+                                PAST_LITERAL, 0, 5, null, FUTURE_LITERAL),
+                () -> true
+        );
+        PlatformTransactionManager countingTm = commitFailingTxManager(commitCalls::incrementAndGet);
+        DeferXWorker worker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", countingTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                throw new RuntimeException("observer boom on " + event.operation());
+            }
+        });
+
+        // 1. CLAIM 提交成功 -> 仍返回 COMMITTED（不反转成 COMMIT_UNKNOWN）
+        Method claim = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
+        claim.setAccessible(true);
+        Object claimResult = claim.invoke(worker, taskId);
+        Method outcomeMethod = claimResult.getClass().getDeclaredMethod("outcome");
+        outcomeMethod.setAccessible(true);
+        assertThat(outcomeMethod.invoke(claimResult)).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(commitCalls.get()).isEqualTo(1);
+
+        // 2. RENEW 明确拒绝 -> 仍返回 EXPLICIT_REFUSAL
+        rowRefused.set(true);
+        Class<?> claimedType = claimedTaskType();
+        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        Method renewLease = DeferXWorker.class.getDeclaredMethod("renewLease", claimedType);
+        renewLease.setAccessible(true);
+        assertThat(renewLease.invoke(worker, claimed)).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
+        assertThat(commitCalls.get()).isEqualTo(2);
+
+        // 3. COMPLETE_SUCCESS 首次提交成功 -> 观察者抛异常不得触发误重试
+        rowRefused.set(false);
+        DataSource completeDs = newStubMySqlDataSource(
+                List::of,
+                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
+                        PAST_LITERAL, 1, 5, token, FUTURE_LITERAL),
+                () -> true
+        );
+        AtomicInteger completeCommits = new AtomicInteger();
+        DeferXWorker completeWorker = new DeferXWorker(
+                new DeferXJdbcResources(
+                        "stubDs", completeDs, completeDs, "stubTm",
+                        commitFailingTxManager(completeCommits::incrementAndGet),
+                        DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        completeWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                throw new RuntimeException("observer boom on complete");
+            }
+        });
+        Method completeSuccess = DeferXWorker.class.getDeclaredMethod("completeSuccess", claimedType);
+        completeSuccess.setAccessible(true);
+        Object completeClaimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        completeSuccess.invoke(completeWorker, completeClaimed);
+        assertThat(completeCommits.get())
+                .as("COMPLETE_SUCCESS 真实提交成功后，观察者异常不得引发重试")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void shouldClassifyReadOnlyCommitUnknownIllegalTxStateAndLazyConnectionFailure() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
+
+        // 1. 只读 EXPLICIT_REFUSAL + commit 抛 TransactionSystemException -> COMMIT_UNKNOWN & writeStarted=false
+        DataSource emptyDs = newStubMySqlDataSource(List::of, () -> null, () -> true);
+        DeferXWorker readOnlyUnknownWorker = new DeferXWorker(
+                new DeferXJdbcResources(
+                        "stubDs", emptyDs, emptyDs, "stubTm",
+                        commitFailingTxManager(() -> {
+                            throw new TransactionSystemException("readonly commit ack lost");
+                        }),
+                        DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        readOnlyUnknownWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        Method claim = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
+        claim.setAccessible(true);
+        claim.invoke(readOnlyUnknownWorker, taskId);
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+            assertThat(e.writeStarted()).isFalse();
+        });
+
+        // 2. getTransaction 抛 IllegalTransactionStateException -> DB_LOCK_OR_SQL_FAILED & writeStarted=false
+        events.clear();
+        PlatformTransactionManager illegalStateTm = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                throw new IllegalTransactionStateException("simulated invalid tx state");
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+            }
+        };
+        DeferXWorker illegalStateWorker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", emptyDs, emptyDs, "stubTm", illegalStateTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        illegalStateWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        claim.invoke(illegalStateWorker, taskId);
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
+            assertThat(e.writeStarted()).isFalse();
+        });
+
+        // 3. IN_TRANSACTION 写前抛 CannotGetJdbcConnectionException -> CONNECTION_ACQUISITION_FAILED & writeStarted=false
+        events.clear();
+        DataSource directConnFailDs = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getConnection" -> throw new CannotGetJdbcConnectionException("lazy pool exhausted");
+                    case "toString" -> "LazyFailDs";
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> defaultReturn(m.getReturnType());
+                });
+        DeferXWorker lazyFailWorker = new DeferXWorker(
+                new DeferXJdbcResources(
+                        "stubDs", directConnFailDs, directConnFailDs, "stubTm",
+                        commitFailingTxManager(() -> {}),
+                        DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        lazyFailWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        claim.invoke(lazyFailWorker, taskId);
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.CONNECTION_ACQUISITION_FAILED);
+            assertThat(e.writeStarted()).isFalse();
+        });
+    }
+
+    @Test
+    void shouldClassifyCommitUnknownAndUnexpectedRollbackDistinctly() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        DataSource ds = newStubMySqlDataSource(
+                () -> List.of(taskId),
+                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 0,
+                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL),
+                () -> true
+        );
+        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
+
+        PlatformTransactionManager unknownCommitTm = commitFailingTxManager(
+                () -> {
+                    throw new TransactionSystemException("simulated commit packet loss");
+                });
+        DeferXWorker unknownWorker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", unknownCommitTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofMillis(100), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        unknownWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        Method claim = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
+        claim.setAccessible(true);
+        claim.invoke(unknownWorker, taskId);
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.operation()).isEqualTo(DbOperation.CLAIM);
+            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+            assertThat(e.writeStarted()).isTrue();
+        });
+
+        events.clear();
+        PlatformTransactionManager rollbackCommitTm = commitFailingTxManager(
+                () -> {
+                    throw new UnexpectedRollbackException("simulated rollback on commit");
+                });
+        DeferXWorker rollbackWorker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", rollbackCommitTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                newProperties(1, Duration.ofMillis(100), Duration.ofSeconds(1)),
+                new DeferXEventCodec(),
+                null);
+        rollbackWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        claim.invoke(rollbackWorker, taskId);
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.operation()).isEqualTo(DbOperation.CLAIM);
+            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
+            assertThat(e.writeStarted()).isTrue();
+        });
+        // null 观察者安全回退为 NO_OP
+        rollbackWorker.setDiagnosticObserver(null);
+        claim.invoke(rollbackWorker, taskId);
+    }
+
+    @Test
+    void shouldKeepRenewingAfterLockFailureAndStopAfterExplicitRefusal() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        AtomicInteger calls = new AtomicInteger();
+        DataSource ds = newStubMySqlDataSource(
+                List::of,
+                () -> {
+                    if (calls.incrementAndGet() == 1) {
+                        throw new SQLException("simulated lock timeout");
+                    }
+                    // 第二次模拟明确失权（token 不匹配）
+                    return new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
+                            PAST_LITERAL, 1, 5, UUID.randomUUID(), FUTURE_LITERAL);
+                },
+                () -> true
+        );
+        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
+        DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        props.getExecution().setRenewInterval(Duration.ofMillis(40));
+        props.getExecution().setLeaseDuration(Duration.ofSeconds(20));
+        DeferXWorker worker = new DeferXWorker(
+                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+
+        Class<?> claimedType = claimedTaskType();
+        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        Field inFlightField = DeferXWorker.class.getDeclaredField("inFlight");
+        inFlightField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<UUID, Object> inFlight = (Map<UUID, Object>) inFlightField.get(worker);
+        inFlight.put(taskId, claimed);
+
+        Method runOneRenew = DeferXWorker.class.getDeclaredMethod("runOneRenew", claimedType);
+        runOneRenew.setAccessible(true);
+        runOneRenew.invoke(worker, claimed);
+        assertThat(events).hasSize(1);
+        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
+        Method ownershipLost = claimedType.getDeclaredMethod("ownershipLost");
+        ownershipLost.setAccessible(true);
+        assertThat(((AtomicBoolean) ownershipLost.invoke(claimed)).get())
+                .as("锁/SQL 失败不得置明确失权")
+                .isFalse();
+
+        runOneRenew.invoke(worker, claimed);
+        assertThat(events).hasSize(2);
+        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
+        assertThat(((AtomicBoolean) ownershipLost.invoke(claimed)).get())
+                .as("DB 明确拒绝必须置失权标记以停止续租")
+                .isTrue();
+
+        runOneRenew.invoke(worker, claimed);
+        assertThat(events)
+                .as("明确失权后再次触发 runOneRenew 必须直接跳过")
+                .hasSize(2);
+    }
+
+    @Test
+    void shouldBoundWritebackRetriesToThreeAttemptsAndStopOnExplicitRefusalOrBudget() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        AtomicInteger commitCalls = new AtomicInteger();
+        DataSource ds = newStubMySqlDataSource(
+                List::of,
+                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
+                        PAST_LITERAL, 1, 5, token, FUTURE_LITERAL),
+                () -> true
+        );
+        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
+        PlatformTransactionManager alwaysUnknownTm = commitFailingTxManager(() -> {
+            commitCalls.incrementAndGet();
+            throw new TransactionSystemException("simulated commit ack lost");
+        });
+        DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        props.getExecution().setLeaseDuration(Duration.ofSeconds(2));
+        DeferXWorker worker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", alwaysUnknownTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                props,
+                new DeferXEventCodec(),
+                null);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+
+        Class<?> claimedType = claimedTaskType();
+        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        Method completeSuccess = DeferXWorker.class.getDeclaredMethod("completeSuccess", claimedType);
+        completeSuccess.setAccessible(true);
+
+        long startNanos = System.nanoTime();
+        completeSuccess.invoke(worker, claimed);
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        assertThat(commitCalls.get()).as("最多尝试 3 次（首次 + 2 次重试）").isEqualTo(3);
+        assertThat(elapsedMs).as("两次退避 150ms + 300ms 应不少于 400ms").isGreaterThanOrEqualTo(400L);
+        assertThat(events).hasSize(3).allSatisfy(e -> {
+            assertThat(e.operation()).isEqualTo(DbOperation.COMPLETE_SUCCESS);
+            assertThat(e.claimToken()).isEqualTo(token);
+            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        });
+
+        // 验证 budget 耗尽（lease=2s -> window=1s，首次耗时 1050ms 后不发起第 2 次）
+        events.clear();
+        commitCalls.set(0);
+        PlatformTransactionManager slowUnknownTm = commitFailingTxManager(() -> {
+            commitCalls.incrementAndGet();
+            try {
+                new CountDownLatch(1).await(1050L, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            throw new TransactionSystemException("slow commit unknown");
+        });
+        DeferXWorker slowWorker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", slowUnknownTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                props,
+                new DeferXEventCodec(),
+                null);
+        slowWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        completeSuccess.invoke(slowWorker, newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}"));
+        assertThat(commitCalls.get()).as("单调时钟预算耗尽后不得发起第 2 次重试").isEqualTo(1);
+        assertThat(events).singleElement().satisfies(e -> assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN));
+
+        // 验证 COMPLETE_SUCCESS 遇 EXPLICIT_REFUSAL 立即停止并置 ownershipLost=true
+        events.clear();
+        AtomicInteger rowReads = new AtomicInteger();
+        DataSource refusingDs = newStubMySqlDataSource(
+                List::of,
+                () -> {
+                    if (rowReads.incrementAndGet() == 1) {
+                        return new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
+                                PAST_LITERAL, 1, 5, token, FUTURE_LITERAL);
+                    }
+                    return new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 2,
+                            PAST_LITERAL, 1, 5, null, null);
+                },
+                () -> true
+        );
+        AtomicInteger refuseCommitCalls = new AtomicInteger();
+        PlatformTransactionManager failFirstThenOkTm = commitFailingTxManager(() -> {
+            if (refuseCommitCalls.incrementAndGet() == 1) {
+                throw new TransactionSystemException("ack lost");
+            }
+        });
+        DeferXWorker refusingWorker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", refusingDs, refusingDs, "stubTm", failFirstThenOkTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                props,
+                new DeferXEventCodec(),
+                null);
+        refusingWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        Object refusingClaimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        completeSuccess.invoke(refusingWorker, refusingClaimed);
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
+        Method ownershipLost = claimedType.getDeclaredMethod("ownershipLost");
+        ownershipLost.setAccessible(true);
+        assertThat(((AtomicBoolean) ownershipLost.invoke(refusingClaimed)).get()).isTrue();
+    }
+
+    @Test
+    void shouldRetryCompleteRetryPendingAndTerminalFailureWithSameToken() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        DataSource ds = newStubMySqlDataSource(
+                List::of,
+                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
+                        PAST_LITERAL, 1, 5, token, FUTURE_LITERAL),
+                () -> true
+        );
+        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
+        AtomicInteger commitCalls = new AtomicInteger();
+        PlatformTransactionManager failOnceTm = commitFailingTxManager(() -> {
+            if (commitCalls.incrementAndGet() == 1) {
+                throw new TransactionSystemException("retry pending ack lost");
+            }
+        });
+        DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        props.getExecution().setLeaseDuration(Duration.ofSeconds(5));
+        DeferXWorker worker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", failOnceTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                props,
+                new DeferXEventCodec(),
+                null);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        Class<?> claimedType = claimedTaskType();
+        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+
+        Method completeRetryPending = DeferXWorker.class.getDeclaredMethod(
+                "completeRetryPending", claimedType, String.class, Duration.class, Duration.class);
+        completeRetryPending.setAccessible(true);
+        completeRetryPending.invoke(worker, claimed, "TEST:err", Duration.ofMillis(100), Duration.ofSeconds(1));
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).operation()).isEqualTo(DbOperation.COMPLETE_RETRY_PENDING);
+        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(events.get(1).operation()).isEqualTo(DbOperation.COMPLETE_RETRY_PENDING);
+        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(events.get(1).claimToken()).isEqualTo(token);
+
+        events.clear();
+        commitCalls.set(0);
+        Method completeTerminalFailure = DeferXWorker.class.getDeclaredMethod(
+                "completeTerminalFailure", claimedType, String.class);
+        completeTerminalFailure.setAccessible(true);
+        completeTerminalFailure.invoke(worker, claimed, "TEST:terminal");
+        assertThat(events).hasSize(2);
+        assertThat(events.get(0).operation()).isEqualTo(DbOperation.COMPLETE_TERMINAL_FAILED);
+        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(events.get(1).operation()).isEqualTo(DbOperation.COMPLETE_TERMINAL_FAILED);
+        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(events.get(1).claimToken()).isEqualTo(token);
+
+        // 若外部续租线程已将 ownershipLost 置 true，回写失败后不得继续重试
+        events.clear();
+        commitCalls.set(0);
+        PlatformTransactionManager alwaysFailTm = commitFailingTxManager(() -> {
+            commitCalls.incrementAndGet();
+            throw new TransactionSystemException("lost ownership");
+        });
+        DeferXWorker lostWorker = new DeferXWorker(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", alwaysFailTm, DeferXDatabaseDialect.MYSQL),
+                new DeferXEventRegistry(),
+                props,
+                new DeferXEventCodec(),
+                null);
+        lostWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                events.add(event);
+            }
+        });
+        Object lostClaimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        Method ownershipLost = claimedType.getDeclaredMethod("ownershipLost");
+        ownershipLost.setAccessible(true);
+        ((AtomicBoolean) ownershipLost.invoke(lostClaimed)).set(true);
+        completeTerminalFailure.invoke(lostWorker, lostClaimed, "TEST:terminal");
+        assertThat(events).singleElement().satisfies(e ->
+                assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN));
+    }
+
+    private static PlatformTransactionManager commitFailingTxManager(Runnable commitFailure) {
+        return new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+                commitFailure.run();
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+            }
+        };
+    }
+
     @Test
     void shouldDoubleBeforeRoundingBackoffToDatabaseMillis() throws ReflectiveOperationException {
         Method compute = DeferXWorker.class.getDeclaredMethod(
@@ -533,13 +1148,14 @@ class DeferXWorkerUnitTest {
                     }
                     return row;
                 },
-                (sql, id) -> {
+                (sql, id, claimToken) -> {
                     if (sql.contains("ATTEMPTS") && id != null) {
                         StubTaskRow prev = rows.get(id);
                         if (prev != null) {
+                            // 保存 markClaimed 实际绑定的 claim_token，避免续租/回写误命中 token-mismatch
                             rows.put(id, new StubTaskRow(prev.id(), prev.eventType(), prev.payload(), (short) 1,
                                     prev.executeAt(), prev.attempts() + 1, prev.maxAttempts(),
-                                    UUID.randomUUID(), FUTURE_LITERAL));
+                                    claimToken, FUTURE_LITERAL));
                         }
                         return true;
                     }
@@ -883,8 +1499,21 @@ class DeferXWorkerUnitTest {
         boolean update(String sql, UUID id) throws SQLException;
     }
 
+    @FunctionalInterface
+    interface UpdateBySqlWithClaimToken {
+        boolean update(String sql, UUID id, UUID claimToken) throws SQLException;
+    }
+
     private static DataSource newPerConnectionStubDataSource(
             SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySql updateBySql) {
+        return newPerConnectionStubDataSource(
+                listDueSupplier, lockById, (sql, id, claimToken) -> updateBySql.update(sql, id));
+    }
+
+    private static DataSource newPerConnectionStubDataSource(
+            SqlSupplier<List<UUID>> listDueSupplier,
+            LockById lockById,
+            UpdateBySqlWithClaimToken updateBySql) {
         return (DataSource) Proxy.newProxyInstance(
                 DataSource.class.getClassLoader(),
                 new Class<?>[]{DataSource.class},
@@ -899,7 +1528,7 @@ class DeferXWorkerUnitTest {
     }
 
     private static Connection newLockAwareConnection(
-            SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySql updateBySql) {
+            SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySqlWithClaimToken updateBySql) {
         return (Connection) Proxy.newProxyInstance(
                 Connection.class.getClassLoader(),
                 new Class<?>[]{Connection.class},
@@ -920,20 +1549,28 @@ class DeferXWorkerUnitTest {
             String sql,
             SqlSupplier<List<UUID>> listDueSupplier,
             LockById lockById,
-            UpdateBySql updateBySql) {
+            UpdateBySqlWithClaimToken updateBySql) {
         String upper = sql.toUpperCase(Locale.ROOT);
-        // 只记录 WHERE id 的参数。回写时其后还会绑定同为 16 字节的 claim_token。
+        // 只记录 WHERE id 与 SET claim_token 的参数，避免与 WHERE 中同为 16 字节的 claim_token 混淆。
         int whereId = upper.indexOf("WHERE ID = ?");
         int idIndex = whereId < 0 ? -1 : 1 + (int) upper.substring(0, whereId).chars().filter(c -> c == '?').count();
+        int setClaimToken = upper.indexOf("CLAIM_TOKEN = ?");
+        int claimTokenIndex = (setClaimToken < 0 || (whereId >= 0 && setClaimToken > whereId))
+                ? -1
+                : 1 + (int) upper.substring(0, setClaimToken).chars().filter(c -> c == '?').count();
         byte[][] boundId = {null};
+        byte[][] boundClaimToken = {null};
         return (PreparedStatement) Proxy.newProxyInstance(
                 PreparedStatement.class.getClassLoader(),
                 new Class<?>[]{PreparedStatement.class},
                 (p, m, a) -> switch (m.getName()) {
                     case "setBytes" -> {
-                        if (a.length >= 2 && Integer.valueOf(idIndex).equals(a[0])
-                                && a[1] instanceof byte[] bytes && bytes.length == 16) {
-                            boundId[0] = bytes;
+                        if (a.length >= 2 && a[1] instanceof byte[] bytes && bytes.length == 16) {
+                            if (Integer.valueOf(idIndex).equals(a[0])) {
+                                boundId[0] = bytes;
+                            } else if (Integer.valueOf(claimTokenIndex).equals(a[0])) {
+                                boundClaimToken[0] = bytes;
+                            }
                         }
                         yield null;
                     }
@@ -948,7 +1585,9 @@ class DeferXWorkerUnitTest {
                         yield dueIdsResultSet(listDueSupplier.get());
                     }
                     case "executeUpdate" -> updateBySql.update(
-                            upper, boundId[0] == null ? null : bytesToUuid(boundId[0])) ? 1 : 0;
+                            upper,
+                            boundId[0] == null ? null : bytesToUuid(boundId[0]),
+                            boundClaimToken[0] == null ? null : bytesToUuid(boundClaimToken[0])) ? 1 : 0;
                     case "close" -> null;
                     case "isClosed" -> false;
                     default -> defaultReturn(m.getReturnType());

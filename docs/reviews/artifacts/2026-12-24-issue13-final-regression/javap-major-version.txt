@@ -1,0 +1,6 @@
+=== DeferXCoreMarker ===
+  minor version: 0
+  major version: 61
+=== DeferXAutoConfiguration ===
+  minor version: 0
+  major version: 61
