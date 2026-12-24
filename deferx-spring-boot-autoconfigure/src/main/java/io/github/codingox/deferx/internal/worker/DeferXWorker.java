@@ -20,6 +20,7 @@ import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
@@ -583,21 +584,26 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private List<UUID> callReadOnlyQuery(DbOperation op, java.util.function.Supplier<List<UUID>> query) {
         long startNanos = System.nanoTime();
         DeferXDbTimeouts.DbTimeoutSnapshot snapshot = taskRepository.readOnlyQueryTimeoutSnapshot();
+        List<UUID> ids = null;
+        RuntimeException failure = null;
         try {
-            List<UUID> ids = query.get();
-            diagnosticObserver.onDbCall(new DbCallEvent(
+            ids = query.get();
+        } catch (RuntimeException ex) {
+            failure = ex;
+        }
+        if (failure == null) {
+            notifyDbCallSafely(new DbCallEvent(
                     op, null, null, DbOutcomeKind.COMMITTED, false,
                     System.nanoTime() - startNanos, null, null, snapshot, "rows=" + ids.size()));
             return ids;
-        } catch (RuntimeException ex) {
-            DbOutcomeKind outcome = isConnectionAcquisitionFailure(ex)
-                    ? DbOutcomeKind.CONNECTION_ACQUISITION_FAILED
-                    : DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-            diagnosticObserver.onDbCall(new DbCallEvent(
-                    op, null, null, outcome, false,
-                    System.nanoTime() - startNanos, null, null, snapshot, summarizeError(ex)));
-            throw ex;
         }
+        DbOutcomeKind outcome = isConnectionAcquisitionFailure(failure)
+                ? DbOutcomeKind.CONNECTION_ACQUISITION_FAILED
+                : DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
+        notifyDbCallSafely(new DbCallEvent(
+                op, null, null, outcome, false,
+                System.nanoTime() - startNanos, null, null, snapshot, summarizeError(failure)));
+        throw failure;
     }
 
     private List<UUID> popFromRedis(int reserved) {
@@ -634,7 +640,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             DeferXTaskRepository.LockedTaskRow row = locked.get();
             ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryDbNow();
+            Instant dbNow = taskRepository.queryWorkerDbNow();
             ctx.setDbNowAfterLock(dbNow);
             if (row.status() != DeferXTaskRepository.STATUS_PENDING) {
                 ctx.setDetail("status-not-pending");
@@ -766,7 +772,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     }
                     DeferXTaskRepository.LockedTaskRow row = locked.get();
                     ctx.setTaskExecuteAt(row.executeAt());
-                    Instant dbNow = taskRepository.queryDbNow();
+                    Instant dbNow = taskRepository.queryWorkerDbNow();
                     ctx.setDbNowAfterLock(dbNow);
                     if (row.status() != DeferXTaskRepository.STATUS_PROCESSING) {
                         ctx.setDetail("status-not-processing");
@@ -839,7 +845,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             DeferXTaskRepository.LockedTaskRow row = locked.get();
             ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryDbNow();
+            Instant dbNow = taskRepository.queryWorkerDbNow();
             ctx.setDbNowAfterLock(dbNow);
             if (row.status() != DeferXTaskRepository.STATUS_PROCESSING) {
                 ctx.setDetail("status-not-processing");
@@ -1019,7 +1025,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                             }
                             DeferXTaskRepository.LockedTaskRow row = locked.get();
                             ctx.setTaskExecuteAt(row.executeAt());
-                            Instant dbNow = taskRepository.queryDbNow();
+                            Instant dbNow = taskRepository.queryWorkerDbNow();
                             ctx.setDbNowAfterLock(dbNow);
                             if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
                                     || !claimed.claimToken().equals(row.claimToken())
@@ -1076,7 +1082,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                             }
                             DeferXTaskRepository.LockedTaskRow row = locked.get();
                             ctx.setTaskExecuteAt(row.executeAt());
-                            Instant dbNow = taskRepository.queryDbNow();
+                            Instant dbNow = taskRepository.queryWorkerDbNow();
                             ctx.setDbNowAfterLock(dbNow);
                             if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
                                     || !claimed.claimToken().equals(row.claimToken())
@@ -1134,7 +1140,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                             }
                             DeferXTaskRepository.LockedTaskRow row = locked.get();
                             ctx.setTaskExecuteAt(row.executeAt());
-                            Instant dbNow = taskRepository.queryDbNow();
+                            Instant dbNow = taskRepository.queryWorkerDbNow();
                             ctx.setDbNowAfterLock(dbNow);
                             if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
                                     || !claimed.claimToken().equals(row.claimToken())
@@ -1235,6 +1241,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         TransactionStatus status = null;
         DeferXDbTimeouts.DbTimeoutSnapshot snapshot = null;
         TxCallContext ctx = new TxCallContext();
+        DbCallEvent event;
+        TxResult<T> result;
         try {
             status = transactionManager.getTransaction(def);
             phase = TxPhase.IN_TRANSACTION;
@@ -1248,41 +1256,63 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             phase = TxPhase.COMPLETED;
             boolean committed = decision != null && decision.committed();
             DbOutcomeKind outcome = committed ? DbOutcomeKind.COMMITTED : DbOutcomeKind.EXPLICIT_REFUSAL;
-            diagnosticObserver.onDbCall(new DbCallEvent(
+            event = new DbCallEvent(
                     op, taskId, claimToken, outcome, committed,
-                    System.nanoTime() - startNanos, ctx.taskExecuteAt, ctx.dbNowAfterLock, snapshot, ctx.detail));
-            return committed
+                    System.nanoTime() - startNanos, ctx.taskExecuteAt, ctx.dbNowAfterLock, snapshot, ctx.detail);
+            result = committed
                     ? TxResult.committed(decision.value())
                     : TxResult.refused();
         } catch (Throwable ex) {
             DbOutcomeKind outcome;
             boolean writeStarted;
             if (phase == TxPhase.ACQUIRING_CONNECTION) {
-                // 连接尚未取得，确认未发起写入，不调 rollback
-                outcome = DbOutcomeKind.CONNECTION_ACQUISITION_FAILED;
+                // 仅真实连接异常或无 cause 的 CannotCreateTransactionException 视为连接获取失败；其余归为锁/SQL 失败
+                if (isConnectionAcquisitionFailure(ex)
+                        || (ex instanceof CannotCreateTransactionException && ex.getCause() == null)) {
+                    outcome = DbOutcomeKind.CONNECTION_ACQUISITION_FAILED;
+                } else {
+                    outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
+                }
                 writeStarted = false;
             } else if (phase == TxPhase.IN_TRANSACTION) {
                 // TxTimeoutScope 已先于此处退出并恢复 MySQL 会话变量，再安全回滚
                 rollbackQuietly(status);
-                outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-                writeStarted = ctx.writeStarted;
+                if (!ctx.writeStarted && isConnectionAcquisitionFailure(ex)) {
+                    // 兼容 LazyConnectionDataSourceProxy 等写前延迟取连接失败
+                    outcome = DbOutcomeKind.CONNECTION_ACQUISITION_FAILED;
+                    writeStarted = false;
+                } else {
+                    outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
+                    writeStarted = ctx.writeStarted;
+                }
             } else if (phase == TxPhase.COMMITTING) {
                 if (ex instanceof UnexpectedRollbackException) {
                     outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-                    writeStarted = ctx.writeStarted;
                 } else {
                     outcome = DbOutcomeKind.COMMIT_UNKNOWN;
-                    writeStarted = true;
                 }
+                // 纯只读 EXPLICIT_REFUSAL 阶段 commit 失败不得误标 writeStarted=true
+                writeStarted = ctx.writeStarted;
             } else {
                 outcome = DbOutcomeKind.COMMIT_UNKNOWN;
-                writeStarted = true;
+                writeStarted = ctx.writeStarted;
             }
             String detail = ctx.detail != null ? ctx.detail : summarizeError(ex);
-            diagnosticObserver.onDbCall(new DbCallEvent(
+            event = new DbCallEvent(
                     op, taskId, claimToken, outcome, writeStarted,
-                    System.nanoTime() - startNanos, ctx.taskExecuteAt, ctx.dbNowAfterLock, snapshot, detail));
-            return TxResult.failed(outcome, ex);
+                    System.nanoTime() - startNanos, ctx.taskExecuteAt, ctx.dbNowAfterLock, snapshot, detail);
+            result = TxResult.failed(outcome, ex);
+        }
+        // 诊断观察者回调置于事务 try/catch 之外，即使抛出 Error 也绝不反转事务结论
+        notifyDbCallSafely(event);
+        return result;
+    }
+
+    private void notifyDbCallSafely(DbCallEvent event) {
+        try {
+            diagnosticObserver.onDbCall(event);
+        } catch (RuntimeException ex) {
+            log.warn("DeferX 诊断观察者回调异常", ex);
         }
     }
 
@@ -1321,9 +1351,27 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             return null;
         }
         String message = ex.getMessage();
-        return message == null || message.isBlank()
+        String base = message == null || message.isBlank()
                 ? ex.getClass().getSimpleName()
                 : ex.getClass().getSimpleName() + ": " + message;
+        SQLException sqlEx = findSqlException(ex);
+        if (sqlEx != null) {
+            return base + " [SQLState=" + sqlEx.getSQLState()
+                    + ", errorCode=" + sqlEx.getErrorCode() + "]";
+        }
+        return base;
+    }
+
+    private static SQLException findSqlException(Throwable ex) {
+        IdentityHashMap<Throwable, Boolean> visited = new IdentityHashMap<>();
+        Throwable current = ex;
+        while (current != null && visited.put(current, Boolean.TRUE) == null) {
+            if (current instanceof SQLException sqlEx) {
+                return sqlEx;
+            }
+            current = current.getCause();
+        }
+        return null;
     }
 
     private void releaseUnusedSlots(int count) {

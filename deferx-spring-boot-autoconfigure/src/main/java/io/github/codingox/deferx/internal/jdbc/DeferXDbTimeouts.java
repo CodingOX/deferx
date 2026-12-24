@@ -11,6 +11,8 @@ import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Worker 数据库调用时限基线与有效时限探测工具（仅读取连接池配置，绝不修改业务池参数，不引入 HikariCP 编译依赖）。
@@ -23,6 +25,7 @@ public final class DeferXDbTimeouts {
     public static final Duration DEFAULT_LOCK_WAIT_TIMEOUT = Duration.ofSeconds(5);
     public static final Duration DEFAULT_SQL_TIMEOUT = Duration.ofSeconds(10);
     public static final Duration DEFAULT_TX_TIMEOUT = Duration.ofSeconds(15);
+    private static final Pattern PG_DURATION_PART = Pattern.compile("(-?\\d+)\\s*(ms|us|min|s|h|d)?");
 
     private final Duration lockWaitTimeout;
     private final Duration sqlTimeout;
@@ -102,7 +105,8 @@ public final class DeferXDbTimeouts {
     }
 
     /**
-     * 将 PostgreSQL 时长字符串（如 {@code "5s"}、{@code "5000ms"}、{@code "1min"}、{@code "0"}）解析为毫秒。
+     * 将 PostgreSQL 时长字符串（如 {@code "5s"}、{@code "5000ms"}、{@code "1min 30s"}、
+     * {@code "1h 2min 500ms"}、{@code "0"}）解析为毫秒。
      * 返回 {@code 0} 表示无限制（PG {@code 0}/{@code off}）；无法解析时抛出 {@link IllegalArgumentException}。
      */
     public static long parsePgDurationMillis(String raw) {
@@ -113,30 +117,42 @@ public final class DeferXDbTimeouts {
         if (normalized.isEmpty() || "0".equals(normalized) || "off".equals(normalized)) {
             return 0L;
         }
-        if (normalized.endsWith("ms")) {
-            return Long.parseLong(normalized.substring(0, normalized.length() - 2).trim());
+        long totalMillis = 0L;
+        int pos = 0;
+        int len = normalized.length();
+        Matcher matcher = PG_DURATION_PART.matcher(normalized);
+        while (pos < len) {
+            while (pos < len && Character.isWhitespace(normalized.charAt(pos))) {
+                pos++;
+            }
+            if (pos >= len) {
+                break;
+            }
+            matcher.region(pos, len);
+            if (!matcher.lookingAt()) {
+                throw new IllegalArgumentException("无法解析 PostgreSQL 时长: " + raw);
+            }
+            long value = Long.parseLong(matcher.group(1));
+            String unit = matcher.group(2);
+            long partMillis = toPgUnitMillis(value, unit);
+            totalMillis = Math.addExact(totalMillis, partMillis);
+            pos = matcher.end();
         }
-        if (normalized.endsWith("us")) {
-            long micros = Long.parseLong(normalized.substring(0, normalized.length() - 2).trim());
-            return micros <= 0L ? 0L : Math.max(1L, (micros + 999L) / 1000L);
+        return totalMillis;
+    }
+
+    private static long toPgUnitMillis(long value, String unit) {
+        if (unit == null || "ms".equals(unit)) {
+            return value;
         }
-        if (normalized.endsWith("min")) {
-            return TimeUnit.MINUTES.toMillis(
-                    Long.parseLong(normalized.substring(0, normalized.length() - 3).trim()));
-        }
-        if (normalized.endsWith("s")) {
-            return TimeUnit.SECONDS.toMillis(
-                    Long.parseLong(normalized.substring(0, normalized.length() - 1).trim()));
-        }
-        if (normalized.endsWith("h")) {
-            return TimeUnit.HOURS.toMillis(
-                    Long.parseLong(normalized.substring(0, normalized.length() - 1).trim()));
-        }
-        if (normalized.endsWith("d")) {
-            return TimeUnit.DAYS.toMillis(
-                    Long.parseLong(normalized.substring(0, normalized.length() - 1).trim()));
-        }
-        return Long.parseLong(normalized);
+        return switch (unit) {
+            case "us" -> value <= 0L ? 0L : Math.max(1L, (value + 999L) / 1000L);
+            case "min" -> TimeUnit.MINUTES.toMillis(value);
+            case "s" -> TimeUnit.SECONDS.toMillis(value);
+            case "h" -> TimeUnit.HOURS.toMillis(value);
+            case "d" -> TimeUnit.DAYS.toMillis(value);
+            default -> throw new IllegalArgumentException("不支持的 PostgreSQL 时长单位: " + unit);
+        };
     }
 
     private static DataSource unwrapDataSource(DataSource dataSource) {

@@ -476,10 +476,19 @@ public final class DeferXTaskRepository {
                 if (rs.next()) {
                     long prev = rs.getLong(1);
                     if (prev <= 0L || prev > lockSec) {
-                        previousLockWaitSec = prev;
+                        if (prev > 0L) {
+                            previousLockWaitSec = prev;
+                        } else {
+                            log.warn("检测到 MySQL 会话 innodb_lock_wait_timeout=" + prev
+                                    + "，收紧至 " + lockSec + "s 且不尝试恢复不支持的非正值");
+                        }
                         try (Statement setStmt = conn.createStatement()) {
                             applyWorkerQueryTimeout(setStmt);
                             setStmt.execute("SET SESSION innodb_lock_wait_timeout = " + lockSec);
+                        } catch (SQLException | RuntimeException ex) {
+                            // 仅当原值 > 0 时尽力恢复，且恢复异常不得覆盖主异常
+                            restoreMySqlLockWaitQuietly(conn, previousLockWaitSec, dbTimeouts.sqlTimeoutSeconds());
+                            throw ex;
                         }
                         effectiveLockMs = TimeUnit.SECONDS.toMillis(lockSec);
                         lockSource = "mysql.session(innodb_lock_wait_timeout)";
@@ -506,6 +515,25 @@ public final class DeferXTaskRepository {
     private void applyWorkerQueryTimeout(Statement stmt) throws SQLException {
         stmt.setQueryTimeout(dbTimeouts.sqlTimeoutSeconds());
         DataSourceUtils.applyTransactionTimeout(stmt, dataSource);
+    }
+
+    private static void restoreMySqlLockWaitQuietly(
+            Connection connection, Long previousLockWaitSeconds, int restoreQueryTimeoutSeconds) {
+        if (previousLockWaitSeconds == null) {
+            return;
+        }
+        try {
+            if (!connection.isClosed()) {
+                try (Statement stmt = connection.createStatement()) {
+                    stmt.setQueryTimeout(Math.max(1, restoreQueryTimeoutSeconds));
+                    stmt.execute("SET SESSION innodb_lock_wait_timeout = " + previousLockWaitSeconds);
+                }
+            }
+        } catch (SQLException | RuntimeException ex) {
+            // 恢复会话变量失败仅记告警，绝不覆盖主业务异常
+            log.warn("恢复 MySQL 会话 innodb_lock_wait_timeout 失败，目标值="
+                    + previousLockWaitSeconds, ex);
+        }
     }
 
     /**
@@ -544,16 +572,7 @@ public final class DeferXTaskRepository {
             }
             closed = true;
             try {
-                if (previousMysqlLockWaitSeconds != null && !connection.isClosed()) {
-                    try (Statement stmt = connection.createStatement()) {
-                        stmt.setQueryTimeout(restoreQueryTimeoutSeconds);
-                        stmt.execute("SET SESSION innodb_lock_wait_timeout = " + previousMysqlLockWaitSeconds);
-                    }
-                }
-            } catch (SQLException | RuntimeException ex) {
-                // 恢复会话变量失败仅记告警，绝不覆盖主业务异常
-                log.warn("恢复 MySQL 会话 innodb_lock_wait_timeout 失败，目标值="
-                        + previousMysqlLockWaitSeconds, ex);
+                restoreMySqlLockWaitQuietly(connection, previousMysqlLockWaitSeconds, restoreQueryTimeoutSeconds);
             } finally {
                 DataSourceUtils.releaseConnection(connection, dataSource);
             }
@@ -561,12 +580,12 @@ public final class DeferXTaskRepository {
     }
 
     /**
-     * 在当前连接上采样数据库 UTC 毫秒时间。
+     * 在当前连接上采样数据库 UTC 毫秒时间（用户路径与清理路径复用，不施加 Worker 查询时限）。
      */
     public Instant queryDbNow() {
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
-            return queryDbNow(conn);
+            return queryDbNow(conn, false);
         } catch (SQLException ex) {
             throw new IllegalStateException("查询数据库 UTC 当前时间失败: " + ex.getMessage(), ex);
         } finally {
@@ -574,10 +593,26 @@ public final class DeferXTaskRepository {
         }
     }
 
-    private Instant queryDbNow(Connection conn) throws SQLException {
+    /**
+     * 在当前连接上采样数据库 UTC 毫秒时间，并施加 Worker 有限查询时限。
+     */
+    public Instant queryWorkerDbNow() {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            return queryDbNow(conn, true);
+        } catch (SQLException ex) {
+            throw new IllegalStateException("查询数据库 UTC 当前时间失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    private Instant queryDbNow(Connection conn, boolean applyWorkerTimeout) throws SQLException {
         if (dialect == DeferXDatabaseDialect.MYSQL) {
             try (Statement stmt = conn.createStatement()) {
-                applyWorkerQueryTimeout(stmt);
+                if (applyWorkerTimeout) {
+                    applyWorkerQueryTimeout(stmt);
+                }
                 try (ResultSet rs = stmt.executeQuery(MYSQL_NOW_SQL)) {
                     if (!rs.next()) {
                         throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
@@ -587,7 +622,9 @@ public final class DeferXTaskRepository {
             }
         }
         try (Statement stmt = conn.createStatement()) {
-            applyWorkerQueryTimeout(stmt);
+            if (applyWorkerTimeout) {
+                applyWorkerQueryTimeout(stmt);
+            }
             try (ResultSet rs = stmt.executeQuery(POSTGRES_NOW_SQL)) {
                 if (!rs.next()) {
                     throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
@@ -793,7 +830,7 @@ public final class DeferXTaskRepository {
         }
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
-            Instant dbNow = queryDbNow(conn);
+            Instant dbNow = queryDbNow(conn, true);
             String sql = dialect == DeferXDatabaseDialect.MYSQL ? mysqlListDueSql : POSTGRES_LIST_DUE_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 applyWorkerQueryTimeout(ps);
@@ -928,7 +965,7 @@ public final class DeferXTaskRepository {
         }
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
-            Instant dbNow = queryDbNow(conn);
+            Instant dbNow = queryDbNow(conn, true);
             String sql = dialect == DeferXDatabaseDialect.MYSQL
                     ? mysqlListExpiredProcessingSql
                     : POSTGRES_LIST_EXPIRED_PROCESSING_SQL;
