@@ -20,6 +20,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -722,17 +723,29 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         if (boundedInitial.compareTo(boundedMax) > 0) {
             boundedMax = boundedInitial;
         }
-        int shifts = Math.max(0, attempts - 1);
-        if (shifts >= 63) {
-            return boundedMax;
+        // 普通失败和过期恢复共享此计算。不能先转毫秒，否则 0.5ms 从第二轮起仍会变成零。
+        // 每次最多翻倍到上限；用剩余额度比较，避免乘法溢出，也不依赖位移宽度。
+        Duration delay = boundedInitial;
+        if (delay.isZero()) {
+            return delay;
+        }
+        for (int round = 1; round < attempts && delay.compareTo(boundedMax) < 0; round++) {
+            if (delay.compareTo(boundedMax.minus(delay)) >= 0) {
+                delay = boundedMax;
+                break;
+            }
+            delay = delay.multipliedBy(2);
+        }
+
+        // DB 裁决时间已对齐毫秒；只在最终结果仍有尾数时向上补齐，不能提前触发下一轮。
+        int remainder = delay.getNano() % 1_000_000;
+        if (remainder == 0) {
+            return delay;
         }
         try {
-            long millis = Math.multiplyExact(boundedInitial.toMillis(), 1L << shifts);
-            if (millis >= boundedMax.toMillis()) {
-                return boundedMax;
-            }
-            return Duration.ofMillis(millis);
-        } catch (ArithmeticException ex) {
+            return delay.plusNanos(1_000_000 - remainder);
+        } catch (ArithmeticException overflow) {
+            // 极限 Duration 的下一毫秒不可表示，沿用原有的溢出封顶保护。
             return boundedMax;
         }
     }
@@ -870,8 +883,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * 沿 cause 链识别显式不可重试异常；AOP 代理可能再包一层。
      */
     private static boolean isNonRetryable(Throwable failure) {
+        // cause 可能回指前面的异常。按身份去重，不调用业务异常的 equals/hashCode；
+        // 只要尚未命中显式标记，遇到重复节点就交回普通失败分支按行额度裁决。
+        IdentityHashMap<Throwable, Boolean> visited = new IdentityHashMap<>();
         Throwable current = failure;
-        while (current != null) {
+        while (current != null && visited.put(current, Boolean.TRUE) == null) {
             if (current instanceof NonRetryableDeferXException) {
                 return true;
             }
