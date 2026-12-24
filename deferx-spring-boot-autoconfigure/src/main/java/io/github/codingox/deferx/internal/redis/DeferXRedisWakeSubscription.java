@@ -12,8 +12,8 @@ import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /** A dedicated lifecycle keeps initial SUBSCRIBE and recovery outside application and Worker startup. */
 public final class DeferXRedisWakeSubscription implements SmartLifecycle {
@@ -24,12 +24,16 @@ public final class DeferXRedisWakeSubscription implements SmartLifecycle {
     private final RedisConnectionFactory factory;
     private final String channel;
     private final Runnable wake;
+    private final Runnable subscribed;
+    private final Semaphore subscriptionSlot = new Semaphore(1);
     private volatile Session session;
 
-    public DeferXRedisWakeSubscription(RedisConnectionFactory factory, String channel, Runnable wake) {
+    public DeferXRedisWakeSubscription(RedisConnectionFactory factory, String channel, Runnable wake,
+            Runnable subscribed) {
         this.factory = factory;
         this.channel = channel;
         this.wake = wake;
+        this.subscribed = subscribed;
     }
 
     @Override
@@ -69,29 +73,33 @@ public final class DeferXRedisWakeSubscription implements SmartLifecycle {
             container.setSubscriptionExecutor(executor);
             // 回调只标记信号，不在 Redis I/O 线程执行 Redis/JDBC 命令。
             container.setTaskExecutor(Runnable::run);
-            container.addMessageListener(new WakeListener(() -> {
-                if (session == this) {
-                    wake.run();
-                }
-            }), new ChannelTopic(channel));
+            container.addMessageListener(new WakeListener(() -> dispatch(wake), () -> dispatch(subscribed)),
+                    new ChannelTopic(channel));
             container.afterPropertiesSet();
             thread.setDaemon(true);
         }
 
+        private void dispatch(Runnable signal) {
+            if (session == this) {
+                signal.run();
+            }
+        }
+
         private void run() {
+            boolean acquired = false;
             try {
+                // 旧工厂调用可能不响应中断。新世代异步等待，重复启停不会堆积在途连接。
+                subscriptionSlot.acquire();
+                acquired = true;
                 while (session == this && !thread.isInterrupted()) {
                     try {
                         container.start();
                     } catch (RuntimeException ex) {
                         log.debug("DeferX Redis 订阅尚未就绪，Worker 继续 DB 调度", ex);
-                        if (!(ex.getCause() instanceof TimeoutException)) {
-                            // 3.0 首次 getConnection 直接失败时，不会进入容器订阅重试。
-                            container.stop();
-                            Thread.sleep(RETRY_MS);
-                            continue;
-                        }
-                        // 注册等待超时，但容器仍在处理订阅或恢复。
+                        // 首次连接失败或注册超时后，容器不一定还有内部恢复路径。
+                        container.stop();
+                        Thread.sleep(RETRY_MS);
+                        continue;
                     }
                     // 由同一生命周期线程负责收尾，避免 stop 先于迟到的 start。
                     stopRequested.await();
@@ -102,7 +110,13 @@ public final class DeferXRedisWakeSubscription implements SmartLifecycle {
             } finally {
                 Thread.interrupted();
                 try {
-                    container.stop();
+                    if (acquired) {
+                        try {
+                            container.stop();
+                        } finally {
+                            subscriptionSlot.release();
+                        }
+                    }
                 } finally {
                     stopped.countDown();
                 }
@@ -122,7 +136,7 @@ public final class DeferXRedisWakeSubscription implements SmartLifecycle {
         }
     }
 
-    private record WakeListener(Runnable wake) implements MessageListener, SubscriptionListener {
+    private record WakeListener(Runnable wake, Runnable subscribed) implements MessageListener, SubscriptionListener {
         @Override
         public void onMessage(Message message, byte[] pattern) {
             wake.run();
@@ -130,7 +144,7 @@ public final class DeferXRedisWakeSubscription implements SmartLifecycle {
 
         @Override
         public void onChannelSubscribed(byte[] channel, long count) {
-            wake.run();
+            subscribed.run();
         }
     }
 }

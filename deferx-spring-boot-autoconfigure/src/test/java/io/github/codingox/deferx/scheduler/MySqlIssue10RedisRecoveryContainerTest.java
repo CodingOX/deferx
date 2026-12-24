@@ -15,6 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.IntSupplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,9 +37,13 @@ class MySqlIssue10RedisRecoveryContainerTest {
                     .contains("redis_version:6.2.");
             try (var producer = Issue8ContainerHarness.startWithRedis(mysql,
                     Issue8ContainerHarness.Dialect.MYSQL, redis, PREFIX);
-                 var app = producer.startReplicaWithWorker(redis, PREFIX, Duration.ofSeconds(30))) {
-                var late = producer.scheduleOrder(101, Instant.now().plusSeconds(90), "late head");
-                assertThat(producer.redisScore(late.toString())).isNotNull();
+             var app = producer.startReplicaWithWorker(redis, PREFIX, Duration.ofSeconds(30))) {
+                 awaitCount(app.worker()::redisSubscriptionAckCount, 1, "Worker 已订阅频道");
+                 Instant lateDue = Instant.ofEpochMilli(System.currentTimeMillis()).plusSeconds(90);
+                 var late = producer.scheduleOrder(101, lateDue, "late head");
+                 assertThat(producer.redisScore(late.toString())).isEqualTo((double) lateDue.toEpochMilli());
+                 awaitHeadWait(app, lateDue.toEpochMilli(), 1);
+                assertThat(app.worker().redisPopCount()).isZero();
                 var early = producer.scheduleOrder(102, Instant.now().plusSeconds(2), "earlier head");
                 assertThat(producer.redisScore(early.toString())).isNotNull();
 
@@ -126,23 +131,23 @@ class MySqlIssue10RedisRecoveryContainerTest {
                     Issue8ContainerHarness.Dialect.MYSQL, redis, 6380, PREFIX, Duration.ofSeconds(30))) {
                 awaitSubscriber(redis);
                 app.worker().stop();
-                Instant due = Instant.now().plusSeconds(5);
+                 Instant due = Instant.ofEpochMilli(System.currentTimeMillis()).plusSeconds(12);
                 var task = app.scheduleOrder(301, due, "persisted head");
                 command(redis, "ZADD", PREFIX + ":queue", Long.toString(due.plusSeconds(60).toEpochMilli()),
                         task.toString());
-                long headReads = zrangeCount(redis);
-                app.worker().start();
-                long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
-                while (zrangeCount(redis) <= headReads && System.nanoTime() < deadline) {
-                    Thread.sleep(20);
-                }
-                assertThat(zrangeCount(redis)).as("Worker 已从 Redis 读到旧队头").isGreaterThan(headReads);
+                 int acks = app.worker().redisSubscriptionAckCount();
+                 app.worker().start();
+                 awaitHeadWait(app, due.plusSeconds(60).toEpochMilli(), acks);
                 // Change the retained queue head without publishing a wake-up.
                 command(redis, "ZADD", PREFIX + ":queue", Long.toString(due.toEpochMilli()), task.toString());
+                 int signalsBeforeReconnect = app.worker().redisWakeSignalCount();
                 command(redis, "SHUTDOWN", "SAVE");
                 restartRedis(redis);
                 awaitSubscriber(redis);
-                assertSucceeded(app, task, Duration.ofSeconds(8));
+                 awaitHeadWait(app, due.toEpochMilli(), acks + 1);
+                 assertThat(app.worker().redisWakeSignalCount()).as("恢复期间没有新的频道消息")
+                         .isEqualTo(signalsBeforeReconnect);
+                 assertSucceeded(app, task, Duration.ofSeconds(15));
                 assertThat(app.worker().redisPopCount()).as("恢复后应实际从 Redis 发现队头").isEqualTo(1);
             }
         }
@@ -159,13 +164,6 @@ class MySqlIssue10RedisRecoveryContainerTest {
         var result = redis.execInContainer("redis-server", "--port", "6380", "--daemonize", "yes",
                 "--dbfilename", "issue10.rdb");
         assertThat(result.getExitCode()).as(result.getStderr()).isZero();
-    }
-
-    private static long zrangeCount(GenericContainer<?> redis) throws Exception {
-        return command(redis, "INFO", "commandstats").lines()
-                .filter(line -> line.startsWith("cmdstat_zrange:calls="))
-                .mapToLong(line -> Long.parseLong(line.substring("cmdstat_zrange:calls=".length(), line.indexOf(','))))
-                .findFirst().orElse(0L);
     }
 
     private static String command(GenericContainer<?> redis, String... arguments) throws Exception {
@@ -189,6 +187,28 @@ class MySqlIssue10RedisRecoveryContainerTest {
             actual = command(redis, "PUBSUB", "NUMSUB", PREFIX + ":wake");
         }
         assertThat(actual).as("Redis PUBSUB NUMSUB").isEqualTo(expected);
+    }
+
+    private static void awaitCount(IntSupplier value, int minimum, String description) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        while (value.getAsInt() < minimum && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(value.getAsInt()).as(description).isGreaterThanOrEqualTo(minimum);
+    }
+
+    private static void awaitHeadWait(Issue8ContainerHarness app, long score, int acks) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        var observed = app.worker().lastRedisHeadWait();
+        while ((observed == null || observed.score() != score || observed.subscriptionAcks() < acks)
+                && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+            observed = app.worker().lastRedisHeadWait();
+        }
+        assertThat(observed).as("Worker 读到指定分值后进入等待（该轮扫描开始时 ACK >= %s）", acks)
+                .isNotNull();
+        assertThat(observed.score()).isEqualTo(score);
+        assertThat(observed.subscriptionAcks()).isGreaterThanOrEqualTo(acks);
     }
 
     private static void assertSucceeded(Issue8ContainerHarness app, UUID task, Duration timeout) throws Exception {

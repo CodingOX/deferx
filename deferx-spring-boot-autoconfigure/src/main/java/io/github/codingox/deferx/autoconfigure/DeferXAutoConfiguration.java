@@ -197,7 +197,8 @@ public class DeferXAutoConfiguration {
                         io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex index,
                         io.github.codingox.deferx.internal.worker.DeferXWorker worker) {
                     return new io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription(
-                            redisFactory(beans), index.wakeChannel(), worker::signalRedisWake);
+                            redisFactory(beans), index.wakeChannel(), worker::signalRedisWake,
+                            worker::signalRedisSubscribed);
                 }
 
                 private static org.springframework.data.redis.connection.RedisConnectionFactory redisFactory(

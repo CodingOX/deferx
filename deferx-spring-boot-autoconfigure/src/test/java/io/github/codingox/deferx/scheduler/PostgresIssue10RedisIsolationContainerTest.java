@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.function.IntSupplier;
 
 import static io.github.codingox.deferx.scheduler.support.Issue8ContainerHarness.Dialect.POSTGRES;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,10 +62,24 @@ class PostgresIssue10RedisIsolationContainerTest {
                 assertThat(command(redis, "ZRANGE", "deferx:prod:billing:queue", "0", "-1")).isEqualTo(bTask.toString());
                 assertThat(command(redis, "ZRANGE", "deferx:staging:orders:queue", "0", "-1")).isEqualTo(cTask.toString());
 
+                awaitCount(a.worker()::redisWakeSignalCount, 1, "A 已收到本组初始发布");
+                awaitCount(b.worker()::redisWakeSignalCount, 1, "B 已收到本组初始发布");
+                awaitCount(c.worker()::redisWakeSignalCount, 1, "C 已收到本组初始发布");
+                int aWakeSignals = a.worker().redisWakeSignalCount();
+                int bWakeSignals = b.worker().redisWakeSignalCount();
+                int cWakeSignals = c.worker().redisWakeSignalCount();
                 assertThat(a.scheduler().reschedule(aTask, Instant.now())).isEqualTo(RescheduleResult.RESCHEDULED);
                 awaitSuccess(a, aTask);
                 assertThat(a.observedOrders()).containsExactly(801L);
                 assertThat(a.worker().redisPopCount()).isEqualTo(1);
+                assertThat(a.worker().redisWakeSignalCount()).isGreaterThan(aWakeSignals);
+                // 每个连接上的后续标记必须到达；不把收不到消息误当隔离成立。
+                assertThat(command(redis, "PUBLISH", channels[1], "barrier")).isEqualTo("1");
+                assertThat(command(redis, "PUBLISH", channels[2], "barrier")).isEqualTo("1");
+                awaitCount(b.worker()::redisWakeSignalCount, bWakeSignals + 1, "B 已收到本组标记");
+                awaitCount(c.worker()::redisWakeSignalCount, cWakeSignals + 1, "C 已收到本组标记");
+                assertThat(b.worker().redisWakeSignalCount()).as("B 只可收到自己的标记").isEqualTo(bWakeSignals + 1);
+                assertThat(c.worker().redisWakeSignalCount()).as("C 只可收到自己的标记").isEqualTo(cWakeSignals + 1);
                 assertThat(b.observedOrders()).isEmpty();
                 assertThat(c.observedOrders()).isEmpty();
                 assertThat(b.readRawTask(bTask).attempts()).isZero();
@@ -138,10 +153,7 @@ class PostgresIssue10RedisIsolationContainerTest {
                 command(redis, "ZADD", queue, "1", delayed.toString(), "1", cancelled.toString());
                 command(redis, "ZREM", queue, silentHead.toString());
                 app.worker().start();
-                long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
-                while (app.worker().redisPopCount() < 2 && System.nanoTime() < deadline) {
-                    Thread.sleep(25);
-                }
+                awaitCount(app.worker()::redisPopsAtLastIdle, 2, "完成两个陈旧候选的 DB claim 后进入等待");
                 assertThat(app.worker().redisPopCount()).as("实际弹出两个陈旧线索").isEqualTo(2);
                 assertThat(app.readRawTask(delayed).attempts()).as("旧分值不能授权提前执行").isZero();
                 assertThat(app.readRawTask(cancelled).attempts()).isZero();
@@ -181,5 +193,13 @@ class PostgresIssue10RedisIsolationContainerTest {
         assertThat(row.status()).isEqualTo((short) 2);
         assertThat(row.attempts()).isEqualTo(1);
         assertThat(row.finishedAt()).isAfterOrEqualTo(row.executeAt());
+    }
+
+    private static void awaitCount(IntSupplier value, int minimum, String description) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        while (value.getAsInt() < minimum && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(value.getAsInt()).as(description).isGreaterThanOrEqualTo(minimum);
     }
 }
