@@ -1,6 +1,6 @@
 # DeferX V1 · Worker 实施与验收规格
 
-日期：2026-12-23。范围：将已确认的 [ADR-0012](../adr/0012-worker-capacity-lease-and-shutdown.md) 变成可逐片实现、可在真实数据库上验收的契约。状态：**规则已确认；[首轮参数基线](../reviews/2026-12-23-v1-configuration.md)已确认。W-01 主表（到期可执行 + 满载不预领，含 `@Transactional` 代理事务隔离、Redis 持续流量下独立 DB 兜底、缺依赖启动失败及参数校验）已在 MySQL 5.7.44 / PostgreSQL 15.20 的纯 DB 与 Redis 6.2.24 路径实测（8 类 10 例全绿 + 56 个 L1 单测全绿），核验见 [W-01 核验记录](../reviews/2026-12-23-w01-verification.md)。W-02（跨租约续租拒绝、过期恢复不改 attempts、旧快照不得覆盖已续租行）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-02 核验记录](../reviews/2026-12-24-w02-verification.md)。W-03 与 R-01～R-04 仍未实现。** [V1 需求与技术设计](../reviews/2026-12-23-v1-scope-alignment.md)已收口，按 [ADR-0018](../adr/0018-event-key-and-retry-evolution.md) 补齐跨版本契约。
+日期：2026-12-23。范围：将已确认的 [ADR-0012](../adr/0012-worker-capacity-lease-and-shutdown.md) 变成可逐片实现、可在真实数据库上验收的契约。状态：**规则已确认；[首轮参数基线](../reviews/2026-12-23-v1-configuration.md)已确认。W-01 主表（到期可执行 + 满载不预领，含 `@Transactional` 代理事务隔离、Redis 持续流量下独立 DB 兜底、缺依赖启动失败及参数校验）已在 MySQL 5.7.44 / PostgreSQL 15.20 的纯 DB 与 Redis 6.2.24 路径实测（8 类 10 例全绿 + 56 个 L1 单测全绿），核验见 [W-01 核验记录](../reviews/2026-12-23-w01-verification.md)。W-02（跨租约续租拒绝、过期恢复不改 attempts、旧快照不得覆盖已续租行）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-02 核验记录](../reviews/2026-12-24-w02-verification.md)。W-03（关停跨越领取提交：迟到提交消耗次数、不交接监听、租约到期后另一副本恢复再领）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-03 核验记录](../reviews/2026-12-24-w03-verification.md)。R-01～R-04 仍未实现。** [V1 需求与技术设计](../reviews/2026-12-23-v1-scope-alignment.md)已收口，按 [ADR-0018](../adr/0018-event-key-and-retry-evolution.md) 补齐跨版本契约。
 
 ## 1. 交付边界
 
@@ -103,4 +103,4 @@
 | `docker.io/library/redis:6.2` | 包含 linux/arm64/v8 与 linux/amd64 | `sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231` |
 
 - MySQL 先试在当前 Docker 的 `linux/amd64` 兼容运行；若无法可靠启动则标 BLOCKED，换 AMD64 测试环境，不降验收版本。模拟器可用于功能验证，不用于原生容量或时延结论。PG 和 Redis 可优先用 ARM64。
-- 执行授权仅需覆盖本轮新建的专用临时容器、随机端口、测试账户、空库 DDL/fixture 和回收本轮资源。不连接已有容器数据库，不复用业务数据卷，不读或写 DEV/生产库，不修改宿主配置，不推送镜像。**W-01 主表与 W-02 纯 DB 三切片已在隔离临时容器加载权威 DDL 并跑过 RED/GREEN；W-03 与 R-01～R-04 仍未运行。**
+- 执行授权仅需覆盖本轮新建的专用临时容器、随机端口、测试账户、空库 DDL/fixture 和回收本轮资源。不连接已有容器数据库，不复用业务数据卷，不读或写 DEV/生产库，不修改宿主配置，不推送镜像。**W-01 主表、W-02 纯 DB 三切片与 W-03 纯 DB 切片 1 已在隔离临时容器加载权威 DDL 并跑过 RED/GREEN；R-01～R-04 仍未运行。**
