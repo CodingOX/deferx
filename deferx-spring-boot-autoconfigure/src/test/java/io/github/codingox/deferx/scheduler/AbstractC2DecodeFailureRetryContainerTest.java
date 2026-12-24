@@ -22,7 +22,6 @@ abstract class AbstractC2DecodeFailureRetryContainerTest {
 
     private static final short STATUS_PENDING = 0;
     private static final Duration PENDING_WAIT = Duration.ofSeconds(5);
-    private static final Duration BACKOFF_SKEW = Duration.ofMillis(500);
 
     protected abstract C2RetryContainerHarness harness();
 
@@ -36,7 +35,8 @@ abstract class AbstractC2DecodeFailureRetryContainerTest {
         UUID taskId = harness().insertCorruptPayloadDueTask(90005L);
 
         ObservedPending pending = harness().awaitPendingWithLastError(taskId, PENDING_WAIT);
-        Duration remaining = Duration.between(pending.observedAt(), pending.row().executeAt());
+        // 同一次 UPDATE 的时间差不受观察连接轮询延迟影响。
+        Duration backoff = Duration.between(pending.row().updatedAt(), pending.row().executeAt());
 
         assertSoftly(softly -> {
             softly.assertThat(pending.row().status()).as("解码失败须回写 PENDING").isEqualTo(STATUS_PENDING);
@@ -44,17 +44,13 @@ abstract class AbstractC2DecodeFailureRetryContainerTest {
             softly.assertThat(pending.row().maxAttempts()).as("创建上限保持 5").isEqualTo(5);
             softly.assertThat(pending.row().claimToken()).as("重试须清空 claim_token").isNull();
             softly.assertThat(pending.row().leaseUntil()).as("重试须清空租约").isNull();
-            softly.assertThat(remaining)
-                    .as("有路由解码失败必须走当前监听 overlay 20s，不得用全局 10s")
-                    .isCloseTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF, BACKOFF_SKEW);
-            softly.assertThat(remaining)
-                    .as("不得误用全局 10s")
-                    .isGreaterThan(C2RetryContainerHarness.GLOBAL_INITIAL_BACKOFF.plus(Duration.ofSeconds(5)));
+            softly.assertThat(backoff).as("execute_at 减 updated_at 必须精确等于当前监听 20s")
+                    .isEqualTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF);
             softly.assertThat(pending.row().lastError()).as("须记录解码失败原因").isNotBlank();
             softly.assertThat(pending.row().lastError()).as("不得把非法载荷原文写入 last_error")
                     .doesNotContain(C2RetryContainerHarness.CORRUPT_PAYLOAD);
             softly.assertThat(ListenerGate.invocations.get()).as("解码失败不得进入监听").isZero();
         });
-        System.out.println("[C2-S5 解码失败监听退避] remainingBackoff=" + remaining + " " + pending.row());
+        System.out.println("[C2-S5 解码失败监听退避] persistedBackoff=" + backoff + " " + pending.row());
     }
 }

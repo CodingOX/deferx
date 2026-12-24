@@ -46,24 +46,28 @@ abstract class AbstractC2CreateCapOneTerminalFailureContainerTest {
                 .as("监听 Bean 必须经过 Spring AOP 代理")
                 .isTrue();
 
+        ListenerGate.release = new java.util.concurrent.CountDownLatch(1);
         UUID taskId = harness().scheduleDueCap1Order(90002L);
 
-        DualReplicaTestHarness.awaitLatch(ListenerGate.entered, LISTENER_WAIT, "上限 1 任务进入失败监听");
-        assertThat(ListenerGate.executionId.get()).as("executionId 必须等于 taskId").isEqualTo(taskId);
-        assertThat(ListenerGate.attempt.get()).as("首次失败 attempt 从 1 起").isEqualTo(1);
-        assertThat(ListenerGate.maxAttempts.get()).as("上下文 maxAttempts 取创建时冻结值 1，不是当前全局 5")
-                .isEqualTo(1);
-
         Instant originalLeaseUntil;
-        try (Connection observer = harness().openIndependentConnection()) {
-            RawTask claimed = harness().readTask(observer, taskId);
-            assertThat(claimed.status()).as("监听入口时领取短事务应已提交为 PROCESSING").isEqualTo(STATUS_PROCESSING);
-            assertThat(claimed.maxAttempts()).as("行上 max_attempts 冻结为创建时 1").isEqualTo(1);
-            assertThat(claimed.leaseUntil()).as("领取后必须有租约，用于排除过期恢复假绿").isNotNull();
-            originalLeaseUntil = claimed.leaseUntil();
-        }
+        try {
+            DualReplicaTestHarness.awaitLatch(ListenerGate.entered, LISTENER_WAIT, "上限 1 任务进入失败监听");
+            assertThat(ListenerGate.executionId.get()).as("executionId 必须等于 taskId").isEqualTo(taskId);
+            assertThat(ListenerGate.attempt.get()).as("首次失败 attempt 从 1 起").isEqualTo(1);
+            assertThat(ListenerGate.maxAttempts.get()).as("上下文 maxAttempts 取创建时冻结值 1，不是当前全局 5")
+                    .isEqualTo(1);
 
-        DualReplicaTestHarness.awaitLatch(ListenerGate.returned, LISTENER_WAIT, "失败监听已返回");
+            try (Connection observer = harness().openIndependentConnection()) {
+                RawTask claimed = harness().readTask(observer, taskId);
+                assertThat(claimed.status()).as("监听入口时领取短事务应已提交为 PROCESSING").isEqualTo(STATUS_PROCESSING);
+                assertThat(claimed.maxAttempts()).as("行上 max_attempts 冻结为创建时 1").isEqualTo(1);
+                assertThat(claimed.leaseUntil()).as("领取后必须有租约，用于排除过期恢复假绿").isNotNull();
+                originalLeaseUntil = claimed.leaseUntil();
+            }
+        } finally {
+            ListenerGate.release.countDown();
+        }
+        DualReplicaTestHarness.awaitLatch(ListenerGate.returned, LISTENER_WAIT, "监听已通过观察栅栏，等待提交");
         ObservedFailed failed = harness().awaitFailedBeforeLeaseExpiry(taskId, originalLeaseUntil, FAILED_WAIT);
         Optional<DeferXSnapshot> snapshot = harness().scheduler().find(taskId);
 

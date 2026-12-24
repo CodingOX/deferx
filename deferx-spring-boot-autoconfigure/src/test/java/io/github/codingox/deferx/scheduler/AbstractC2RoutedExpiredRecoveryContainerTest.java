@@ -26,7 +26,6 @@ abstract class AbstractC2RoutedExpiredRecoveryContainerTest {
     private static final short STATUS_PENDING = 0;
     /** 恢复循环默认 10s，给一次扫描留余量。 */
     private static final Duration RECOVERY_WAIT = Duration.ofSeconds(15);
-    private static final Duration BACKOFF_SKEW = Duration.ofMillis(500);
 
     protected abstract C2RetryContainerHarness harness();
 
@@ -41,7 +40,8 @@ abstract class AbstractC2RoutedExpiredRecoveryContainerTest {
         UUID taskId = harness().insertExpiredRoutedProcessing(90007L);
 
         ObservedPending pending = harness().awaitRecoveredPending(taskId, RECOVERY_WAIT);
-        Duration remaining = Duration.between(pending.observedAt(), pending.row().executeAt());
+        // 同一次 UPDATE 的时间差不受观察连接轮询延迟影响。
+        Duration backoff = Duration.between(pending.row().updatedAt(), pending.row().executeAt());
         Optional<DeferXSnapshot> snapshot = harness().scheduler().find(taskId);
 
         assertSoftly(softly -> {
@@ -50,10 +50,8 @@ abstract class AbstractC2RoutedExpiredRecoveryContainerTest {
             softly.assertThat(pending.row().maxAttempts()).as("创建上限保持 5").isEqualTo(5);
             softly.assertThat(pending.row().claimToken()).as("恢复须清空 claim_token").isNull();
             softly.assertThat(pending.row().leaseUntil()).as("恢复须清空租约").isNull();
-            softly.assertThat(remaining)
-                    .as("有路由过期恢复必须走当前监听 20s，不得用全局 10s")
-                    .isGreaterThan(C2RetryContainerHarness.GLOBAL_INITIAL_BACKOFF)
-                    .isLessThanOrEqualTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF.plus(BACKOFF_SKEW));
+            softly.assertThat(backoff).as("execute_at 减 updated_at 必须精确等于当前监听 20s")
+                    .isEqualTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF);
             softly.assertThat(pending.row().lastError()).as("须记录租约过期原因").isEqualTo("LEASE:expired");
             softly.assertThat(pending.row().lastError())
                     .as("恢复不得误入监听失败回写")
@@ -67,6 +65,6 @@ abstract class AbstractC2RoutedExpiredRecoveryContainerTest {
                 softly.assertThat(view.executeAt()).isEqualTo(pending.row().executeAt());
             });
         });
-        System.out.println("[C2-S7 有路由过期恢复] remainingBackoff=" + remaining + " " + pending.row());
+        System.out.println("[C2-S7 有路由过期恢复] persistedBackoff=" + backoff + " " + pending.row());
     }
 }

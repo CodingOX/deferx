@@ -9,9 +9,11 @@ import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
+import io.github.codingox.deferx.probe.DualReplicaTestHarness;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
 import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
@@ -103,7 +105,30 @@ public final class C2RetryContainerHarness implements AutoCloseable {
 
     public static C2RetryContainerHarness start(JdbcDatabaseContainer<?> container, Dialect dialect)
             throws SQLException {
-        DriverManagerDataSource dataSource = loadDdl(container, dialect);
+        return openReplica(container, dialect, loadDdl(container, dialect), false, 5, GLOBAL_INITIAL_BACKOFF);
+    }
+
+    /** 创建端只建表一次且禁用 Worker；切换上下文后沿用同一个容器，绝不重建任务表。 */
+    public static C2RetryContainerHarness startCreator(JdbcDatabaseContainer<?> container, Dialect dialect)
+            throws SQLException {
+        return openReplica(container, dialect, loadDdl(container, dialect), true, 5, GLOBAL_INITIAL_BACKOFF);
+    }
+
+    public static C2RetryContainerHarness startDecisionReplica(
+            JdbcDatabaseContainer<?> container, Dialect dialect, int currentMax) {
+        return startDecisionReplica(container, dialect, currentMax, GLOBAL_INITIAL_BACKOFF);
+    }
+
+    /** 只替换裁决端的全局初始退避，保持任务行、监听覆盖与扫描周期不变。 */
+    public static C2RetryContainerHarness startDecisionReplica(
+            JdbcDatabaseContainer<?> container, Dialect dialect, int currentMax, Duration initialBackoff) {
+        return openReplica(container, dialect, new DriverManagerDataSource(
+                container.getJdbcUrl(), container.getUsername(), container.getPassword()), false, currentMax, initialBackoff);
+    }
+
+    private static C2RetryContainerHarness openReplica(
+            JdbcDatabaseContainer<?> container, Dialect dialect, DataSource dataSource, boolean creator, int currentMax,
+            Duration initialBackoff) {
         beanDataSource = dataSource;
         SpringApplication app = new SpringApplication(C2RetryApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
@@ -114,8 +139,10 @@ public final class C2RetryContainerHarness implements AutoCloseable {
                 "--deferx.worker.recovery-interval=10s",
                 "--deferx.worker.shutdown-timeout=3s",
                 "--deferx.execution.lease-duration=30s",
-                "--deferx.retry.max-attempts=5",
-                "--deferx.retry.initial-backoff=10s",
+                "--deferx.worker.enabled=" + !creator,
+                "--c2.creator=" + creator,
+                "--deferx.retry.max-attempts=" + currentMax,
+                "--deferx.retry.initial-backoff=" + initialBackoff,
                 "--deferx.retry.max-backoff=60s"
         );
         return new C2RetryContainerHarness(
@@ -371,10 +398,32 @@ public final class C2RetryContainerHarness implements AutoCloseable {
                 CORRUPT_PAYLOAD);
     }
 
+    /** 在已由 schedule 创建的唯一任务上模拟首次领取后宕机，不改事件、载荷或创建额度。 */
+    public void expireFirstClaim(UUID taskId) throws SQLException {
+        try (Connection conn = openIndependentConnection();
+             PreparedStatement ps = conn.prepareStatement("""
+                     UPDATE deferx_task SET status = 1, attempts = 1, claim_token = ?,
+                            claimed_at = '2020-01-01 00:00:00', lease_until = '2020-01-01 00:00:01',
+                            execution_deadline = '2020-01-01 00:00:02'
+                     WHERE id = ? AND status = 0 AND attempts = 0
+                     """)) {
+            UUID token = UUID.randomUUID();
+            if (dialect == Dialect.MYSQL) {
+                ps.setBytes(1, uuidToBytes(token));
+                ps.setBytes(2, uuidToBytes(taskId));
+            } else {
+                ps.setObject(1, token);
+                ps.setObject(2, taskId);
+            }
+            assertThat(ps.executeUpdate()).isOne();
+        }
+    }
+
     public RawTask readTask(Connection conn, UUID taskId) throws SQLException {
         if (dialect == Dialect.MYSQL) {
             String sql = """
                     SELECT `status`, attempts, max_attempts, claim_token, last_error, active_key,
+                           DATE_FORMAT(updated_at, '%Y-%m-%dT%H:%i:%s.%f') AS updated_at,
                            DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at,
                            DATE_FORMAT(claimed_at, '%Y-%m-%dT%H:%i:%s.%f') AS claimed_at,
                            DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until,
@@ -393,6 +442,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
                             rs.getInt("attempts"),
                             rs.getInt("max_attempts"),
                             tokenBytes == null ? null : bytesToUuid(tokenBytes),
+                            parseMysqlUtcNullable(rs.getString("updated_at")),
                             parseMysqlUtcNullable(rs.getString("execute_at")),
                             parseMysqlUtcNullable(rs.getString("claimed_at")),
                             parseMysqlUtcNullable(rs.getString("lease_until")),
@@ -406,7 +456,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         }
         String sql = """
                 SELECT status, attempts, max_attempts, claim_token, last_error, active_key,
-                       execute_at, claimed_at, lease_until, execution_deadline, finished_at
+                       updated_at, execute_at, claimed_at, lease_until, execution_deadline, finished_at
                 FROM deferx_task WHERE id = ?
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -419,6 +469,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
                         rs.getInt("attempts"),
                         rs.getInt("max_attempts"),
                         rs.getObject("claim_token", UUID.class),
+                        toInstant(rs.getObject("updated_at", OffsetDateTime.class)),
                         toInstant(rs.getObject("execute_at", OffsetDateTime.class)),
                         toInstant(rs.getObject("claimed_at", OffsetDateTime.class)),
                         toInstant(rs.getObject("lease_until", OffsetDateTime.class)),
@@ -427,6 +478,57 @@ public final class C2RetryContainerHarness implements AutoCloseable {
                         rs.getString("last_error"),
                         activeKey != null
                 );
+            }
+        }
+    }
+
+    /**
+     * 由独立事务锁住已领取行，再允许监听失败。只在已观察到 Worker 的锁定 SQL 正在执行后
+     * 才取时间下界；若错误地先采时后等锁，updated_at 会早于下界。失败时关闭连接回滚放锁。
+     */
+    public Instant holdClaimUntilFailureWrite(UUID taskId) throws SQLException {
+        try (Connection blocker = openIndependentConnection()) {
+            blocker.setAutoCommit(false);
+            try (PreparedStatement lock = blocker.prepareStatement("SELECT id FROM deferx_task WHERE id = ? FOR UPDATE")) {
+                if (dialect == Dialect.MYSQL) {
+                    lock.setBytes(1, uuidToBytes(taskId));
+                } else {
+                    lock.setObject(1, taskId);
+                }
+                try (ResultSet row = lock.executeQuery()) {
+                    assertThat(row.next()).isTrue();
+                }
+            }
+            ListenerGate.release.countDown();
+            // 容器只有一条任务，观察查询和持锁查询均不含 Worker 投影。PG 要匹配持锁连接，
+            // 不能使用第三条观察连接自身的 PID。
+            int blockerPid = 0;
+            if (dialect != Dialect.MYSQL) {
+                try (Statement stmt = blocker.createStatement(); ResultSet pid = stmt.executeQuery("SELECT pg_backend_pid()")) {
+                    assertThat(pid.next()).isTrue();
+                    blockerPid = pid.getInt(1);
+                }
+            }
+            String sql = dialect == Dialect.MYSQL
+                    ? "SELECT COUNT(*) FROM information_schema.processlist WHERE id <> CONNECTION_ID() "
+                            + "AND info LIKE '%execution_deadline%deferx_task%FOR UPDATE%'"
+                    : "SELECT COUNT(*) FROM pg_stat_activity WHERE " + blockerPid + " = ANY(pg_blocking_pids(pid)) "
+                            + "AND query ILIKE '%execution_deadline%deferx_task%FOR UPDATE%'";
+            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            try (Connection observer = openIndependentConnection(); Statement probe = observer.createStatement()) {
+                do {
+                    try (ResultSet rs = probe.executeQuery(sql)) {
+                        if (rs.next() && rs.getInt(1) > 0) {
+                            // 跨过毫秒刻度，避免取锁前后的 DB 时钟恰好相同。
+                            tick(Duration.ofMillis(30));
+                            Instant lowerBound = readDbNow(observer);
+                            blocker.commit();
+                            return lowerBound;
+                        }
+                    }
+                    tick(Duration.ofMillis(20));
+                } while (System.nanoTime() < deadline);
+                throw new AssertionError("未观察到失败回写的 FOR UPDATE，不能证明锁后取时");
             }
         }
     }
@@ -643,6 +745,10 @@ public final class C2RetryContainerHarness implements AutoCloseable {
 
     @Override
     public void close() {
+        // 用例在入场超时或第一轮轮询失败时也必须唤醒旧监听，不能让它等到下轮 reset。
+        ListenerGate.release.countDown();
+        RetrySuccessGate.firstRelease.countDown();
+        RetrySuccessGate.secondRelease.countDown();
         if (context != null) {
             context.close();
         }
@@ -654,6 +760,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
             int attempts,
             int maxAttempts,
             UUID claimToken,
+            Instant updatedAt,
             Instant executeAt,
             Instant claimedAt,
             Instant leaseUntil,
@@ -673,7 +780,18 @@ public final class C2RetryContainerHarness implements AutoCloseable {
     public record ObservedSucceeded(RawTask row, Instant observedAt) {
     }
 
+    /**
+     * 默认不阻塞跨副本用例；需要观察 PROCESSING 的测试在创建任务前单独布防。
+     * 监听不能在观察连接读取 token 前退出。超时不算一次正常返回，观察侧仍须等退出信号。
+     */
+    private static void awaitObservation(CountDownLatch entered, CountDownLatch release, CountDownLatch leaving) {
+        entered.countDown();
+        DualReplicaTestHarness.awaitLatch(release, Duration.ofSeconds(10), "独立连接完成领取观察");
+        leaving.countDown();
+    }
+
     public static final class ListenerGate {
+        public static volatile CountDownLatch release = new CountDownLatch(0);
         public static volatile CountDownLatch entered = new CountDownLatch(1);
         public static volatile CountDownLatch returned = new CountDownLatch(1);
         public static final AtomicInteger invocations = new AtomicInteger();
@@ -685,6 +803,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         }
 
         public static void reset() {
+            release = new CountDownLatch(0);
             entered = new CountDownLatch(1);
             returned = new CountDownLatch(1);
             invocations.set(0);
@@ -714,6 +833,8 @@ public final class C2RetryContainerHarness implements AutoCloseable {
      * 切片 9：首次普通失败后按监听退避等待，第二次领取成功。
      */
     public static final class RetrySuccessGate {
+        public static volatile CountDownLatch firstRelease = new CountDownLatch(0);
+        public static volatile CountDownLatch secondRelease = new CountDownLatch(0);
         public static volatile CountDownLatch firstEntered = new CountDownLatch(1);
         public static volatile CountDownLatch firstReturned = new CountDownLatch(1);
         public static volatile CountDownLatch secondEntered = new CountDownLatch(1);
@@ -727,6 +848,8 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         }
 
         public static void reset() {
+            firstRelease = new CountDownLatch(0);
+            secondRelease = new CountDownLatch(0);
             firstEntered = new CountDownLatch(1);
             firstReturned = new CountDownLatch(1);
             secondEntered = new CountDownLatch(1);
@@ -750,8 +873,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
             ListenerGate.executionId.set(context.executionId());
             ListenerGate.attempt.set(context.attempt());
             ListenerGate.maxAttempts.set(context.maxAttempts());
-            ListenerGate.entered.countDown();
-            ListenerGate.returned.countDown();
+            awaitObservation(ListenerGate.entered, ListenerGate.release, ListenerGate.returned);
             throw new RuntimeException(RAW_FAILURE_MESSAGE);
         }
     }
@@ -768,8 +890,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
             ListenerGate.executionId.set(context.executionId());
             ListenerGate.attempt.set(context.attempt());
             ListenerGate.maxAttempts.set(context.maxAttempts());
-            ListenerGate.entered.countDown();
-            ListenerGate.returned.countDown();
+            awaitObservation(ListenerGate.entered, ListenerGate.release, ListenerGate.returned);
             throw new RuntimeException(RAW_FAILURE_MESSAGE);
         }
     }
@@ -786,8 +907,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
             ListenerGate.executionId.set(context.executionId());
             ListenerGate.attempt.set(context.attempt());
             ListenerGate.maxAttempts.set(context.maxAttempts());
-            ListenerGate.entered.countDown();
-            ListenerGate.returned.countDown();
+            awaitObservation(ListenerGate.entered, ListenerGate.release, ListenerGate.returned);
             throw new NonRetryableDeferXException(RAW_FAILURE_MESSAGE);
         }
     }
@@ -805,12 +925,23 @@ public final class C2RetryContainerHarness implements AutoCloseable {
             RetrySuccessGate.attempts.add(context.attempt());
             RetrySuccessGate.maxAttempts.add(context.maxAttempts());
             if (n == 1) {
-                RetrySuccessGate.firstEntered.countDown();
-                RetrySuccessGate.firstReturned.countDown();
+                awaitObservation(RetrySuccessGate.firstEntered, RetrySuccessGate.firstRelease, RetrySuccessGate.firstReturned);
                 throw new RuntimeException(RAW_FAILURE_MESSAGE);
             }
-            RetrySuccessGate.secondEntered.countDown();
-            RetrySuccessGate.secondReturned.countDown();
+            awaitObservation(RetrySuccessGate.secondEntered, RetrySuccessGate.secondRelease, RetrySuccessGate.secondReturned);
+        }
+    }
+
+    /** 与裁决副本使用相同事件类型及业务标识，只有监听配置不同。创建端不得消费。 */
+    public static class CreationListeners {
+        @DeferXListener(maxAttempts = 5, initialBackoff = "60s", maxBackoff = "60s")
+        public void five(Cap1TimeoutEvent event) {
+            throw new AssertionError("创建端不应执行任务");
+        }
+
+        @DeferXListener(maxAttempts = 1, initialBackoff = "60s", maxBackoff = "60s")
+        public void one(OrderTimeoutEvent event) {
+            throw new AssertionError("创建端不应执行任务");
         }
     }
 
@@ -833,11 +964,19 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         }
 
         @Bean
+        @ConditionalOnProperty(name = "c2.creator", havingValue = "true")
+        CreationListeners creationListeners() {
+            return new CreationListeners();
+        }
+
+        @Bean
+        @ConditionalOnProperty(name = "c2.creator", havingValue = "false")
         C2FailingListener c2FailingListener() {
             return new C2FailingListener();
         }
 
         @Bean
+        @ConditionalOnProperty(name = "c2.creator", havingValue = "false")
         C2Cap1FailingListener c2Cap1FailingListener() {
             return new C2Cap1FailingListener();
         }
@@ -848,6 +987,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         }
 
         @Bean
+        @ConditionalOnProperty(name = "c2.creator", havingValue = "false")
         C2FailThenSucceedListener c2FailThenSucceedListener() {
             return new C2FailThenSucceedListener();
         }

@@ -57,6 +57,23 @@ class DeferXWorkerUnitTest {
     private static final String PAST_LITERAL = "2020-01-01T00:00:00.000000";
     private static final String FUTURE_LITERAL = "2026-12-23T00:00:30.000000";
 
+    /** 退避先指数倍增再封顶，最后才向上对齐到双库共同支持的毫秒刻度。 */
+    @Test
+    void shouldDoubleBeforeRoundingBackoffToDatabaseMillis() throws ReflectiveOperationException {
+        Method compute = DeferXWorker.class.getDeclaredMethod(
+                "computeBackoff", int.class, Duration.class, Duration.class);
+        compute.setAccessible(true);
+        Duration half = Duration.ofNanos(500_000);
+        Duration minute = Duration.ofMinutes(1);
+        assertThat(compute.invoke(null, 2, half, minute)).as("0.5ms × 2 不得截断为零").isEqualTo(Duration.ofMillis(1));
+        assertThat(compute.invoke(null, 1, half, minute)).isEqualTo(Duration.ofMillis(1));
+        assertThat(compute.invoke(null, 3, half, minute)).isEqualTo(Duration.ofMillis(2));
+        assertThat(compute.invoke(null, 3, Duration.ofNanos(750_000), Duration.ofNanos(1_500_000)))
+                .as("先封顶 1.5ms，再向上对齐").isEqualTo(Duration.ofMillis(2));
+        assertThat(compute.invoke(null, 5, Duration.ofSeconds(10), minute)).isEqualTo(minute);
+        assertThat(compute.invoke(null, Integer.MAX_VALUE, half, minute)).isEqualTo(minute);
+    }
+
     @Test
     void shouldNotBusySpinWhenAllCandidatesFailToClaim() throws InterruptedException {
         UUID candidateId = UUID.randomUUID();
@@ -616,6 +633,86 @@ class DeferXWorkerUnitTest {
         }
     }
 
+    /** 双向 cause 合法；首条任务必须完成回写并释放唯一执行槽，不能依赖过期恢复。 */
+    @Test
+    void shouldWriteRetryAndReleaseOnlySlotAfterCyclicCause() throws Exception {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        AtomicInteger scans = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch retryWritten = new CountDownLatch(1);
+        CountDownLatch next = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        CyclicFailureListener listener = new CyclicFailureListener(entered, next);
+        DataSource ds = newPerConnectionStubDataSource(
+                () -> switch (scans.getAndIncrement()) {
+                    case 0 -> List.of(first);
+                    case 1 -> List.of(second);
+                    default -> List.of();
+                },
+                id -> {
+                    // 监听进入后，行锁读取必须返回本轮真实 token，否则会被租约栅栏拒绝。
+                    boolean processing = first.equals(id) && entered.getCount() == 0;
+                    UUID token = null;
+                    if (processing) {
+                        try {
+                            token = inFlightClaimToken(listener.worker, id);
+                        } catch (Exception ex) {
+                            throw new SQLException("读取测试领取标识失败", ex);
+                        }
+                    }
+                    String payload = codec.encode(new TestEvent(first.equals(id) ? "a" : "b"), null);
+                    return new StubTaskRow(id, "TEST_UNIT", payload, (short) (processing ? 1 : 0),
+                            PAST_LITERAL, processing ? 1 : 0, 5, token, FUTURE_LITERAL);
+                },
+                (sql, id) -> {
+                    if (first.equals(id) && sql.contains("LAST_ERROR = ?") && sql.contains("EXECUTE_AT = ?")
+                            && sql.contains("`STATUS` = 0")) {
+                        retryWritten.countDown();
+                    }
+                    return true;
+                });
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "cyclicFailureListener",
+                CyclicFailureListener.class.getMethod("onTest", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
+        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        listener.worker = worker;
+        worker.start();
+        try {
+            assertThat(entered.await(3, TimeUnit.SECONDS)).as("首条任务进入异常监听").isTrue();
+            assertThat(retryWritten.await(2, TimeUnit.SECONDS)).as("环形 cause 应按普通失败写回 PENDING").isTrue();
+            assertThat(next.await(2, TimeUnit.SECONDS)).as("单槽 Worker 应继续执行下一条任务").isTrue();
+        } finally {
+            worker.stop();
+        }
+    }
+
+    public static class CyclicFailureListener {
+        private final CountDownLatch entered;
+        private final CountDownLatch next;
+        private DeferXWorker worker;
+
+        CyclicFailureListener(CountDownLatch entered, CountDownLatch next) {
+            this.entered = entered;
+            this.next = next;
+        }
+
+        @DeferXListener
+        public void onTest(TestEvent event) {
+            if ("a".equals(event.value())) {
+                RuntimeException first = new RuntimeException("first");
+                first.initCause(new RuntimeException("second", first));
+                entered.countDown();
+                throw first;
+            }
+            next.countDown();
+        }
+    }
+
     public static class ValueListener {
         private final CountDownLatch aEntered;
         private final CountDownLatch bEntered;
@@ -769,13 +866,17 @@ class DeferXWorkerUnitTest {
             LockById lockById,
             UpdateBySql updateBySql) {
         String upper = sql.toUpperCase(Locale.ROOT);
+        // 只记录 WHERE id 的参数。回写时其后还会绑定同为 16 字节的 claim_token。
+        int whereId = upper.indexOf("WHERE ID = ?");
+        int idIndex = whereId < 0 ? -1 : 1 + (int) upper.substring(0, whereId).chars().filter(c -> c == '?').count();
         byte[][] boundId = {null};
         return (PreparedStatement) Proxy.newProxyInstance(
                 PreparedStatement.class.getClassLoader(),
                 new Class<?>[]{PreparedStatement.class},
                 (p, m, a) -> switch (m.getName()) {
                     case "setBytes" -> {
-                        if (a.length >= 2 && a[1] instanceof byte[] bytes && bytes.length == 16) {
+                        if (a.length >= 2 && Integer.valueOf(idIndex).equals(a[0])
+                                && a[1] instanceof byte[] bytes && bytes.length == 16) {
                             boundId[0] = bytes;
                         }
                         yield null;

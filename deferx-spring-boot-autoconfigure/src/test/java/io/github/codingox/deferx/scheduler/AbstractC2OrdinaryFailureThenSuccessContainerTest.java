@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
@@ -52,21 +53,31 @@ abstract class AbstractC2OrdinaryFailureThenSuccessContainerTest {
                 .as("@Transactional 必须走 Spring 代理，否则失败回写会把监听事务一并回滚")
                 .isTrue();
 
+        // 仅本用例观察两轮领取；共享监听在其他上下文中默认直通。
+        RetrySuccessGate.firstRelease = new CountDownLatch(1);
+        RetrySuccessGate.secondRelease = new CountDownLatch(1);
         UUID taskId = harness().scheduleDueRetrySuccessOrder(90009L);
 
-        DualReplicaTestHarness.awaitLatch(RetrySuccessGate.firstEntered, LISTENER_WAIT, "首次失败进入监听");
         UUID firstClaimToken;
         Instant originalLeaseUntil;
-        try (Connection observer = harness().openIndependentConnection()) {
-            RawTask claimed = harness().readTask(observer, taskId);
-            assertThat(claimed.status()).as("首次领取应为 PROCESSING").isEqualTo(STATUS_PROCESSING);
-            firstClaimToken = claimed.claimToken();
-            originalLeaseUntil = claimed.leaseUntil();
+        try {
+            DualReplicaTestHarness.awaitLatch(RetrySuccessGate.firstEntered,
+                    LISTENER_WAIT, "首次失败进入监听");
+            try (Connection observer = harness().openIndependentConnection()) {
+                RawTask claimed = harness().readTask(observer, taskId);
+                assertThat(claimed.status()).as("首次领取应为 PROCESSING").isEqualTo(STATUS_PROCESSING);
+                firstClaimToken = claimed.claimToken();
+                originalLeaseUntil = claimed.leaseUntil();
+            }
+        } finally {
+            RetrySuccessGate.firstRelease.countDown();
         }
-        DualReplicaTestHarness.awaitLatch(RetrySuccessGate.firstReturned, LISTENER_WAIT, "首次失败监听已返回");
+        DualReplicaTestHarness.awaitLatch(RetrySuccessGate.firstReturned, LISTENER_WAIT, "监听已通过观察栅栏，等待提交");
 
         ObservedPending pending = harness().awaitPendingBeforeLeaseExpiry(taskId, originalLeaseUntil, PENDING_WAIT);
         Instant frozenExecuteAt = pending.row().executeAt();
+        assertThat(Duration.between(pending.row().updatedAt(), frozenExecuteAt))
+                .isEqualTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF);
 
         C2RetryContainerHarness.tick(EXECUTE_AT_HOLD);
         try (Connection observer = harness().openIndependentConnection()) {
@@ -75,15 +86,19 @@ abstract class AbstractC2OrdinaryFailureThenSuccessContainerTest {
             assertThat(held.executeAt()).as("已写入的 execute_at 不得被配置或扫描重算").isEqualTo(frozenExecuteAt);
         }
 
-        DualReplicaTestHarness.awaitLatch(
-                RetrySuccessGate.secondEntered, BACKOFF_WAIT, "退避到期后第二次领取进入监听");
         UUID secondClaimToken;
-        try (Connection observer = harness().openIndependentConnection()) {
-            RawTask claimed = harness().readTask(observer, taskId);
-            assertThat(claimed.status()).as("第二次领取应为 PROCESSING").isEqualTo(STATUS_PROCESSING);
-            secondClaimToken = claimed.claimToken();
+        try {
+            DualReplicaTestHarness.awaitLatch(RetrySuccessGate.secondEntered,
+                    BACKOFF_WAIT, "退避到期后第二次领取进入监听");
+            try (Connection observer = harness().openIndependentConnection()) {
+                RawTask claimed = harness().readTask(observer, taskId);
+                assertThat(claimed.status()).as("第二次领取应为 PROCESSING").isEqualTo(STATUS_PROCESSING);
+                secondClaimToken = claimed.claimToken();
+            }
+        } finally {
+            RetrySuccessGate.secondRelease.countDown();
         }
-        DualReplicaTestHarness.awaitLatch(RetrySuccessGate.secondReturned, LISTENER_WAIT, "第二次监听成功返回");
+        DualReplicaTestHarness.awaitLatch(RetrySuccessGate.secondReturned, LISTENER_WAIT, "监听已通过观察栅栏，等待提交");
 
         ObservedSucceeded success = harness().awaitSucceeded(taskId, SUCCESS_WAIT);
 
@@ -93,7 +108,7 @@ abstract class AbstractC2OrdinaryFailureThenSuccessContainerTest {
             softly.assertThat(RetrySuccessGate.attempts).as("第二次领取消耗第 2 次").containsExactly(1, 2);
             softly.assertThat(RetrySuccessGate.maxAttempts).as("两次均沿用创建上限 5").containsExactly(5, 5);
             softly.assertThat(firstClaimToken).as("首次领取应持有 claim_token").isNotNull();
-            softly.assertThat(secondClaimToken).as("第二次领取必须换新 claim_token").isNotEqualTo(firstClaimToken);
+            softly.assertThat(secondClaimToken).as("第二次领取必须换新 claim_token").isNotNull().isNotEqualTo(firstClaimToken);
             softly.assertThat(success.row().status()).as("第二次领取成功应写 SUCCESS").isEqualTo((short) 2);
             softly.assertThat(success.row().attempts()).as("成功不追加次数，沿用第二次领取已消耗的 2").isEqualTo(2);
             softly.assertThat(success.row().maxAttempts()).isEqualTo(5);
@@ -104,6 +119,6 @@ abstract class AbstractC2OrdinaryFailureThenSuccessContainerTest {
         });
 
         Optional<DeferXSnapshot> snapshot = harness().scheduler().find(taskId);
-        assertThat(snapshot).as("终态 SUCCESS 对按键快照应不可见").isEmpty();
+        assertThat(snapshot).as("终态 SUCCESS 按任务 ID 查询应不可见").isEmpty();
     }
 }

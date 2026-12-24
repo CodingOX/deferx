@@ -32,7 +32,6 @@ abstract class AbstractC2OrdinaryFailureRetryContainerTest {
     private static final short STATUS_PROCESSING = 1;
     private static final Duration LISTENER_WAIT = Duration.ofSeconds(15);
     private static final Duration PENDING_WAIT = Duration.ofSeconds(5);
-    private static final Duration BACKOFF_SKEW = Duration.ofMillis(500);
 
     protected abstract C2RetryContainerHarness harness();
 
@@ -47,25 +46,34 @@ abstract class AbstractC2OrdinaryFailureRetryContainerTest {
                 .as("监听 Bean 必须经过 Spring AOP 代理")
                 .isTrue();
 
+        ListenerGate.release = new java.util.concurrent.CountDownLatch(1);
         UUID taskId = harness().scheduleDueOrder(90001L);
 
-        DualReplicaTestHarness.awaitLatch(ListenerGate.entered, LISTENER_WAIT, "到期任务进入失败监听");
-        assertThat(ListenerGate.executionId.get()).as("executionId 必须等于 taskId").isEqualTo(taskId);
-        assertThat(ListenerGate.attempt.get()).as("首次失败 attempt 从 1 起").isEqualTo(1);
-        assertThat(ListenerGate.maxAttempts.get()).as("上下文 maxAttempts 取创建时冻结值").isEqualTo(5);
-
         Instant originalLeaseUntil;
-        try (Connection observer = harness().openIndependentConnection()) {
-            RawTask claimed = harness().readTask(observer, taskId);
-            assertThat(claimed.status()).as("监听入口时领取短事务应已提交为 PROCESSING").isEqualTo(STATUS_PROCESSING);
-            assertThat(claimed.leaseUntil()).as("领取后必须有租约，用于排除过期恢复假绿").isNotNull();
-            originalLeaseUntil = claimed.leaseUntil();
-        }
+        Instant beforeUnlock;
+        try {
+            DualReplicaTestHarness.awaitLatch(ListenerGate.entered, LISTENER_WAIT, "到期任务进入失败监听");
+            assertThat(ListenerGate.executionId.get()).as("executionId 必须等于 taskId").isEqualTo(taskId);
+            assertThat(ListenerGate.attempt.get()).as("首次失败 attempt 从 1 起").isEqualTo(1);
+            assertThat(ListenerGate.maxAttempts.get()).as("上下文 maxAttempts 取创建时冻结值").isEqualTo(5);
 
-        DualReplicaTestHarness.awaitLatch(ListenerGate.returned, LISTENER_WAIT, "失败监听已返回");
+            try (Connection observer = harness().openIndependentConnection()) {
+                RawTask claimed = harness().readTask(observer, taskId);
+                assertThat(claimed.status()).as("监听入口时领取短事务应已提交为 PROCESSING").isEqualTo(STATUS_PROCESSING);
+                assertThat(claimed.leaseUntil()).as("领取后必须有租约，用于排除过期恢复假绿").isNotNull();
+                originalLeaseUntil = claimed.leaseUntil();
+            }
+            beforeUnlock = harness().holdClaimUntilFailureWrite(taskId);
+        } finally {
+            ListenerGate.release.countDown();
+        }
+        DualReplicaTestHarness.awaitLatch(ListenerGate.returned, LISTENER_WAIT, "监听已通过观察栅栏，等待提交");
         ObservedPending pending = harness().awaitPendingBeforeLeaseExpiry(taskId, originalLeaseUntil, PENDING_WAIT);
 
-        Duration remainingBackoff = Duration.between(pending.observedAt(), pending.row().executeAt());
+        // 同一次 UPDATE 的时间差不受观察连接轮询延迟影响。
+        Duration backoff = Duration.between(pending.row().updatedAt(), pending.row().executeAt());
+        assertThat(pending.row().updatedAt()).as("退避基准必须在获得行锁后采样").isAfterOrEqualTo(beforeUnlock);
+        System.out.println("[C2 锁等待] beforeUnlock=" + beforeUnlock + " updatedAt=" + pending.row().updatedAt());
         Optional<DeferXSnapshot> snapshot = harness().scheduler().find(taskId);
 
         assertSoftly(softly -> {
@@ -85,11 +93,8 @@ abstract class AbstractC2OrdinaryFailureRetryContainerTest {
             softly.assertThat(codePointLength(pending.row().lastError()))
                     .as("失败摘要长度上限 1000 码点")
                     .isLessThanOrEqualTo(1000);
-            softly.assertThat(remainingBackoff)
-                    .as("退避必须按当前监听 initialBackoff=20s，而不是全局 10s。observed=%s executeAt=%s",
-                            pending.observedAt(), pending.row().executeAt())
-                    .isGreaterThan(C2RetryContainerHarness.GLOBAL_INITIAL_BACKOFF)
-                    .isLessThanOrEqualTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF.plus(BACKOFF_SKEW));
+            softly.assertThat(backoff).as("execute_at 减 updated_at 必须精确等于当前监听 20s")
+                    .isEqualTo(C2RetryContainerHarness.LISTENER_INITIAL_BACKOFF);
             softly.assertThat(ListenerGate.invocations.get()).as("本切片只应进入一次监听").isEqualTo(1);
             softly.assertThat(snapshot).as("公开快照应对等待重试的 PENDING 可见").isPresent();
             snapshot.ifPresent(view -> {
@@ -101,7 +106,7 @@ abstract class AbstractC2OrdinaryFailureRetryContainerTest {
         });
         System.out.println("[C2-S1 普通失败重试] " + pending.row()
                 + " observedAt=" + pending.observedAt()
-                + " remainingBackoff=" + remainingBackoff);
+                + " persistedBackoff=" + backoff);
     }
 
     private static int codePointLength(String value) {
