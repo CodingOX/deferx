@@ -285,8 +285,9 @@ class DeferXWorkerUnitTest {
                     .isTrue();
             worker.stop();
             worker.start();
-            // 给新循环时间走进满载 awaitSignal，避免旧领取释放早于新循环入等待
-            assertThat(new CountDownLatch(1).await(150, TimeUnit.MILLISECONDS)).isFalse();
+            assertThat(awaitClaimLoopParkedOnSignal(Duration.ofSeconds(2)))
+                    .as("新循环必须先停在 awaitSignal，再放行旧领取还槽")
+                    .isTrue();
             releaseClaimA.countDown();
             assertThat(listenerA.await(400, TimeUnit.MILLISECONDS))
                     .as("旧领取仍不得跨世代交接")
@@ -458,6 +459,28 @@ class DeferXWorkerUnitTest {
             holdListeners.countDown();
             worker.stop();
         }
+    }
+
+    /**
+     * 轮询直到领取循环线程栈停在 {@code awaitSignal}，锁住「新世代已满载等槽」再放行旧领取。
+     */
+    private static boolean awaitClaimLoopParkedOnSignal(Duration timeout) throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+                if (!"deferx-worker".equals(entry.getKey().getName())) {
+                    continue;
+                }
+                for (StackTraceElement frame : entry.getValue()) {
+                    if (DeferXWorker.class.getName().equals(frame.getClassName())
+                            && "awaitSignal".equals(frame.getMethodName())) {
+                        return true;
+                    }
+                }
+            }
+            TimeUnit.MILLISECONDS.sleep(10);
+        }
+        return false;
     }
 
     private static DeferXProperties newProperties(int concurrency, Duration scanInterval, Duration shutdownTimeout) {
