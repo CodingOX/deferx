@@ -1,0 +1,8 @@
+production=c56541bc81c191c0b42047c1c0a9b31b06f31263
+fixedTestPatch=c56541bc81c191c0b42047c1c0a9b31b06f31263:docs/reviews/artifacts/2026-12-24-issue21-c2-02-regression/frozen.patch (second file)
+tree=/tmp/deferx-21-replay.FApESpe4/green
+inputTime=2026-12-24T12:21:00Z
+JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn -B test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=DeferXWorkerUnitTest#shouldWriteRetryAndReleaseOnlySlotAfterCyclicCause
+2026-12-24T12:21:33Z
+exit=0
+2026-12-24T12:21:35Z
