@@ -286,7 +286,7 @@ class PostgresIssue12CleanupContainerTest {
         assertThat(finishedAt(rollbackId)).isNull();
 
         tx.executeWithoutResult(status -> {
-            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, taskRepository.queryDbNow())).isTrue();
+            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, "LEASE:expired", taskRepository.queryDbNow())).isTrue();
         });
         assertThat(statusOf(failedId)).isEqualTo(DeferXTaskRepository.STATUS_FAILED);
         assertThat(finishedAt(failedId)).isNotNull();
