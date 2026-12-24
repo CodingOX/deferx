@@ -60,4 +60,50 @@ public final class DeferXEventCodec {
             throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getMessage(), ex);
         }
     }
+
+    /**
+     * 消费端解码：有业务标识时先确认 JSON 属性存在且非 null，还原后再与任务行 {@code business_key} 精确比较。
+     *
+     * <p>无标识事件跳过本步。合法的整数 {@code 0} 与空串仍有效，不能只判断是否为 0。</p>
+     */
+    public Object decode(
+            String payload,
+            Class<?> eventClass,
+            DeferXKeyDescriptor keyDescriptor,
+            String persistedBusinessKey) {
+        if (keyDescriptor == null) {
+            return decode(payload, eventClass);
+        }
+        try {
+            JsonNode root = mapper.readTree(payload);
+            JsonNode keyNode = root != null ? root.get(keyDescriptor.jsonPropertyName()) : null;
+            if (keyNode == null || keyNode.isNull()) {
+                throw new IllegalStateException(
+                        "事件 JSON 缺少非空业务标识属性 [" + keyDescriptor.jsonPropertyName() + "]"
+                );
+            }
+            Object event = mapper.readValue(payload, eventClass);
+            Object rawKey = keyDescriptor.extract(event);
+            if (rawKey == null) {
+                throw new IllegalStateException(
+                        "事件还原后的业务标识属性 [" + keyDescriptor.jsonPropertyName() + "] 为 null"
+                );
+            }
+            String encoded;
+            try {
+                encoded = keyDescriptor.keyType().encode(rawKey);
+            } catch (RuntimeException ex) {
+                throw new IllegalStateException("事件业务标识编码失败: " + ex.getMessage(), ex);
+            }
+            if (persistedBusinessKey == null || !persistedBusinessKey.equals(encoded)) {
+                throw new IllegalStateException(
+                        "事件业务标识与任务行 business_key 不一致: persisted="
+                                + persistedBusinessKey + ", decoded=" + encoded
+                );
+            }
+            return event;
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getMessage(), ex);
+        }
+    }
 }

@@ -97,7 +97,7 @@ public final class DeferXTaskRepository {
             """;
 
     private static final String MYSQL_LOCK_BY_ID_SQL = """
-            SELECT id, event_type, payload, `status`, attempts, max_attempts, claim_token,
+            SELECT id, event_type, payload, business_key, `status`, attempts, max_attempts, claim_token,
                    DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at,
                    DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until,
                    DATE_FORMAT(execution_deadline, '%Y-%m-%dT%H:%i:%s.%f') AS execution_deadline
@@ -107,7 +107,7 @@ public final class DeferXTaskRepository {
             """;
 
     private static final String POSTGRES_LOCK_BY_ID_SQL = """
-            SELECT id, event_type, payload, status, attempts, max_attempts, claim_token,
+            SELECT id, event_type, payload, business_key, status, attempts, max_attempts, claim_token,
                    execute_at, lease_until, execution_deadline
             FROM deferx_task
             WHERE id = ?
@@ -1026,6 +1026,7 @@ public final class DeferXTaskRepository {
                 readUuid(rs, "id"),
                 eventType,
                 rs.getString("payload"),
+                rs.getString("business_key"),
                 rs.getShort("status"),
                 readInstant(rs, "execute_at"),
                 rs.getInt("attempts"),
@@ -1055,6 +1056,7 @@ public final class DeferXTaskRepository {
             UUID id,
             String eventType,
             String payload,
+            String businessKey,
             short status,
             Instant executeAt,
             int attempts,
