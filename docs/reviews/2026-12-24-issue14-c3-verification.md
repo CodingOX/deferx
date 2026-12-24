@@ -71,10 +71,26 @@ event=deferx.task.terminal_failed taskId=be53d181-d82f-450d-9286-f04c5cc4eda9 ev
 - `docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd`（`linux/arm64`，驱动 `42.5.4`，`docs/sql/deferx-postgresql.sql`）
 - `docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231`（`redis_version:6.2.24`）
 
+## 独立评审修复（1 项 P1 + 6 项 P2）与终版复测
+
+保留历史 `slice{1,2,3}-{red,green}/` 原始目录不动，针对评审意见按方案 A 完成全部修复，终版复测原始产物独立归档于 [2026-12-24-issue14-final-regression](artifacts/2026-12-24-issue14-final-regression/)：
+
+- **P1-1（`DeferXWorker.java`）**：`IdlePlan` 新增 `boolean headDueBounded`（仅 `headWaitMs <= baseMaxWait` 时为 `true`）；`awaitIdle` 增加 `waitStartNanos` 与 `waitMillis` 校验，仅无外部唤醒、`headDueBounded == true` 且等待实际完成或队头已到时才标 `REDIS_HEAD_DUE`，否则置 `UNKNOWN`。补齐 L1 与双库容器 `headDue > scanInterval` 截断负例。
+- **P2-1（`DeferXWorker.java`）**：周期 `db-fallback` 命中非空时在 `monitor` 锁下清除陈旧 `REDIS_HEAD_DUE` 为 `UNKNOWN`（保留并发 `REDIS_WAKE_OR_RECHECK`）；查空转入 `popFromRedis(reserved)` 前补调 `notifyBeforeDiscoverSafely("redis", reserved)`。
+- **P2-2（`WorkerDiagnostics.java` & `DeferXWorker.java`）**：`DiscoveryEvent.discoveredAtNanos`、`ClaimStageEvent.discoveredAtNanos`、`ClaimStageEvent.discoveryToClaimWaitNanos`、`RoundTrace` 与 `TxResult.committedAtNanos` 全部改为可空 `Long`（保留 6 参 `DiscoveryEvent` 与 1 参 `claim(UUID)` 重载，未采样时为 `null`，消除 `0L` 哨兵）。
+- **P2-3（`WorkerObservability.java`）**：`sanitizeToken` 按 Unicode codePoint 遍历（不拆代理对），将全部 ISO 控制字符、`\u0085`/`\u2028`/`\u2029`、空白字符及 `=` 统一替换为 `_`，补齐 `\u001B`、`\u2028` 与 `"ORDER_X\r\ncategory=NON_RETRYABLE"` 伪造字段注入回归用例。
+- **P2-4（`AbstractIssue14TimingAndBoundaryContainerTest.java`）**：利用 `onWriteback` 同步屏障在首次回滚后、第 2 次重试发起前确定性暂停，无条件断言 `status == STATUS_PROCESSING`、`finished_at == null` 且 `successEvents` 为空，放行重试后确认仅产生 1 条 `TaskSuccessEvent`。
+- **P2-5（`AbstractIssue14TerminalFailureDiagnosticsContainerTest.java` & `DeferXWorkerTerminalFailureDiagnosticsUnitTest.java`）**：提交未知测试新增 `AtomicInteger sinkCalls` 显式断言为 `0`；L1 补齐 `recoverOne` 无路由耗尽（`LEASE_EXPIRED_EXHAUSTED` + `ROUTE_MISSING`）与 `findTerminalFailedById` 对非 `status=4` 返回 `Optional.empty()` 且排除敏感列的断言。
+- **P2-6（`AbstractIssue14C3StagesContainerTest.java` & `DeferXIssue14ArchitectureGuardUnitTest.java`）**：场景 1b 前调宽 `scanInterval` 至 `10s`、重启重置 `nextDbFallbackNanos` 并等待首轮空查 `DB_FALLBACK` 结束后再调度（彻底消除任务落入首轮 `db-fallback` 窗口的竞态）；架构护栏改为 `Files.walk(corePublicDir)` 递归校验全部 `.java` 文件（try-with-resources 关闭 Stream）。
+
+终版复测结果（JDK 17.0.15）：
+- **全量 L1 快测**（`mvn -B clean test`）：`exit=0`、`BUILD SUCCESS`，**105/105 通过**（`deferx-core` 1/1、`deferx-spring-boot-autoconfigure` 100/100（含 `DeferXWorkerUnitTest` 19/19、`DeferXWorkerC3ObservabilityUnitTest` 6/6、`DeferXWorkerTerminalFailureDiagnosticsUnitTest` 4/4、`DeferXIssue14ArchitectureGuardUnitTest` 2/2）、`deferx-spring-boot-starter` 4/4）。
+- **字节码主版本**（`javap-major-version.txt`）：`DeferXCoreMarker.class`、`DeferXAutoConfiguration.class`、`WorkerObservability.class` 均为 `major version: 61`。
+- **`#14` 全部 6 个双库容器测试类**：`exit=0`、`BUILD SUCCESS`，**26/26 通过**（`MySqlIssue14C3StagesContainerTest` 8/8、`PostgresIssue14C3StagesContainerTest` 8/8、`MySqlIssue14TerminalFailureDiagnosticsContainerTest` 3/3、`PostgresIssue14TerminalFailureDiagnosticsContainerTest` 3/3、`MySqlIssue14TimingAndBoundaryContainerTest` 2/2、`PostgresIssue14TimingAndBoundaryContainerTest` 2/2）。
+
 ## 明确未验证边界
 
 - 未接入外部 Micrometer / Prometheus / OpenTelemetry 后端，也未配置真实告警路由、阈值或值班通道（留待首个接入应用约定）。
-- `ATTEMPTS_EXHAUSTED` 下的 `DECODE` 与 `ROUTE_MISSING` 子原因由 L1 单测覆盖；双库容器重点覆盖 `NON_RETRYABLE`、`ATTEMPTS_EXHAUSTED(LISTENER)` 与 `LEASE_EXPIRED_EXHAUSTED(LEASE_EXPIRED)` 三类主路径。
+- `ATTEMPTS_EXHAUSTED` 下的 `DECODE` 与 `ROUTE_MISSING` 子原因及 `recoverOne` 无路由耗尽由 L1 单测覆盖；双库容器重点覆盖 `NON_RETRYABLE`、`ATTEMPTS_EXHAUSTED(LISTENER)` 与 `LEASE_EXPIRED_EXHAUSTED(LEASE_EXPIRED)` 三类主路径。
 - `WorkerObservability` 为进程内内存低基数聚合，不承诺进程崩溃前的无损计数或日志投递；最终失败真相仍以 DB `deferx_task`（`status = 4`）为准。
 - 业务补偿幂等防重（使用同一业务动作幂等键或原子状态条件）与 V1 整体验收矩阵仍待后续独立验收。
-- 本轮切片 3 测试中的「回滚保持 `finished_at` 为 NULL」通过 `CommitFaultDataSource.UNCOMMITTED_DROPPED` 注入故障后即刻核查，未单独禁用后续重试线程。

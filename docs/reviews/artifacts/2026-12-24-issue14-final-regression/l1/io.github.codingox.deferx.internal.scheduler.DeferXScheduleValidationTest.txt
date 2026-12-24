@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: io.github.codingox.deferx.internal.scheduler.DeferXScheduleValidationTest
+-------------------------------------------------------------------------------
+Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.738 s -- in io.github.codingox.deferx.internal.scheduler.DeferXScheduleValidationTest
