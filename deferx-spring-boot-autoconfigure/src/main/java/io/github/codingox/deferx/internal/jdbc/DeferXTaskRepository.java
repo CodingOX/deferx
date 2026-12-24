@@ -2,6 +2,8 @@ package io.github.codingox.deferx.internal.jdbc;
 
 import io.github.codingox.deferx.ActiveTaskStatus;
 import io.github.codingox.deferx.DeferXSnapshot;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 
 import javax.sql.DataSource;
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * {@code deferx_task} 双库持久化访问层（创建、到期候选、领取、续租、过期恢复、失败重试与成功回写、终态回写与清理）。
@@ -34,6 +37,8 @@ import java.util.UUID;
  * @since 2026-12-23
  */
 public final class DeferXTaskRepository {
+
+    private static final Log log = LogFactory.getLog(DeferXTaskRepository.class);
 
     public static final short STATUS_PENDING = 0;
     public static final short STATUS_PROCESSING = 1;
@@ -353,11 +358,206 @@ public final class DeferXTaskRepository {
 
     private final DataSource dataSource;
     private final DeferXDatabaseDialect dialect;
+    private final DeferXDbTimeouts dbTimeouts;
+    private final String mysqlListDueSql;
+    private final String mysqlListExpiredProcessingSql;
 
     public DeferXTaskRepository(DeferXJdbcResources resources) {
+        this(resources, DeferXDbTimeouts.defaults());
+    }
+
+    public DeferXTaskRepository(DeferXJdbcResources resources, DeferXDbTimeouts dbTimeouts) {
         // 统一使用事务管理器绑定的 DataSource 引用，确保与 TransactionSynchronizationManager 资源键一致
         this.dataSource = resources.transactionDataSource();
         this.dialect = resources.dialect();
+        this.dbTimeouts = dbTimeouts != null ? dbTimeouts : DeferXDbTimeouts.defaults();
+        long sqlMs = this.dbTimeouts.sqlTimeoutMillis();
+        this.mysqlListDueSql = withMysqlMaxExecutionTime(MYSQL_LIST_DUE_SQL, sqlMs);
+        this.mysqlListExpiredProcessingSql = withMysqlMaxExecutionTime(MYSQL_LIST_EXPIRED_PROCESSING_SQL, sqlMs);
+    }
+
+    private static String withMysqlMaxExecutionTime(String sql, long sqlTimeoutMillis) {
+        return sql.replaceFirst("(?i)^SELECT\\s+", "SELECT /*+ MAX_EXECUTION_TIME(" + sqlTimeoutMillis + ") */ ");
+    }
+
+    public DeferXDbTimeouts dbTimeouts() {
+        return dbTimeouts;
+    }
+
+    /**
+     * 非锁定查询（发现到期/过期候选）的只读时限快照。
+     */
+    public DeferXDbTimeouts.DbTimeoutSnapshot readOnlyQueryTimeoutSnapshot() {
+        DeferXDbTimeouts.ConnectionTimeoutInfo connInfo = DeferXDbTimeouts.inspectConnectionTimeout(dataSource);
+        String sqlSource = dialect == DeferXDatabaseDialect.MYSQL
+                ? "jdbc.queryTimeout+mysql.MAX_EXECUTION_TIME"
+                : "jdbc.queryTimeout";
+        return new DeferXDbTimeouts.DbTimeoutSnapshot(
+                connInfo.timeoutMillis(),
+                connInfo.source(),
+                -1L,
+                "not-applicable(non-locking-read)",
+                dbTimeouts.sqlTimeoutMillis(),
+                sqlSource
+        );
+    }
+
+    /**
+     * 在当前 Worker 短事务绑定连接上应用双库有限锁等待与 SQL 超时。
+     *
+     * <p>PostgreSQL 使用事务级 {@code set_config(..., true)}，随事务结束自动失效；
+     * MySQL 仅当当前会话值未设置或比目标更宽松时收紧 {@code innodb_lock_wait_timeout}，
+     * 并在 {@link TxTimeoutScope#close()} 中（回滚之前）恢复原会话值。</p>
+     */
+    public TxTimeoutScope applyWorkerTxTimeouts() {
+        DeferXDbTimeouts.ConnectionTimeoutInfo connInfo = DeferXDbTimeouts.inspectConnectionTimeout(dataSource);
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            if (dialect == DeferXDatabaseDialect.POSTGRESQL) {
+                return applyPostgresTxTimeouts(conn, connInfo);
+            }
+            return applyMySqlTxTimeouts(conn, connInfo);
+        } catch (SQLException ex) {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+            throw new IllegalStateException("设置 Worker 事务数据库时限失败: " + ex.getMessage(), ex);
+        } catch (RuntimeException ex) {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+            throw ex;
+        }
+    }
+
+    private TxTimeoutScope applyPostgresTxTimeouts(
+            Connection conn, DeferXDbTimeouts.ConnectionTimeoutInfo connInfo) throws SQLException {
+        long lockMs = dbTimeouts.lockWaitTimeoutMillis();
+        long sqlMs = dbTimeouts.sqlTimeoutMillis();
+        String sql = "SELECT set_config('lock_timeout', "
+                + "LEAST(NULLIF((SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout'), 0), "
+                + lockMs + ")::text || 'ms', true), "
+                + "set_config('statement_timeout', "
+                + "LEAST(NULLIF((SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout'), 0), "
+                + sqlMs + ")::text || 'ms', true)";
+        long effectiveLockMs = lockMs;
+        String lockSource = "worker.default(lock_wait)";
+        long effectiveSqlMs = sqlMs;
+        String sqlSource = "worker.default(sql_timeout)";
+        try (Statement stmt = conn.createStatement()) {
+            applyWorkerQueryTimeout(stmt);
+            try (ResultSet rs = stmt.executeQuery(sql)) {
+                if (rs.next()) {
+                    String appliedLock = rs.getString(1);
+                    String appliedSql = rs.getString(2);
+                    effectiveLockMs = DeferXDbTimeouts.parsePgDurationMillis(appliedLock);
+                    lockSource = "pg.set_config(lock_timeout,local)";
+                    effectiveSqlMs = DeferXDbTimeouts.parsePgDurationMillis(appliedSql);
+                    sqlSource = "pg.set_config(statement_timeout,local)";
+                }
+            }
+        }
+        DeferXDbTimeouts.DbTimeoutSnapshot snapshot = new DeferXDbTimeouts.DbTimeoutSnapshot(
+                connInfo.timeoutMillis(),
+                connInfo.source(),
+                effectiveLockMs,
+                lockSource,
+                effectiveSqlMs,
+                sqlSource
+        );
+        return new TxTimeoutScope(dataSource, conn, null, dbTimeouts.sqlTimeoutSeconds(), snapshot);
+    }
+
+    private TxTimeoutScope applyMySqlTxTimeouts(
+            Connection conn, DeferXDbTimeouts.ConnectionTimeoutInfo connInfo) throws SQLException {
+        long lockSec = dbTimeouts.lockWaitTimeoutSeconds();
+        Long previousLockWaitSec = null;
+        long effectiveLockMs = dbTimeouts.lockWaitTimeoutMillis();
+        String lockSource = "worker.default(lock_wait)";
+        try (Statement stmt = conn.createStatement()) {
+            applyWorkerQueryTimeout(stmt);
+            try (ResultSet rs = stmt.executeQuery("SELECT @@SESSION.innodb_lock_wait_timeout")) {
+                if (rs.next()) {
+                    long prev = rs.getLong(1);
+                    if (prev <= 0L || prev > lockSec) {
+                        previousLockWaitSec = prev;
+                        try (Statement setStmt = conn.createStatement()) {
+                            applyWorkerQueryTimeout(setStmt);
+                            setStmt.execute("SET SESSION innodb_lock_wait_timeout = " + lockSec);
+                        }
+                        effectiveLockMs = TimeUnit.SECONDS.toMillis(lockSec);
+                        lockSource = "mysql.session(innodb_lock_wait_timeout)";
+                    } else {
+                        // 尊重应用或数据库已配置的更紧锁等待上限，不放宽也不修改会话变量
+                        effectiveLockMs = TimeUnit.SECONDS.toMillis(prev);
+                        lockSource = "mysql.session(existing-tighter)";
+                    }
+                }
+            }
+        }
+        DeferXDbTimeouts.DbTimeoutSnapshot snapshot = new DeferXDbTimeouts.DbTimeoutSnapshot(
+                connInfo.timeoutMillis(),
+                connInfo.source(),
+                effectiveLockMs,
+                lockSource,
+                dbTimeouts.sqlTimeoutMillis(),
+                "jdbc.queryTimeout"
+        );
+        return new TxTimeoutScope(
+                dataSource, conn, previousLockWaitSec, dbTimeouts.sqlTimeoutSeconds(), snapshot);
+    }
+
+    private void applyWorkerQueryTimeout(Statement stmt) throws SQLException {
+        stmt.setQueryTimeout(dbTimeouts.sqlTimeoutSeconds());
+        DataSourceUtils.applyTransactionTimeout(stmt, dataSource);
+    }
+
+    /**
+     * 事务级数据库时限作用域；MySQL 场景在释放连接前恢复被临时收紧的会话级锁等待超时。
+     */
+    public static final class TxTimeoutScope implements AutoCloseable {
+
+        private final DataSource dataSource;
+        private final Connection connection;
+        private final Long previousMysqlLockWaitSeconds;
+        private final int restoreQueryTimeoutSeconds;
+        private final DeferXDbTimeouts.DbTimeoutSnapshot snapshot;
+        private boolean closed;
+
+        private TxTimeoutScope(
+                DataSource dataSource,
+                Connection connection,
+                Long previousMysqlLockWaitSeconds,
+                int restoreQueryTimeoutSeconds,
+                DeferXDbTimeouts.DbTimeoutSnapshot snapshot) {
+            this.dataSource = dataSource;
+            this.connection = connection;
+            this.previousMysqlLockWaitSeconds = previousMysqlLockWaitSeconds;
+            this.restoreQueryTimeoutSeconds = Math.max(1, restoreQueryTimeoutSeconds);
+            this.snapshot = snapshot;
+        }
+
+        public DeferXDbTimeouts.DbTimeoutSnapshot snapshot() {
+            return snapshot;
+        }
+
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            try {
+                if (previousMysqlLockWaitSeconds != null && !connection.isClosed()) {
+                    try (Statement stmt = connection.createStatement()) {
+                        stmt.setQueryTimeout(restoreQueryTimeoutSeconds);
+                        stmt.execute("SET SESSION innodb_lock_wait_timeout = " + previousMysqlLockWaitSeconds);
+                    }
+                }
+            } catch (SQLException | RuntimeException ex) {
+                // 恢复会话变量失败仅记告警，绝不覆盖主业务异常
+                log.warn("恢复 MySQL 会话 innodb_lock_wait_timeout 失败，目标值="
+                        + previousMysqlLockWaitSeconds, ex);
+            } finally {
+                DataSourceUtils.releaseConnection(connection, dataSource);
+            }
+        }
     }
 
     /**
@@ -376,20 +576,24 @@ public final class DeferXTaskRepository {
 
     private Instant queryDbNow(Connection conn) throws SQLException {
         if (dialect == DeferXDatabaseDialect.MYSQL) {
-            try (Statement stmt = conn.createStatement();
-                 ResultSet rs = stmt.executeQuery(MYSQL_NOW_SQL)) {
+            try (Statement stmt = conn.createStatement()) {
+                applyWorkerQueryTimeout(stmt);
+                try (ResultSet rs = stmt.executeQuery(MYSQL_NOW_SQL)) {
+                    if (!rs.next()) {
+                        throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
+                    }
+                    return LocalDateTime.parse(rs.getString(1), MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
+                }
+            }
+        }
+        try (Statement stmt = conn.createStatement()) {
+            applyWorkerQueryTimeout(stmt);
+            try (ResultSet rs = stmt.executeQuery(POSTGRES_NOW_SQL)) {
                 if (!rs.next()) {
                     throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
                 }
-                return LocalDateTime.parse(rs.getString(1), MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
+                return rs.getObject(1, OffsetDateTime.class).toInstant();
             }
-        }
-        try (Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(POSTGRES_NOW_SQL)) {
-            if (!rs.next()) {
-                throw new IllegalStateException("查询数据库 UTC 当前时间未返回结果");
-            }
-            return rs.getObject(1, OffsetDateTime.class).toInstant();
         }
     }
 
@@ -590,8 +794,9 @@ public final class DeferXTaskRepository {
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
             Instant dbNow = queryDbNow(conn);
-            String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_LIST_DUE_SQL : POSTGRES_LIST_DUE_SQL;
+            String sql = dialect == DeferXDatabaseDialect.MYSQL ? mysqlListDueSql : POSTGRES_LIST_DUE_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, dbNow);
                 ps.setInt(2, limit);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -617,6 +822,7 @@ public final class DeferXTaskRepository {
         try {
             String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_LOCK_BY_ID_SQL : POSTGRES_LOCK_BY_ID_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindUuid(ps, 1, taskId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -648,6 +854,7 @@ public final class DeferXTaskRepository {
         try {
             String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_MARK_CLAIMED_SQL : POSTGRES_MARK_CLAIMED_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 ps.setInt(1, newAttempts);
                 bindUuid(ps, 2, claimToken);
                 bindInstant(ps, 3, dbNow);
@@ -672,6 +879,7 @@ public final class DeferXTaskRepository {
         try {
             String sql = dialect == DeferXDatabaseDialect.MYSQL ? MYSQL_MARK_SUCCESS_SQL : POSTGRES_MARK_SUCCESS_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, dbNow);
                 bindInstant(ps, 2, dbNow);
                 bindUuid(ps, 3, taskId);
@@ -697,6 +905,7 @@ public final class DeferXTaskRepository {
                     ? MYSQL_MARK_LEASE_RENEWED_SQL
                     : POSTGRES_MARK_LEASE_RENEWED_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, leaseUntil);
                 bindInstant(ps, 2, dbNow);
                 bindUuid(ps, 3, taskId);
@@ -721,9 +930,10 @@ public final class DeferXTaskRepository {
         try {
             Instant dbNow = queryDbNow(conn);
             String sql = dialect == DeferXDatabaseDialect.MYSQL
-                    ? MYSQL_LIST_EXPIRED_PROCESSING_SQL
+                    ? mysqlListExpiredProcessingSql
                     : POSTGRES_LIST_EXPIRED_PROCESSING_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, dbNow);
                 ps.setInt(2, limit);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -757,6 +967,7 @@ public final class DeferXTaskRepository {
                     ? MYSQL_MARK_EXPIRED_PENDING_SQL
                     : POSTGRES_MARK_EXPIRED_PENDING_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, executeAt);
                 if (lastError == null) {
                     ps.setNull(2, Types.VARCHAR);
@@ -791,6 +1002,7 @@ public final class DeferXTaskRepository {
                     ? MYSQL_MARK_RETRY_PENDING_SQL
                     : POSTGRES_MARK_RETRY_PENDING_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, executeAt);
                 ps.setString(2, lastError);
                 bindInstant(ps, 3, dbNow);
@@ -820,6 +1032,7 @@ public final class DeferXTaskRepository {
                     ? MYSQL_MARK_TERMINAL_FAILED_SQL
                     : POSTGRES_MARK_TERMINAL_FAILED_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, dbNow);
                 ps.setString(2, lastError);
                 bindInstant(ps, 3, dbNow);
@@ -849,6 +1062,7 @@ public final class DeferXTaskRepository {
                     ? MYSQL_MARK_EXPIRED_FAILED_SQL
                     : POSTGRES_MARK_EXPIRED_FAILED_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindInstant(ps, 1, dbNow);
                 ps.setString(2, lastError);
                 bindInstant(ps, 3, dbNow);
