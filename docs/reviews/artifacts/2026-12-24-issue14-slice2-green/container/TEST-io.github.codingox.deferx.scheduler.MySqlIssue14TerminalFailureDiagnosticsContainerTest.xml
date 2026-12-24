@@ -1,0 +1,441 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="io.github.codingox.deferx.scheduler.MySqlIssue14TerminalFailureDiagnosticsContainerTest" time="11.938" tests="3" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="17"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Mac OS X"/>
+    <property name="java.vm.specification.version" value="17"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home/lib"/>
+    <property name="sun.java.command" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261224231452119_3.jar /Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/surefire 2026-12-24T23-14-48_783-jvmRun1 surefire-20261224231452119_1tmp surefire_0-20261224231452119_2tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="test" value="MySqlIssue14TerminalFailureDiagnosticsContainerTest,PostgresIssue14TerminalFailureDiagnosticsContainerTest"/>
+    <property name="surefire.test.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/Users/alistar"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2025-04-15"/>
+    <property name="java.home" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure"/>
+    <property name="java.vm.compressedOopsMode" value="Non-zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="FILE_LOG_CHARSET" value="UTF-8"/>
+    <property name="java.awt.headless" value="true"/>
+    <property name="surefire.real.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261224231452119_3.jar"/>
+    <property name="user.script" value="Hans"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="17.0.15+6"/>
+    <property name="user.name" value="alistar"/>
+    <property name="path.separator" value=":"/>
+    <property name="os.version" value="15.8.1"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="surefire.failIfNoSpecifiedTests" value="false"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-17.0.15+6"/>
+    <property name="localRepository" value="/Users/alistar/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/var/folders/9d/9h82dpl54yd3zf71nvl8b9qm0000gn/T/"/>
+    <property name="java.version" value="17.0.15"/>
+    <property name="user.dir" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="PID" value="50532"/>
+    <property name="CONSOLE_LOG_CHARSET" value="UTF-8"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/Users/alistar/Library/Java/Extensions:/Library/Java/Extensions:/Network/Library/Java/Extensions:/System/Library/Java/Extensions:/usr/lib/java:."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="17.0.15+6"/>
+    <property name="java.specification.maintenance.version" value="1"/>
+    <property name="deferx.repo.root" value="/Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeBig"/>
+    <property name="java.class.version" value="61.0"/>
+  </properties>
+  <testcase name="shouldIsolateObserverAndLogSinkFaultsAndStillReleaseSlots" classname="io.github.codingox.deferx.scheduler.MySqlIssue14TerminalFailureDiagnosticsContainerTest" time="0.294">
+    <system-out><![CDATA[2026-12-24T23:14:57.849+08:00  INFO 50532 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-24T23:14:57.904+08:00  INFO 50532 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 0449649cd0ed6d87003acf952bd3ba946637b63774716f7332dded0e7081af91
+2026-12-24T23:14:57.977+08:00  WARN 50532 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-24T23:14:57.978+08:00  INFO 50532 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:33989/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-24T23:15:08.008+08:00  INFO 50532 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT10.159233S
+2026-12-24T23:15:08.008+08:00  INFO 50532 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:33989/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+[MySQL-Issue14Slice2 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+2026-12-24T23:15:08.095+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Starting...
+2026-12-24T23:15:08.099+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@56478522
+2026-12-24T23:15:08.100+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T23:15:08.107+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 50532 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure)
+2026-12-24T23:15:08.107+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T23:15:08.176+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.075 seconds (process running for 16.018)
+2026-12-24T23:15:08.207+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.callReadOnlyQuery(DeferXWorker.java:672) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.queryDueIdsWithDiagnostics(DeferXWorker.java:658) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.discoverDue(DeferXWorker.java:581) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:482) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.221+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1516) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:723) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:510) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.222+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX onClaimStage 回调异常
+
+java.lang.RuntimeException: claim boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onClaimStage(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:258) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitClaimStageSafely(DeferXWorker.java:1539) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:787) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:510) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.223+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onHandoff 回调异常
+
+java.lang.RuntimeException: handoff boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onHandoff(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:263) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitHandoffSafely(DeferXWorker.java:1555) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:842) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.223+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onListener 回调异常
+
+java.lang.RuntimeException: listener boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onListener(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:268) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitListenerSafely(DeferXWorker.java:1564) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.223+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2a89e-c911-794b-9b62-8c5146d10cb1
+
+io.github.codingox.deferx.NonRetryableDeferXException: RAW_EX_MSG_SECRET_666
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$DiagListener.onEvent(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:466) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1099) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.230+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1516) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$completeTerminalFailure$14(DeferXWorker.java:1260) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.retryWriteback(DeferXWorker.java:1375) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeTerminalFailure(DeferXWorker.java:1257) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeOrdinaryFailure(DeferXWorker.java:1127) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:849) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.230+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onWriteback 回调异常
+
+java.lang.RuntimeException: writeback boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onWriteback(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:273) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitWritebackSafely(DeferXWorker.java:1573) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.retryWriteback(DeferXWorker.java:1377) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeTerminalFailure(DeferXWorker.java:1257) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeOrdinaryFailure(DeferXWorker.java:1127) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:849) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.230+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : DeferX 运行观测出口异常（已隔离）: stage=recordTerminalFailure.log
+
+java.lang.RuntimeException: simulated log sink crash
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest.lambda$shouldIsolateObserverAndLogSinkFaultsAndStillReleaseSlots$5(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:248) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.WorkerObservability.recordTerminalFailure(WorkerObservability.java:212) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitTerminalFailureSafely(DeferXWorker.java:1580) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeTerminalFailure(DeferXWorker.java:1293) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeOrdinaryFailure(DeferXWorker.java:1127) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:849) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.231+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onTerminalFailure 回调异常
+
+java.lang.RuntimeException: terminal boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onTerminalFailure(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:278) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitTerminalFailureSafely(DeferXWorker.java:1582) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeTerminalFailure(DeferXWorker.java:1293) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeOrdinaryFailure(DeferXWorker.java:1127) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:849) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.233+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.callReadOnlyQuery(DeferXWorker.java:672) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.queryDueIdsWithDiagnostics(DeferXWorker.java:658) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.discoverDue(DeferXWorker.java:581) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:482) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.340+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.callReadOnlyQuery(DeferXWorker.java:672) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.queryDueIdsWithDiagnostics(DeferXWorker.java:658) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.discoverDue(DeferXWorker.java:581) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:482) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.346+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1516) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:723) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:510) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.347+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX onClaimStage 回调异常
+
+java.lang.RuntimeException: claim boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onClaimStage(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:258) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitClaimStageSafely(DeferXWorker.java:1539) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:787) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:510) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.347+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onHandoff 回调异常
+
+java.lang.RuntimeException: handoff boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onHandoff(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:263) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitHandoffSafely(DeferXWorker.java:1555) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:842) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.347+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onListener 回调异常
+
+java.lang.RuntimeException: listener boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onListener(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:268) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitListenerSafely(DeferXWorker.java:1564) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1102) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.354+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1516) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$completeSuccess$16(DeferXWorker.java:1329) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.retryWriteback(DeferXWorker.java:1375) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeSuccess(DeferXWorker.java:1326) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:846) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.354+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX onWriteback 回调异常
+
+java.lang.RuntimeException: writeback boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onWriteback(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:273) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.emitWritebackSafely(DeferXWorker.java:1573) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.retryWriteback(DeferXWorker.java:1377) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.completeSuccess(DeferXWorker.java:1326) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:846) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.356+08:00  WARN 50532 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 诊断观察者回调异常
+
+java.lang.RuntimeException: dbcall boom
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$1.onDbCall(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:253) ~[test-classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.notifyDbCallSafely(DeferXWorker.java:1522) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.callReadOnlyQuery(DeferXWorker.java:672) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.queryDueIdsWithDiagnostics(DeferXWorker.java:658) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.discoverDue(DeferXWorker.java:581) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:482) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:445) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:281) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.358+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Shutdown initiated...
+2026-12-24T23:15:08.359+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldClassifyThreeTerminalFailuresExposeReadOnlyDiagnosticAndRedactSecrets" classname="io.github.codingox.deferx.scheduler.MySqlIssue14TerminalFailureDiagnosticsContainerTest" time="0.762">
+    <system-out><![CDATA[2026-12-24T23:15:08.372+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Starting...
+2026-12-24T23:15:08.375+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@3a3316b6
+2026-12-24T23:15:08.375+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T23:15:08.385+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 50532 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure)
+2026-12-24T23:15:08.385+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T23:15:08.444+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.068 seconds (process running for 16.286)
+2026-12-24T23:15:08.576+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2a89e-ca1d-7e5a-8470-27a645598646
+
+java.lang.IllegalStateException: RAW_EX_MSG_SECRET_666
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$DiagListener.onEvent(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:469) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1099) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.713+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2a89e-ca1d-7e5a-8470-27a645598646
+
+java.lang.IllegalStateException: RAW_EX_MSG_SECRET_666
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$DiagListener.onEvent(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:469) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1099) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:08.844+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2a89e-cb3c-77b6-b596-6764f47b3668
+
+io.github.codingox.deferx.NonRetryableDeferXException: RAW_EX_MSG_SECRET_666
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$DiagListener.onEvent(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:466) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1099) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+[Issue14-Slice2 GREEN Log] db=mysql-5.7.44 event=deferx.task.terminal_failed taskId=01a2a89e-ca1d-7e5a-8470-27a645598646 eventType=C3_DIAG_EVENT attempts=2 maxAttempts=2 category=ATTEMPTS_EXHAUSTED subReason=LISTENER lastError=LISTENER:IllegalStateException finishedAt=2026-12-24T15:15:08.723Z
+[Issue14-Slice2 GREEN Log] db=mysql-5.7.44 event=deferx.task.terminal_failed taskId=01a2a89e-cb3c-77b6-b596-6764f47b3668 eventType=C3_DIAG_EVENT attempts=1 maxAttempts=2 category=NON_RETRYABLE subReason=LISTENER lastError=LISTENER:NonRetryableDeferXException finishedAt=2026-12-24T15:15:08.855Z
+[Issue14-Slice2 GREEN Log] db=mysql-5.7.44 event=deferx.task.terminal_failed taskId=be53d181-d82f-450d-9286-f04c5cc4eda9 eventType=C3_DIAG_EVENT attempts=3 maxAttempts=3 category=LEASE_EXPIRED_EXHAUSTED subReason=LEASE_EXPIRED lastError=LEASE:expired finishedAt=2026-12-24T15:15:09.084Z
+2026-12-24T23:15:09.120+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Shutdown initiated...
+2026-12-24T23:15:09.121+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldNotEmitTerminalFailureOnCommitUnknownAndStillLocateCommittedFailedInDb" classname="io.github.codingox.deferx.scheduler.MySqlIssue14TerminalFailureDiagnosticsContainerTest" time="0.428">
+    <system-out><![CDATA[2026-12-24T23:15:09.147+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Starting...
+2026-12-24T23:15:09.154+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice2-pool - Added connection com.mysql.cj.jdbc.ConnectionImpl@33891646
+2026-12-24T23:15:09.154+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-24T23:15:09.161+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 50532 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-14-c3-observability/deferx-spring-boot-autoconfigure)
+2026-12-24T23:15:09.161+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-24T23:15:09.208+08:00  INFO 50532 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.053 seconds (process running for 17.049)
+2026-12-24T23:15:09.338+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2a89e-cd19-75f7-bbfe-fb80e8acfa52
+
+io.github.codingox.deferx.NonRetryableDeferXException: RAW_EX_MSG_SECRET_666
+	at io.github.codingox.deferx.scheduler.AbstractIssue14TerminalFailureDiagnosticsContainerTest$DiagListener.onEvent(AbstractIssue14TerminalFailureDiagnosticsContainerTest.java:466) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1099) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:844) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:536) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-24T23:15:09.515+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 最终失败回写未获执行权: 01a2a89e-cd19-75f7-bbfe-fb80e8acfa52
+2026-12-24T23:15:09.516+08:00  WARN 50532 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 最终失败回写未生效: taskId=01a2a89e-cd19-75f7-bbfe-fb80e8acfa52, outcome=EXPLICIT_REFUSAL
+2026-12-24T23:15:09.549+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Shutdown initiated...
+2026-12-24T23:15:09.549+08:00  INFO 50532 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice2-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+</testsuite>
