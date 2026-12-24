@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: io.github.codingox.deferx.internal.worker.DeferXWorkerUnitTest
+-------------------------------------------------------------------------------
+Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.160 s -- in io.github.codingox.deferx.internal.worker.DeferXWorkerUnitTest

@@ -1,0 +1,458 @@
+diff --git a/deferx-spring-boot-autoconfigure/src/main/java/io/github/codingox/deferx/internal/worker/DeferXWorker.java b/deferx-spring-boot-autoconfigure/src/main/java/io/github/codingox/deferx/internal/worker/DeferXWorker.java
+index 764cedc..b0832a6 100644
+--- a/deferx-spring-boot-autoconfigure/src/main/java/io/github/codingox/deferx/internal/worker/DeferXWorker.java
++++ b/deferx-spring-boot-autoconfigure/src/main/java/io/github/codingox/deferx/internal/worker/DeferXWorker.java
+@@ -20,6 +20,7 @@ import java.lang.reflect.InvocationTargetException;
+ import java.lang.reflect.Method;
+ import java.time.Duration;
+ import java.time.Instant;
++import java.util.IdentityHashMap;
+ import java.util.List;
+ import java.util.UUID;
+ import java.util.concurrent.ConcurrentHashMap;
+@@ -870,8 +871,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
+      * 沿 cause 链识别显式不可重试异常；AOP 代理可能再包一层。
+      */
+     private static boolean isNonRetryable(Throwable failure) {
++        // cause 可能回指前面的异常。按身份去重，不调用业务异常的 equals/hashCode；
++        // 只要尚未命中显式标记，遇到重复节点就交回普通失败分支按行额度裁决。
++        IdentityHashMap<Throwable, Boolean> visited = new IdentityHashMap<>();
+         Throwable current = failure;
+-        while (current != null) {
++        while (current != null && visited.put(current, Boolean.TRUE) == null) {
+             if (current instanceof NonRetryableDeferXException) {
+                 return true;
+             }
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/internal/worker/DeferXWorkerUnitTest.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/internal/worker/DeferXWorkerUnitTest.java
+index fac1007..736a4eb 100644
+--- a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/internal/worker/DeferXWorkerUnitTest.java
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/internal/worker/DeferXWorkerUnitTest.java
+@@ -616,6 +616,86 @@ class DeferXWorkerUnitTest {
+         }
+     }
+ 
++    /** 双向 cause 合法；首条任务必须完成回写并释放唯一执行槽，不能依赖过期恢复。 */
++    @Test
++    void shouldWriteRetryAndReleaseOnlySlotAfterCyclicCause() throws Exception {
++        UUID first = UUID.randomUUID();
++        UUID second = UUID.randomUUID();
++        AtomicInteger scans = new AtomicInteger();
++        CountDownLatch entered = new CountDownLatch(1);
++        CountDownLatch retryWritten = new CountDownLatch(1);
++        CountDownLatch next = new CountDownLatch(1);
++        DeferXEventCodec codec = new DeferXEventCodec();
++        CyclicFailureListener listener = new CyclicFailureListener(entered, next);
++        DataSource ds = newPerConnectionStubDataSource(
++                () -> switch (scans.getAndIncrement()) {
++                    case 0 -> List.of(first);
++                    case 1 -> List.of(second);
++                    default -> List.of();
++                },
++                id -> {
++                    // 监听进入后，行锁读取必须返回本轮真实 token，否则会被租约栅栏拒绝。
++                    boolean processing = first.equals(id) && entered.getCount() == 0;
++                    UUID token = null;
++                    if (processing) {
++                        try {
++                            token = inFlightClaimToken(listener.worker, id);
++                        } catch (Exception ex) {
++                            throw new SQLException("读取测试领取标识失败", ex);
++                        }
++                    }
++                    String payload = codec.encode(new TestEvent(first.equals(id) ? "a" : "b"), null);
++                    return new StubTaskRow(id, "TEST_UNIT", payload, (short) (processing ? 1 : 0),
++                            PAST_LITERAL, processing ? 1 : 0, 5, token, FUTURE_LITERAL);
++                },
++                (sql, id) -> {
++                    if (first.equals(id) && sql.contains("LAST_ERROR = ?") && sql.contains("EXECUTE_AT = ?")
++                            && sql.contains("`STATUS` = 0")) {
++                        retryWritten.countDown();
++                    }
++                    return true;
++                });
++        DeferXEventRegistry registry = new DeferXEventRegistry();
++        registry.register(new DeferXEventMetadata(
++                "TEST_UNIT", TestEvent.class, null, listener, "cyclicFailureListener",
++                CyclicFailureListener.class.getMethod("onTest", TestEvent.class), false,
++                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
++        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
++        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
++        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
++        listener.worker = worker;
++        worker.start();
++        try {
++            assertThat(entered.await(3, TimeUnit.SECONDS)).as("首条任务进入异常监听").isTrue();
++            assertThat(retryWritten.await(2, TimeUnit.SECONDS)).as("环形 cause 应按普通失败写回 PENDING").isTrue();
++            assertThat(next.await(2, TimeUnit.SECONDS)).as("单槽 Worker 应继续执行下一条任务").isTrue();
++        } finally {
++            worker.stop();
++        }
++    }
++
++    public static class CyclicFailureListener {
++        private final CountDownLatch entered;
++        private final CountDownLatch next;
++        private DeferXWorker worker;
++
++        CyclicFailureListener(CountDownLatch entered, CountDownLatch next) {
++            this.entered = entered;
++            this.next = next;
++        }
++
++        @DeferXListener
++        public void onTest(TestEvent event) {
++            if ("a".equals(event.value())) {
++                RuntimeException first = new RuntimeException("first");
++                first.initCause(new RuntimeException("second", first));
++                entered.countDown();
++                throw first;
++            }
++            next.countDown();
++        }
++    }
++
+     public static class ValueListener {
+         private final CountDownLatch aEntered;
+         private final CountDownLatch bEntered;
+@@ -769,13 +849,17 @@ class DeferXWorkerUnitTest {
+             LockById lockById,
+             UpdateBySql updateBySql) {
+         String upper = sql.toUpperCase(Locale.ROOT);
++        // 只记录 WHERE id 的参数。回写时其后还会绑定同为 16 字节的 claim_token。
++        int whereId = upper.indexOf("WHERE ID = ?");
++        int idIndex = whereId < 0 ? -1 : 1 + (int) upper.substring(0, whereId).chars().filter(c -> c == '?').count();
+         byte[][] boundId = {null};
+         return (PreparedStatement) Proxy.newProxyInstance(
+                 PreparedStatement.class.getClassLoader(),
+                 new Class<?>[]{PreparedStatement.class},
+                 (p, m, a) -> switch (m.getName()) {
+                     case "setBytes" -> {
+-                        if (a.length >= 2 && a[1] instanceof byte[] bytes && bytes.length == 16) {
++                        if (a.length >= 2 && Integer.valueOf(idIndex).equals(a[0])
++                                && a[1] instanceof byte[] bytes && bytes.length == 16) {
+                             boundId[0] = bytes;
+                         }
+                         yield null;
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedClaimRetryContainerTest.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedClaimRetryContainerTest.java
+index e21a165..73f0871 100644
+--- a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedClaimRetryContainerTest.java
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedClaimRetryContainerTest.java
+@@ -37,6 +37,10 @@ abstract class AbstractC2UnroutedClaimRetryContainerTest {
+ 
+         ObservedPending pending = harness().awaitPendingWithLastError(taskId, PENDING_WAIT);
+         Duration remaining = Duration.between(pending.observedAt(), pending.row().executeAt());
++        // 未知类型不能按业务键定位，按任务 ID 独立核对公开快照的冻结额度。
++        var snapshot = harness().scheduler().find(taskId).orElseThrow();
++        org.assertj.core.api.Assertions.assertThat(snapshot.maxAttempts()).isEqualTo(5);
++        org.assertj.core.api.Assertions.assertThat(snapshot.attempts()).isEqualTo(1);
+ 
+         assertSoftly(softly -> {
+             softly.assertThat(pending.row().status()).as("无路由领取失败须回写 PENDING").isEqualTo(STATUS_PENDING);
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedExpiredRecoveryContainerTest.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedExpiredRecoveryContainerTest.java
+index cd8e46e..7ecbe6f 100644
+--- a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedExpiredRecoveryContainerTest.java
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/AbstractC2UnroutedExpiredRecoveryContainerTest.java
+@@ -39,6 +39,10 @@ abstract class AbstractC2UnroutedExpiredRecoveryContainerTest {
+ 
+         ObservedPending pending = harness().awaitRecoveredPending(taskId, RECOVERY_WAIT);
+         Duration remaining = Duration.between(pending.observedAt(), pending.row().executeAt());
++        // 未知类型不能按业务键定位，按任务 ID 独立核对公开快照的冻结额度。
++        var snapshot = harness().scheduler().find(taskId).orElseThrow();
++        org.assertj.core.api.Assertions.assertThat(snapshot.maxAttempts()).isEqualTo(5);
++        org.assertj.core.api.Assertions.assertThat(snapshot.attempts()).isEqualTo(1);
+ 
+         assertSoftly(softly -> {
+             softly.assertThat(pending.row().status()).as("无路由过期恢复须回写 PENDING").isEqualTo(STATUS_PENDING);
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/MySqlIssue12CleanupContainerTest.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/MySqlIssue12CleanupContainerTest.java
+index 53f4314..3ad91f0 100644
+--- a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/MySqlIssue12CleanupContainerTest.java
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/MySqlIssue12CleanupContainerTest.java
+@@ -295,7 +295,7 @@ class MySqlIssue12CleanupContainerTest {
+         assertThat(finishedAt(rollbackId)).isNull();
+ 
+         tx.executeWithoutResult(status -> {
+-            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, taskRepository.queryDbNow())).isTrue();
++            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, "LEASE:expired", taskRepository.queryDbNow())).isTrue();
+         });
+         assertThat(statusOf(failedId)).isEqualTo(DeferXTaskRepository.STATUS_FAILED);
+         assertThat(finishedAt(failedId)).isNotNull();
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/PostgresIssue12CleanupContainerTest.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/PostgresIssue12CleanupContainerTest.java
+index 2dca6bb..7a525b7 100644
+--- a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/PostgresIssue12CleanupContainerTest.java
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/PostgresIssue12CleanupContainerTest.java
+@@ -286,7 +286,7 @@ class PostgresIssue12CleanupContainerTest {
+         assertThat(finishedAt(rollbackId)).isNull();
+ 
+         tx.executeWithoutResult(status -> {
+-            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, taskRepository.queryDbNow())).isTrue();
++            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, "LEASE:expired", taskRepository.queryDbNow())).isTrue();
+         });
+         assertThat(statusOf(failedId)).isEqualTo(DeferXTaskRepository.STATUS_FAILED);
+         assertThat(finishedAt(failedId)).isNotNull();
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/support/C2RetryContainerHarness.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/support/C2RetryContainerHarness.java
+index 90ab9a9..7c37037 100644
+--- a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/support/C2RetryContainerHarness.java
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/support/C2RetryContainerHarness.java
+@@ -12,6 +12,7 @@ import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
+ import org.springframework.boot.SpringApplication;
+ import org.springframework.boot.WebApplicationType;
+ import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
++import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+ import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+ import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
+ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+@@ -103,7 +104,23 @@ public final class C2RetryContainerHarness implements AutoCloseable {
+ 
+     public static C2RetryContainerHarness start(JdbcDatabaseContainer<?> container, Dialect dialect)
+             throws SQLException {
+-        DriverManagerDataSource dataSource = loadDdl(container, dialect);
++        return openReplica(container, dialect, loadDdl(container, dialect), false, 5);
++    }
++
++    /** 创建端只建表一次且禁用 Worker；切换上下文后沿用同一个容器，绝不重建任务表。 */
++    public static C2RetryContainerHarness startCreator(JdbcDatabaseContainer<?> container, Dialect dialect)
++            throws SQLException {
++        return openReplica(container, dialect, loadDdl(container, dialect), true, 5);
++    }
++
++    public static C2RetryContainerHarness startDecisionReplica(
++            JdbcDatabaseContainer<?> container, Dialect dialect, int currentMax) {
++        return openReplica(container, dialect, new DriverManagerDataSource(
++                container.getJdbcUrl(), container.getUsername(), container.getPassword()), false, currentMax);
++    }
++
++    private static C2RetryContainerHarness openReplica(
++            JdbcDatabaseContainer<?> container, Dialect dialect, DataSource dataSource, boolean creator, int currentMax) {
+         beanDataSource = dataSource;
+         SpringApplication app = new SpringApplication(C2RetryApp.class);
+         app.setWebApplicationType(WebApplicationType.NONE);
+@@ -114,7 +131,9 @@ public final class C2RetryContainerHarness implements AutoCloseable {
+                 "--deferx.worker.recovery-interval=10s",
+                 "--deferx.worker.shutdown-timeout=3s",
+                 "--deferx.execution.lease-duration=30s",
+-                "--deferx.retry.max-attempts=5",
++                "--deferx.worker.enabled=" + !creator,
++                "--c2.creator=" + creator,
++                "--deferx.retry.max-attempts=" + currentMax,
+                 "--deferx.retry.initial-backoff=10s",
+                 "--deferx.retry.max-backoff=60s"
+         );
+@@ -371,6 +390,27 @@ public final class C2RetryContainerHarness implements AutoCloseable {
+                 CORRUPT_PAYLOAD);
+     }
+ 
++    /** 在已由 schedule 创建的唯一任务上模拟首次领取后宕机，不改事件、载荷或创建额度。 */
++    public void expireFirstClaim(UUID taskId) throws SQLException {
++        try (Connection conn = openIndependentConnection();
++             PreparedStatement ps = conn.prepareStatement("""
++                     UPDATE deferx_task SET status = 1, attempts = 1, claim_token = ?,
++                            claimed_at = '2020-01-01 00:00:00', lease_until = '2020-01-01 00:00:01',
++                            execution_deadline = '2020-01-01 00:00:02'
++                     WHERE id = ? AND status = 0 AND attempts = 0
++                     """)) {
++            UUID token = UUID.randomUUID();
++            if (dialect == Dialect.MYSQL) {
++                ps.setBytes(1, uuidToBytes(token));
++                ps.setBytes(2, uuidToBytes(taskId));
++            } else {
++                ps.setObject(1, token);
++                ps.setObject(2, taskId);
++            }
++            assertThat(ps.executeUpdate()).isOne();
++        }
++    }
++
+     public RawTask readTask(Connection conn, UUID taskId) throws SQLException {
+         if (dialect == Dialect.MYSQL) {
+             String sql = """
+@@ -814,6 +854,19 @@ public final class C2RetryContainerHarness implements AutoCloseable {
+         }
+     }
+ 
++    /** 与裁决副本使用相同事件类型及业务标识，只有监听配置不同。创建端不得消费。 */
++    public static class CreationListeners {
++        @DeferXListener(maxAttempts = 5, initialBackoff = "60s", maxBackoff = "60s")
++        public void five(Cap1TimeoutEvent event) {
++            throw new AssertionError("创建端不应执行任务");
++        }
++
++        @DeferXListener(maxAttempts = 1, initialBackoff = "60s", maxBackoff = "60s")
++        public void one(OrderTimeoutEvent event) {
++            throw new AssertionError("创建端不应执行任务");
++        }
++    }
++
+     @Configuration(proxyBeanMethods = false)
+     @EnableTransactionManagement
+     @EnableAutoConfiguration(exclude = {
+@@ -833,11 +886,19 @@ public final class C2RetryContainerHarness implements AutoCloseable {
+         }
+ 
+         @Bean
++        @ConditionalOnProperty(name = "c2.creator", havingValue = "true")
++        CreationListeners creationListeners() {
++            return new CreationListeners();
++        }
++
++        @Bean
++        @ConditionalOnProperty(name = "c2.creator", havingValue = "false")
+         C2FailingListener c2FailingListener() {
+             return new C2FailingListener();
+         }
+ 
+         @Bean
++        @ConditionalOnProperty(name = "c2.creator", havingValue = "false")
+         C2Cap1FailingListener c2Cap1FailingListener() {
+             return new C2Cap1FailingListener();
+         }
+diff --git a/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/C2ReplicaSwitchContainerTest.java b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/C2ReplicaSwitchContainerTest.java
+new file mode 100644
+index 0000000..7bf3939
+--- /dev/null
++++ b/deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/C2ReplicaSwitchContainerTest.java
+@@ -0,0 +1,145 @@
++package io.github.codingox.deferx.scheduler;
++
++import io.github.codingox.deferx.RescheduleResult;
++import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
++import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
++import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness;
++import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.Cap1TimeoutEvent;
++import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.Dialect;
++import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.ListenerGate;
++import io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness.OrderTimeoutEvent;
++import org.junit.jupiter.api.Tag;
++import org.junit.jupiter.api.Test;
++import org.junit.jupiter.api.Timeout;
++import org.testcontainers.containers.JdbcDatabaseContainer;
++
++import java.sql.Connection;
++import java.time.Duration;
++import java.time.Instant;
++import java.util.UUID;
++
++import static org.assertj.core.api.Assertions.assertThat;
++
++/**
++ * C2-02：同一数据库先由停用消费的创建副本写入，再由不同配置的新上下文独立裁决。
++ *
++ * @author CodingOX
++ * @since 2026-12-24
++ */
++@Tag("container")
++@Timeout(240)
++class C2ReplicaSwitchContainerTest {
++
++    @Test
++    void mysqlShouldKeepCreationQuotaAcrossReplicas() throws Exception {
++        verifySwitch(BaselineDatabaseContainers.newMySqlContainer(), Dialect.MYSQL);
++    }
++
++    @Test
++    void postgresShouldKeepCreationQuotaAcrossReplicas() throws Exception {
++        verifySwitch(BaselineDatabaseContainers.newPostgresContainer(), Dialect.POSTGRES);
++    }
++
++    private void verifySwitch(JdbcDatabaseContainer<?> container, Dialect dialect) throws Exception {
++        try (container) {
++            container.start();
++            UUID ordinary;
++            UUID expired;
++            UUID terminal;
++            Instant ordinaryRetry;
++            Instant expiredRetry;
++            try (var creator = C2RetryContainerHarness.startCreator(container, dialect)) {
++                assertPolicy(creator, "C2_CAP1_TIMEOUT", 5, 60);
++                assertPolicy(creator, "C2_ORDER_TIMEOUT", 1, 60);
++                ordinary = creator.scheduleDueCap1Order(21001L);
++                expired = creator.scheduleDueCap1Order(21002L);
++                terminal = creator.scheduleDueOrder(21003L);
++                try (Connection conn = creator.openIndependentConnection()) {
++                    for (UUID id : new UUID[]{ordinary, expired, terminal}) {
++                        var row = creator.readTask(conn, id);
++                        assertThat(row.status()).isZero();
++                        assertThat(row.attempts()).isZero();
++                        assertThat(row.maxAttempts()).isEqualTo(id.equals(terminal) ? 1 : 5);
++                    }
++                }
++                // 只模拟领取与过期。反向任务暂缓到第二轮，避免两种监听共享观测器。
++                creator.expireFirstClaim(expired);
++                assertThat(creator.scheduler().reschedule(terminal, Instant.parse("2090-01-01T00:00:00Z")))
++                        .isEqualTo(RescheduleResult.RESCHEDULED);
++            }
++
++            ListenerGate.reset();
++            try (var judge = C2RetryContainerHarness.startDecisionReplica(container, dialect, 1)) {
++                assertPolicy(judge, "C2_CAP1_TIMEOUT", 1, 20);
++                ordinaryRetry = assertPending(judge, ordinary, 21001L, "LISTENER:RuntimeException");
++                assertListener(ordinary, 5);
++                expiredRetry = assertPending(judge, expired, 21002L, "LEASE:expired");
++                assertListener(ordinary, 5);
++            }
++
++            ListenerGate.reset();
++            try (var judge = C2RetryContainerHarness.startDecisionReplica(container, dialect, 5)) {
++                assertPolicy(judge, "C2_ORDER_TIMEOUT", 5, 20);
++                // 再次切换全局上限，独立确认前一轮已持久化的两个重试时间均未被重算。
++                assertThat(judge.scheduler().find(ordinary).orElseThrow().executeAt()).isEqualTo(ordinaryRetry);
++                assertThat(judge.scheduler().find(expired).orElseThrow().executeAt()).isEqualTo(expiredRetry);
++                assertThat(judge.scheduler().reschedule(terminal, Instant.parse("2020-01-01T00:00:00Z")))
++                        .isEqualTo(RescheduleResult.RESCHEDULED);
++                var failed = judge.awaitRecoveredFailed(terminal, Duration.ofSeconds(5)).row();
++                assertListener(terminal, 1);
++                assertThat(failed.status()).isEqualTo((short) 4);
++                assertThat(failed.attempts()).isOne();
++                assertThat(failed.maxAttempts()).isOne();
++                assertThat(failed.lastError()).isEqualTo("LISTENER:RuntimeException");
++                assertThat(failed.activeKeyPresent()).isFalse();
++                assertThat(failed.finishedAt()).isNotNull();
++                assertThat(judge.scheduler().find(terminal)).isEmpty();
++                assertThat(judge.scheduler().find(OrderTimeoutEvent.class, 21003L)).isEmpty();
++                System.out.println("[C2-02 1→5] " + dialect + " " + failed);
++            }
++        }
++    }
++
++    private void assertPolicy(C2RetryContainerHarness replica, String event, int cap, int seconds) {
++        var metadata = replica.context().getBean(DeferXEventRegistry.class).findByTypeName(event);
++        assertThat(metadata.resolvedMaxAttempts()).isEqualTo(cap);
++        assertThat(metadata.resolvedInitialBackoff()).isEqualTo(Duration.ofSeconds(seconds));
++        System.out.println("[C2-02] " + event + " 监听上限=" + cap + " 退避秒=" + seconds);
++    }
++
++    private void assertListener(UUID id, int cap) {
++        assertThat(ListenerGate.invocations.get()).isOne();
++        assertThat(ListenerGate.executionId.get()).isEqualTo(id);
++        assertThat(ListenerGate.attempt.get()).isOne();
++        assertThat(ListenerGate.maxAttempts.get()).isEqualTo(cap);
++        System.out.println("[C2-02 监听] executionId=" + id + " maxAttempts=" + cap);
++    }
++
++    private Instant assertPending(C2RetryContainerHarness replica, UUID id, long key, String error) throws Exception {
++        var row = replica.awaitPendingWithLastError(id, Duration.ofSeconds(15)).row();
++        assertThat(row.attempts()).isOne();
++        assertThat(row.maxAttempts()).isEqualTo(5);
++        assertThat(row.lastError()).isEqualTo(error);
++        assertThat(row.claimToken()).isNull();
++        assertThat(row.activeKeyPresent()).isTrue();
++        var snapshot = replica.scheduler().find(id).orElseThrow();
++        assertThat(snapshot.maxAttempts()).isEqualTo(5);
++        assertThat(snapshot.attempts()).isOne();
++        assertThat(replica.scheduler().find(Cap1TimeoutEvent.class, key)).contains(snapshot);
++        // 同一条 UPDATE 写 updated_at 和 execute_at，不拿观察连接的轮询时延充当退避。
++        try (Connection conn = replica.openIndependentConnection();
++             var ps = conn.prepareStatement("SELECT updated_at FROM deferx_task WHERE business_key = ?")) {
++            ps.setString(1, Long.toString(key));
++            try (var rs = ps.executeQuery()) {
++                assertThat(rs.next()).isTrue();
++                var decision = replica.dialect() == Dialect.MYSQL
++                        ? rs.getObject(1, java.time.LocalDateTime.class).toInstant(java.time.ZoneOffset.UTC)
++                        : rs.getObject(1, java.time.OffsetDateTime.class).toInstant();
++                assertThat(row.executeAt()).isEqualTo(decision.plusSeconds(20));
++                assertThat(snapshot.executeAt()).isEqualTo(row.executeAt());
++                System.out.println("[C2-02 5→1] " + replica.dialect() + " " + id + " updatedAt=" + decision + " " + row);
++            }
++        }
++        return row.executeAt();
++    }
++}

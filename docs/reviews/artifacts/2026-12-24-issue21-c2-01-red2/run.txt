@@ -1,0 +1,5 @@
+生产基线 2b43078，主仓 #12 编译阻塞期间使用临时目录，原始 POM、生产模块、同版单测（cmp）
+git archive 2b43078 -- pom.xml "*/pom.xml" deferx-core/src/main deferx-spring-boot-autoconfigure/src/main | tar -x -C "$tree"
+cp --parents 仅示意：按原路径复制 DeferXWorkerUnitTest.java 后进入 "$tree"。
+JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn -B test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=DeferXWorkerUnitTest#shouldWriteRetryAndReleaseOnlySlotAfterCyclicCause
+exit=1
