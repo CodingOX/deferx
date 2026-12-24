@@ -278,10 +278,24 @@ public final class WorkerObservability {
         if (value == null) {
             return "null";
         }
-        return value.toString()
-                .replace('\r', ' ')
-                .replace('\n', ' ')
-                .replace('\u0000', ' ');
+        String raw = value.toString();
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); ) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            // 统一将控制字符、Unicode 行/段分隔符、空白字符及 '=' 替换为 '_'，防止日志换行或伪造键值字段注入
+            if (Character.isISOControl(cp)
+                    || cp == 0x0085
+                    || cp == 0x2028
+                    || cp == 0x2029
+                    || Character.isWhitespace(cp)
+                    || cp == '=') {
+                sb.append('_');
+            } else {
+                sb.appendCodePoint(cp);
+            }
+        }
+        return sb.toString();
     }
 
     private static void warnIsolation(String stage, RuntimeException ex) {

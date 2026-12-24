@@ -110,10 +110,10 @@ public final class WorkerDiagnostics {
             int returnedCount,
             List<UUID> candidateIds,
             DiscoverySource discoverySource,
-            long discoveredAtNanos
+            Long discoveredAtNanos
     ) {
         /**
-         * 兼容 #13 既有 6 参构造；来源与采样时刻默认未知。
+         * 兼容 #13 既有 6 参构造；来源与采样时刻默认未知（{@code null}，不用 {@code 0L} 作哨兵）。
          */
         public DiscoveryEvent(
                 String source,
@@ -123,20 +123,21 @@ public final class WorkerDiagnostics {
                 int returnedCount,
                 List<UUID> candidateIds) {
             this(source, availableSlotsBeforeReserve, reservedSlots, candidateRequestLimit,
-                    returnedCount, candidateIds, DiscoverySource.UNKNOWN, 0L);
+                    returnedCount, candidateIds, DiscoverySource.UNKNOWN, null);
         }
     }
 
     /**
-     * 领取阶段事件。{@code dueToClaimDbDelayMillis} 严格基于纯 DB 时钟计算，任一时间为空则为 {@code null}。
+     * 领取阶段事件。{@code dueToClaimDbDelayMillis} 严格基于纯 DB 时钟计算，任一时间为空则为 {@code null}；
+     * 未采样发现时刻时 {@code discoveredAtNanos} 与 {@code discoveryToClaimWaitNanos} 均为 {@code null}。
      */
     public record ClaimStageEvent(
             UUID taskId,
             UUID claimToken,
             String eventType,
             DiscoverySource discoverySource,
-            long discoveredAtNanos,
-            long discoveryToClaimWaitNanos,
+            Long discoveredAtNanos,
+            Long discoveryToClaimWaitNanos,
             DbOutcomeKind outcome,
             long claimDurationNanos,
             Instant taskExecuteAt,

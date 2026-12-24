@@ -592,11 +592,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             notifyBeforeDiscoverSafely("db-fallback", reserved);
             List<UUID> dbDue = queryDueIdsWithDiagnostics(reserved);
             if (!dbDue.isEmpty()) {
+                // 周期兜底命中 DB 任务时，清除陈旧的 REDIS_HEAD_DUE 标记，保留并发新写入的唤醒标记
+                clearStaleRedisHeadDue();
                 long discoveredAtNanos = System.nanoTime();
                 emitDiscovery("db-fallback", DiscoverySource.DB_FALLBACK, discoveredAtNanos,
                         availableSlotsBeforeReserve, reserved, dbDue);
                 return new DiscoveryBatch(dbDue, DiscoverySource.DB_FALLBACK, discoveredAtNanos);
             }
+            notifyBeforeDiscoverSafely("redis", reserved);
             DiscoverySource redisSource = consumeRedisDiscoverySource();
             List<UUID> popped = popFromRedis(reserved);
             long discoveredAtNanos = System.nanoTime();
@@ -629,6 +632,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
+    private void clearStaleRedisHeadDue() {
+        synchronized (monitor) {
+            if (pendingRedisDiscoverySource == DiscoverySource.REDIS_HEAD_DUE) {
+                pendingRedisDiscoverySource = DiscoverySource.UNKNOWN;
+            }
+        }
+    }
+
     private void notifyBeforeDiscoverSafely(String source, int reserved) {
         try {
             diagnosticObserver.onBeforeDiscover(source, reserved);
@@ -640,7 +651,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private void emitDiscovery(
             String source,
             DiscoverySource discoverySource,
-            long discoveredAtNanos,
+            Long discoveredAtNanos,
             int availableBeforeReserve,
             int reserved,
             List<UUID> ids) {
@@ -706,20 +717,20 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * 兼容既有反射单测的 1 参领取重载；未传入发现上下文时按 {@link DiscoverySource#UNKNOWN} 记录。
+     * 兼容既有反射单测的 1 参领取重载；未传入发现上下文时按 {@link DiscoverySource#UNKNOWN} 与 {@code null} 采样时刻记录。
      */
     private TxResult<ClaimedTask> claim(UUID taskId) {
-        return claim(taskId, DiscoverySource.UNKNOWN, 0L);
+        return claim(taskId, DiscoverySource.UNKNOWN, null);
     }
 
     /**
      * 短事务领取：先锁主键，再新语句采样 DB 时间，条件满足才写入 PROCESSING。
      */
-    private TxResult<ClaimedTask> claim(UUID taskId, DiscoverySource discoverySource, long discoveredAtNanos) {
+    private TxResult<ClaimedTask> claim(UUID taskId, DiscoverySource discoverySource, Long discoveredAtNanos) {
         DiscoverySource normalizedSource = discoverySource != null ? discoverySource : DiscoverySource.UNKNOWN;
-        long discoveryToClaimWaitNanos = discoveredAtNanos > 0L
+        Long discoveryToClaimWaitNanos = discoveredAtNanos != null
                 ? Math.max(0L, System.nanoTime() - discoveredAtNanos)
-                : 0L;
+                : null;
         UUID candidateToken = UUID.randomUUID();
         TxResult<ClaimedTask> result = executeShortTx(DbOperation.CLAIM, taskId, candidateToken, ctx -> {
             var locked = taskRepository.lockByIdForUpdate(taskId);
@@ -766,7 +777,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     newAttempts,
                     row.maxAttempts(),
                     new AtomicBoolean(false),
-                    new RoundTrace(normalizedSource, discoveredAtNanos, 0L)
+                    new RoundTrace(normalizedSource, discoveredAtNanos, null)
             ));
         });
         // 提交确认时刻置于事务 try/catch 外；若 COMMITTED 则补齐同进程单调时钟起点供 HANDOFF 使用
@@ -836,8 +847,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             // 监听入口单调时钟必须采在 onBeforeHandoff 之后，确保交接等待只计入 HANDOFF
             long listenerEnteredAtNanos = System.nanoTime();
-            long committedAtNanos = claimed.trace().claimCommittedAtNanos();
-            Long handoffNanos = committedAtNanos > 0L
+            Long committedAtNanos = claimed.trace().claimCommittedAtNanos();
+            Long handoffNanos = committedAtNanos != null
                     ? Math.max(0L, listenerEnteredAtNanos - committedAtNanos)
                     : null;
             emitHandoffSafely(claimed, HandoffOutcome.ENTERED, handoffNanos);
@@ -1712,25 +1723,31 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     private IdlePlan waitForNextHead(int observedAck) {
         if (redisIndex == null) {
-            return new IdlePlan(scanInterval, null);
+            return new IdlePlan(scanInterval, null, false);
         }
         if (!redisDiscoveryAvailable) {
-            return new IdlePlan(offlineScanInterval, null);
+            return new IdlePlan(offlineScanInterval, null, false);
         }
-        long maxWait = Math.min(scanInterval.toMillis(),
+        long baseMaxWait = Math.min(scanInterval.toMillis(),
                 TimeUnit.NANOSECONDS.toMillis(nextDbFallbackNanos - System.nanoTime()));
+        long maxWait = baseMaxWait;
         RedisHeadWait headWait = null;
+        boolean headDueBounded = false;
         try {
             Long head = redisIndex.headEpochMillis();
             if (head != null) {
-                maxWait = Math.min(maxWait, Math.max(25L, head - System.currentTimeMillis()));
+                long headWaitMs = Math.max(25L, head - System.currentTimeMillis());
+                // 仅当等待时长确实由 Redis 队头决定（未被扫描/兜底窗口截断）时才允许标记 REDIS_HEAD_DUE
+                headDueBounded = headWaitMs <= baseMaxWait;
+                maxWait = Math.min(baseMaxWait, headWaitMs);
                 headWait = new RedisHeadWait(head, observedAck);
             }
         } catch (RuntimeException ex) {
             redisDiscoveryFailed(ex);
-            maxWait = Math.min(maxWait, offlineScanInterval.toMillis());
+            maxWait = Math.min(baseMaxWait, offlineScanInterval.toMillis());
+            headDueBounded = false;
         }
-        return new IdlePlan(Duration.ofMillis(Math.max(1, maxWait)), headWait);
+        return new IdlePlan(Duration.ofMillis(Math.max(1, maxWait)), headWait, headDueBounded);
     }
 
     private Duration currentScanInterval() {
@@ -1746,27 +1763,33 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         redisDiscoveryRetryAtNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retryAfterMillis);
     }
 
-    private record IdlePlan(Duration timeout, RedisHeadWait headWait) {}
+    private record IdlePlan(Duration timeout, RedisHeadWait headWait, boolean headDueBounded) {}
 
     private void awaitIdle(IdlePlan plan, long observedWake) {
         synchronized (monitor) {
             if (running && observedWake == redisWakeVersion) {
                 long wakeBefore = redisWakeVersion;
                 long plainWakeBefore = wakeSequence;
+                long waitMillis = Math.max(1L, plan.timeout().toMillis());
+                long waitStartNanos = System.nanoTime();
                 if (redisIndex != null) {
                     redisPopsAtLastIdle = redisPops.get();
                     lastRedisHeadWait = plan.headWait();
                 }
                 try {
-                    monitor.wait(Math.max(1L, plan.timeout().toMillis()));
+                    monitor.wait(waitMillis);
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
                 }
                 if (redisIndex != null) {
-                    if (redisWakeVersion != wakeBefore || wakeSequence != plainWakeBefore) {
+                    long elapsedNanos = System.nanoTime() - waitStartNanos;
+                    boolean noExternalWake = redisWakeVersion == wakeBefore && wakeSequence == plainWakeBefore;
+                    boolean waitCompleted = elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(waitMillis)
+                            || (plan.headWait() != null && System.currentTimeMillis() >= plan.headWait().score());
+                    if (!noExternalWake) {
                         pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-                    } else if (plan.headWait() != null) {
-                        // 非空 Redis 队头等待未收到外部通知而自然醒来
+                    } else if (plan.headDueBounded() && waitCompleted) {
+                        // 仅由非空队头截断等待、无外部信号且真正等待完成时才标记 REDIS_HEAD_DUE
                         pendingRedisDiscoverySource = DiscoverySource.REDIS_HEAD_DUE;
                     } else {
                         pendingRedisDiscoverySource = DiscoverySource.UNKNOWN;
@@ -1852,11 +1875,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private record DiscoveryBatch(List<UUID> ids, DiscoverySource source, long discoveredAtNanos) {
+    private record DiscoveryBatch(List<UUID> ids, DiscoverySource source, Long discoveredAtNanos) {
     }
 
-    private record RoundTrace(DiscoverySource discoverySource, long discoveredAtNanos, long claimCommittedAtNanos) {
-        static final RoundTrace UNKNOWN = new RoundTrace(DiscoverySource.UNKNOWN, 0L, 0L);
+    private record RoundTrace(DiscoverySource discoverySource, Long discoveredAtNanos, Long claimCommittedAtNanos) {
+        static final RoundTrace UNKNOWN = new RoundTrace(DiscoverySource.UNKNOWN, null, null);
     }
 
     private record TxDecision<T>(boolean committed, T value) {
@@ -1874,7 +1897,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             T value,
             Throwable error,
             long durationNanos,
-            long committedAtNanos,
+            Long committedAtNanos,
             String eventType,
             Instant taskExecuteAt,
             Instant dbNowAfterLock,
@@ -1882,7 +1905,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         static <T> TxResult<T> committed(
                 T value,
                 long durationNanos,
-                long committedAtNanos,
+                Long committedAtNanos,
                 String eventType,
                 Instant taskExecuteAt,
                 Instant dbNowAfterLock,
@@ -1898,7 +1921,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 Instant dbNowAfterLock,
                 String detail) {
             return new TxResult<>(DbOutcomeKind.EXPLICIT_REFUSAL, null, null,
-                    durationNanos, 0L, eventType, taskExecuteAt, dbNowAfterLock, detail);
+                    durationNanos, null, eventType, taskExecuteAt, dbNowAfterLock, detail);
         }
 
         static <T> TxResult<T> failed(
@@ -1910,7 +1933,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 Instant dbNowAfterLock,
                 String detail) {
             return new TxResult<>(outcome, null, error,
-                    durationNanos, 0L, eventType, taskExecuteAt, dbNowAfterLock, detail);
+                    durationNanos, null, eventType, taskExecuteAt, dbNowAfterLock, detail);
         }
     }
 
