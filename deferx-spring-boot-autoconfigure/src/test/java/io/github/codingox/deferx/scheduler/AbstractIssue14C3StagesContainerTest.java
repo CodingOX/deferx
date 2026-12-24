@@ -190,7 +190,7 @@ abstract class AbstractIssue14C3StagesContainerTest {
     void shouldDistinguishRedisFallbackHeadDueAndWakeOrRecheckSources() throws SQLException {
         String prefix = "deferx:issue14:" + dbLabel() + ":" + UUID.randomUUID();
         String queueKey = prefix + ":queue";
-        startApp(true, prefix, Duration.ofSeconds(2), Duration.ofSeconds(5));
+        startApp(true, prefix, Duration.ofSeconds(10), Duration.ofSeconds(5));
 
         // 1a. 漏索引任务：走公开 API 创建后删除 Redis ZSET 成员，仅 DB 有行 -> DB_FALLBACK 拾回
         worker.stop();
@@ -210,7 +210,22 @@ abstract class AbstractIssue14C3StagesContainerTest {
         assertThat(fallbackClaim.discoveredAtNanos()).isGreaterThan(0L);
         awaitStatus(missingIndexId, STATUS_SUCCESS);
 
-        // 1b. REDIS_WAKE_OR_RECHECK：通过公开 API 调度立即到期任务（写入 ZSET 并发布唤醒通知）
+        // 1b. REDIS_WAKE_OR_RECHECK：重启重置 nextDbFallbackNanos(10s) 并等到空查结束进入等待后再调度，
+        // 避免任务恰好落入启动首轮空查后的 db-fallback 窗口被 DB 抢先拾回
+        int discoveriesBefore1b = observer.discoveries.size();
+        worker.stop();
+        worker.start();
+        long waitIdleDeadline = System.nanoTime() + EVENT_WAIT.toNanos();
+        while (System.nanoTime() < waitIdleDeadline) {
+            boolean emptyFallbackDone = observer.discoveries.size() > discoveriesBefore1b
+                    && observer.discoveries.subList(discoveriesBefore1b, observer.discoveries.size()).stream()
+                    .anyMatch(d -> d.discoverySource() == DiscoverySource.DB_FALLBACK && d.returnedCount() == 0);
+            if (emptyFallbackDone) {
+                break;
+            }
+            tick(POLL_TICK);
+        }
+        tick(Duration.ofMillis(40));
         UUID wakeId = scheduleOrder(1402L, past);
         ClaimStageEvent wakeClaim = observer.awaitClaim(
                 c -> wakeId.equals(c.taskId()) && c.outcome() == DbOutcomeKind.COMMITTED,
@@ -248,6 +263,35 @@ abstract class AbstractIssue14C3StagesContainerTest {
                 + " wake=" + wakeClaim.discoverySource()
                 + " headDue=" + headDueClaim.discoverySource()
                 + " counts=" + snap.discoveryCounts());
+    }
+
+    /**
+     * 负例回归（P1-1）：当 Redis 队头到期时间大于 scanInterval 时，等待被周期兜底截断唤醒，
+     * 期间发生的发现不得误标为 {@link DiscoverySource#REDIS_HEAD_DUE}。
+     */
+    @Test
+    void shouldNotLabelTruncatedHeadWaitAsRedisHeadDue() throws SQLException {
+        String prefix = "deferx:issue14:trunc:" + dbLabel() + ":" + UUID.randomUUID();
+        String queueKey = prefix + ":queue";
+        startApp(true, prefix, Duration.ofMillis(300), Duration.ofSeconds(5));
+        worker.stop();
+        Instant dbNow;
+        try (Connection conn = openIndependentConnection()) {
+            dbNow = readDbNow(conn);
+        }
+        UUID farId = scheduleOrder(1419L, dbNow.plusMillis(1400));
+        assertThat(redisObserver.opsForZSet().score(queueKey, farId.toString())).isNotNull();
+        worker.start();
+
+        // 观察至少 2 轮周期兜底截断（> 650ms，仍早于 1400ms 队头到期）
+        tick(Duration.ofMillis(700));
+        assertThat(observer.discoveries)
+                .as("队头尚未到期且等待被兜底周期截断时，绝不得产生 REDIS_HEAD_DUE")
+                .noneMatch(d -> d.discoverySource() == DiscoverySource.REDIS_HEAD_DUE);
+        assertThat(worker.observabilitySnapshot().discoveryCounts()
+                .getOrDefault(DiscoverySource.REDIS_HEAD_DUE, 0L))
+                .isZero();
+        awaitStatus(farId, STATUS_SUCCESS);
     }
 
     /**

@@ -299,8 +299,10 @@ abstract class AbstractIssue14TerminalFailureDiagnosticsContainerTest {
     @Test
     void shouldNotEmitTerminalFailureOnCommitUnknownAndStillLocateCommittedFailedInDb() throws SQLException {
         startApp(1, Duration.ofMillis(100), Duration.ofMillis(200), Duration.ofSeconds(10));
-        // 模拟 sink 丢弃（不记录日志），并制造 COMPLETE_TERMINAL_FAILED 提交确认丢失
+        // 模拟 sink 丢弃（计数并抛异常），并制造 COMPLETE_TERMINAL_FAILED 提交确认丢失
+        AtomicInteger sinkCalls = new AtomicInteger();
         worker.setTerminalFailureLogSink(line -> {
+            sinkCalls.incrementAndGet();
             throw new RuntimeException("sink dropped");
         });
         ArmedFault fault = faultDataSource.armOneShot(FaultOp.COMPLETE_TERMINAL_FAILED, FaultMode.COMMITTED_ACK_LOST);
@@ -320,6 +322,9 @@ abstract class AbstractIssue14TerminalFailureDiagnosticsContainerTest {
                 .noneMatch(e -> taskId.equals(e.taskId()));
         assertThat(worker.observabilitySnapshot().terminalFailureCounts()).isEmpty();
         assertThat(capturedLogs).isEmpty();
+        assertThat(sinkCalls.get())
+                .as("提交未知与明确拒绝期间不得调用终态失败日志出口")
+                .isZero();
 
         // 独立只读 DB 定位仍可准确查到已提交 FAILED 行
         Optional<DeferXTaskRepository.FailedTaskDiagnostic> diag = repository.findTerminalFailedById(taskId);

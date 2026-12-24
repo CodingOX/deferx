@@ -44,18 +44,23 @@ class DeferXIssue14ArchitectureGuardUnitTest {
     void shouldKeepDeferXCorePublicApiStrictlyLimitedToElevenContracts() throws Exception {
         Path corePublicDir = Path.of("../deferx-core/src/main/java/io/github/codingox/deferx");
         assertThat(corePublicDir).exists().isDirectory();
-        Set<String> actual;
-        try (Stream<Path> stream = Files.list(corePublicDir)) {
-            actual = stream
+        Set<String> allRelativeJavaFiles;
+        try (Stream<Path> stream = Files.walk(corePublicDir)) {
+            allRelativeJavaFiles = stream
+                    .filter(Files::isRegularFile)
                     .filter(p -> p.toString().endsWith(".java"))
-                    .map(p -> p.getFileName().toString())
-                    .filter(name -> !"package-info.java".equals(name))
-                    .map(name -> name.substring(0, name.length() - ".java".length()))
+                    .map(corePublicDir::relativize)
+                    .map(p -> p.toString().replace('\\', '/'))
                     .collect(Collectors.toCollection(TreeSet::new));
         }
-        assertThat(actual)
-                .as("deferx-core 公开契约必须严格限于既有 11 个，禁止新增观测 SPI 或告警接口")
-                .isEqualTo(EXPECTED_CORE_PUBLIC_CONTRACTS);
+        Set<String> expectedAll = new TreeSet<>(Set.of(
+                "package-info.java",
+                "internal/DeferXCoreMarker.java"
+        ));
+        EXPECTED_CORE_PUBLIC_CONTRACTS.forEach(name -> expectedAll.add(name + ".java"));
+        assertThat(allRelativeJavaFiles)
+                .as("deferx-core 递归源码集合必须严格限于既有 11 个公开契约与内部标记类，禁止新增子包 SPI 或告警接口")
+                .isEqualTo(expectedAll);
     }
 
     @Test

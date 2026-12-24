@@ -5,6 +5,7 @@ import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
+import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
@@ -80,11 +81,11 @@ class DeferXWorkerC3ObservabilityUnitTest {
                     .noneMatch(forbidden::contains);
         }
 
-        // 兼容 #13 6 参 DiscoveryEvent 构造，默认 UNKNOWN 与 0L
+        // 兼容 #13 6 参 DiscoveryEvent 构造，默认 UNKNOWN 与 null（不用 0L 作哨兵）
         DiscoveryEvent legacy = new DiscoveryEvent("db", 4, 2, 2, 0, List.of());
         assertThat(legacy.source()).isEqualTo("db");
         assertThat(legacy.discoverySource()).isEqualTo(DiscoverySource.UNKNOWN);
-        assertThat(legacy.discoveredAtNanos()).isZero();
+        assertThat(legacy.discoveredAtNanos()).isNull();
     }
 
     @Test
@@ -161,11 +162,177 @@ class DeferXWorkerC3ObservabilityUnitTest {
                         "UNKNOWN_ROUTE_EVENT", DbOperation.COMPLETE_RETRY_PENDING, DbOutcomeKind.COMMITTED)))
                 .isEqualTo(1L);
 
-        // 2. 通过 WorkerObservability 验证 UNKNOWN 发现来源可独立计数
+        // 2. 通过 1 参 claim(UUID) 兼容重载验证未采样发现时刻时 discoveredAtNanos 与 discoveryToClaimWaitNanos 均为 null
+        Method claimOneArg = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
+        claimOneArg.setAccessible(true);
+        claimOneArg.invoke(worker, taskId);
+        assertThat(claims).singleElement().satisfies(c -> {
+            assertThat(c.discoverySource()).isEqualTo(DiscoverySource.UNKNOWN);
+            assertThat(c.discoveredAtNanos()).isNull();
+            assertThat(c.discoveryToClaimWaitNanos()).isNull();
+        });
+
+        // 3. 通过 WorkerObservability 验证 UNKNOWN 发现来源可独立计数
         WorkerObservability obs = new WorkerObservability();
         obs.recordDiscovery(DiscoverySource.UNKNOWN);
         obs.recordDiscovery(null);
         assertThat(obs.snapshot().discoveryCounts().get(DiscoverySource.UNKNOWN)).isEqualTo(2L);
+    }
+
+    @Test
+    void shouldNotLabelTruncatedHeadWaitAsRedisHeadDue() throws Exception {
+        DataSource ds = newStubMySqlDataSource(UUID.randomUUID(), "ORDER_TIMEOUT", "{\"v\":1}", (short) 0, null);
+        DeferXProperties props = newProperties();
+        props.getWorker().setScanInterval(Duration.ofMillis(80));
+        DeferXRedisIndex farFutureHeadRedis = new DeferXRedisIndex() {
+            @Override
+            public void enqueue(UUID taskId, long executeAtEpochMillis) {
+            }
+
+            @Override
+            public List<UUID> popDue(long cutoffEpochMillis, int batch) {
+                return List.of();
+            }
+
+            @Override
+            public void remove(UUID taskId) {
+            }
+
+            @Override
+            public Long headEpochMillis() {
+                // 队头远在 5s 后，超过 scanInterval(80ms)，等待将被兜底扫描周期截断
+                return System.currentTimeMillis() + 5_000L;
+            }
+        };
+        DeferXWorker worker = new DeferXWorker(
+                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), farFutureHeadRedis);
+
+        Field runningField = DeferXWorker.class.getDeclaredField("running");
+        runningField.setAccessible(true);
+        runningField.setBoolean(worker, true);
+        Field nextFallbackField = DeferXWorker.class.getDeclaredField("nextDbFallbackNanos");
+        nextFallbackField.setAccessible(true);
+        nextFallbackField.setLong(worker, System.nanoTime() + Duration.ofMillis(80).toNanos());
+
+        Method waitForNextHead = DeferXWorker.class.getDeclaredMethod("waitForNextHead", int.class);
+        waitForNextHead.setAccessible(true);
+        Object plan = waitForNextHead.invoke(worker, 0);
+        Method headDueBounded = plan.getClass().getDeclaredMethod("headDueBounded");
+        headDueBounded.setAccessible(true);
+        assertThat((boolean) headDueBounded.invoke(plan))
+                .as("headDue > scanInterval 被截断时 headDueBounded 必须为 false")
+                .isFalse();
+
+        Method awaitIdle = DeferXWorker.class.getDeclaredMethod("awaitIdle", plan.getClass(), long.class);
+        awaitIdle.setAccessible(true);
+        awaitIdle.invoke(worker, plan, 0L);
+
+        Field pendingField = DeferXWorker.class.getDeclaredField("pendingRedisDiscoverySource");
+        pendingField.setAccessible(true);
+        assertThat(pendingField.get(worker))
+                .as("被兜底周期截断醒来后绝不得误标为 REDIS_HEAD_DUE")
+                .isEqualTo(DiscoverySource.UNKNOWN);
+    }
+
+    @Test
+    void shouldClearStaleRedisHeadDueOnFallbackHitAndNotifyBeforeFallbackRedisPop() throws Exception {
+        UUID dueId = UUID.randomUUID();
+        List<String> beforeDiscoverSources = new CopyOnWriteArrayList<>();
+        AtomicBoolean returnDueFromDb = new AtomicBoolean(true);
+        DataSource ds = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getConnection" -> (Connection) Proxy.newProxyInstance(
+                            Connection.class.getClassLoader(),
+                            new Class<?>[]{Connection.class},
+                            (cp, cm, ca) -> switch (cm.getName()) {
+                                case "createStatement" -> newStatementProxy();
+                                case "prepareStatement" -> (PreparedStatement) Proxy.newProxyInstance(
+                                        PreparedStatement.class.getClassLoader(),
+                                        new Class<?>[]{PreparedStatement.class},
+                                        (pp, pm, pa) -> switch (pm.getName()) {
+                                            case "executeQuery" -> returnDueFromDb.get()
+                                                    ? singleDueIdResultSet(dueId)
+                                                    : emptyResultSet();
+                                            case "close" -> null;
+                                            case "isClosed" -> false;
+                                            default -> defaultReturn(pm.getReturnType());
+                                        });
+                                case "getAutoCommit" -> true;
+                                case "isClosed" -> false;
+                                case "close", "commit", "rollback", "setAutoCommit" -> null;
+                                default -> defaultReturn(cm.getReturnType());
+                            });
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> defaultReturn(m.getReturnType());
+                });
+        DeferXRedisIndex noopRedis = new DeferXRedisIndex() {
+            @Override
+            public void enqueue(UUID taskId, long executeAtEpochMillis) {
+            }
+
+            @Override
+            public List<UUID> popDue(long cutoffEpochMillis, int batch) {
+                return List.of();
+            }
+
+            @Override
+            public void remove(UUID taskId) {
+            }
+        };
+        DeferXWorker worker = new DeferXWorker(
+                newResources(ds), new DeferXEventRegistry(), newProperties(), new DeferXEventCodec(), noopRedis);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onBeforeDiscover(String source, int reserved) {
+                beforeDiscoverSources.add(source);
+            }
+        });
+
+        Field pendingField = DeferXWorker.class.getDeclaredField("pendingRedisDiscoverySource");
+        pendingField.setAccessible(true);
+        Field nextFallbackField = DeferXWorker.class.getDeclaredField("nextDbFallbackNanos");
+        nextFallbackField.setAccessible(true);
+        Method discoverDue = DeferXWorker.class.getDeclaredMethod("discoverDue", int.class, int.class);
+        discoverDue.setAccessible(true);
+
+        // 1. 周期 db-fallback 命中非空 -> 清除陈旧 REDIS_HEAD_DUE 为 UNKNOWN
+        pendingField.set(worker, DiscoverySource.REDIS_HEAD_DUE);
+        nextFallbackField.setLong(worker, System.nanoTime() - 1L);
+        discoverDue.invoke(worker, 1, 1);
+        assertThat(pendingField.get(worker))
+                .as("周期 db-fallback 命中非空必须清除陈旧 REDIS_HEAD_DUE")
+                .isEqualTo(DiscoverySource.UNKNOWN);
+
+        // 2. 周期 db-fallback 命中非空 -> 保留并发写入的 REDIS_WAKE_OR_RECHECK
+        pendingField.set(worker, DiscoverySource.REDIS_WAKE_OR_RECHECK);
+        nextFallbackField.setLong(worker, System.nanoTime() - 1L);
+        discoverDue.invoke(worker, 1, 1);
+        assertThat(pendingField.get(worker))
+                .as("周期 db-fallback 命中非空必须保留并发 REDIS_WAKE_OR_RECHECK")
+                .isEqualTo(DiscoverySource.REDIS_WAKE_OR_RECHECK);
+
+        // 3. 周期 db-fallback 查空转入 popFromRedis 前补调 onBeforeDiscover("redis", reserved)
+        beforeDiscoverSources.clear();
+        returnDueFromDb.set(false);
+        nextFallbackField.setLong(worker, System.nanoTime() - 1L);
+        discoverDue.invoke(worker, 1, 1);
+        assertThat(beforeDiscoverSources).containsExactly("db-fallback", "redis");
+    }
+
+    private static ResultSet singleDueIdResultSet(UUID id) {
+        AtomicBoolean moved = new AtomicBoolean(false);
+        return (ResultSet) Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[]{ResultSet.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "next" -> moved.compareAndSet(false, true);
+                    case "getBytes" -> uuidToBytes(id);
+                    case "close" -> null;
+                    default -> defaultReturn(m.getReturnType());
+                });
     }
 
     @Test

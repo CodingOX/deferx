@@ -218,30 +218,49 @@ abstract class AbstractIssue14TimingAndBoundaryContainerTest {
         assertThat(failedRow.status()).isEqualTo(STATUS_FAILED);
         assertThat(failedRow.finishedAt()).isNotNull();
 
-        // 2c. 回滚（COMPLETE_SUCCESS 未提交回滚 -> 停止 worker 避免重试成功，确认 finished_at 保持 NULL 且无 TaskSuccessEvent）
+        // 2c. 回滚（利用 onWriteback 同步屏障在首次回滚后、第 2 次重试发起前确定性暂停核查）
         TimingListenerState.mode = "success";
+        CountDownLatch rollbackPaused = new CountDownLatch(1);
+        CountDownLatch allowRetry = new CountDownLatch(1);
+        observer.onWritebackHook = wb -> {
+            if (wb.operation() == WorkerDiagnostics.DbOperation.COMPLETE_SUCCESS
+                    && wb.attemptIndex() == 1
+                    && wb.outcome() == WorkerDiagnostics.DbOutcomeKind.COMMIT_UNKNOWN) {
+                rollbackPaused.countDown();
+                try {
+                    assertThat(allowRetry.await(EVENT_WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(ex);
+                }
+            }
+        };
         ArmedFault fault = faultDataSource.armOneShot(FaultOp.COMPLETE_SUCCESS, FaultMode.UNCOMMITTED_DROPPED);
         UUID rollbackId = schedule("ROLLBACK_ME", dbNow.minusSeconds(1));
         try {
             assertThat(fault.injected().await(EVENT_WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
+            assertThat(rollbackPaused.await(EVENT_WAIT.toMillis(), TimeUnit.MILLISECONDS)).isTrue();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new AssertionError(ex);
         }
-        // 立刻核查此时 DB 回滚结果：finished_at 仍为 NULL（独立事务未提交）
+        // 在第 2 次重试发起前无条件核查回滚结果：status=PROCESSING、finished_at=NULL、无 TaskSuccessEvent
         TimingRow afterRollback;
         try (Connection conn = openIndependentConnection()) {
             afterRollback = readTimingRow(conn, rollbackId);
         }
-        // 注意：Worker 退避 150ms 后会发起第 2 次重试，此处只验证在故障注入瞬间回滚行尚未落终态
-        if (afterRollback.status() == STATUS_PROCESSING) {
-            assertThat(afterRollback.finishedAt()).isNull();
-        }
-
-        // 确认 CANCELLED 与 FAILED 绝不产生 TaskSuccessEvent
+        assertThat(afterRollback.status())
+                .as("回滚后、重试前任务必须仍处于 PROCESSING")
+                .isEqualTo(STATUS_PROCESSING);
+        assertThat(afterRollback.finishedAt())
+                .as("回滚后 finished_at 必须保持 NULL")
+                .isNull();
         assertThat(observer.successEvents)
-                .noneMatch(e -> cancelledId.equals(e.taskId()) || failedId.equals(e.taskId()));
-        // 等待 rollbackId 退避重试完成后最多 1 条（属于真正成功后的那次提交）
+                .as("CANCELLED、FAILED 与回滚均不得产生 TaskSuccessEvent")
+                .isEmpty();
+
+        // 放行第 2 次重试，最终成功时应严格只有 1 条 TaskSuccessEvent
+        allowRetry.countDown();
         awaitStatus(rollbackId, STATUS_SUCCESS);
         observer.awaitSuccess(e -> rollbackId.equals(e.taskId()), EVENT_WAIT, "等待重试后真正成功");
         var snap = worker.observabilitySnapshot();
@@ -321,6 +340,7 @@ abstract class AbstractIssue14TimingAndBoundaryContainerTest {
     static final class RecordingObserver implements WorkerDiagnostics.WorkerDiagnosticObserver {
         final List<TaskSuccessEvent> successEvents = new CopyOnWriteArrayList<>();
         final List<ListenerEvent> listeners = new CopyOnWriteArrayList<>();
+        volatile java.util.function.Consumer<WorkerDiagnostics.WritebackEvent> onWritebackHook;
 
         @Override
         public void onTaskSuccess(TaskSuccessEvent event) {
@@ -330,6 +350,14 @@ abstract class AbstractIssue14TimingAndBoundaryContainerTest {
         @Override
         public void onListener(ListenerEvent event) {
             listeners.add(event);
+        }
+
+        @Override
+        public void onWriteback(WorkerDiagnostics.WritebackEvent event) {
+            var hook = onWritebackHook;
+            if (hook != null) {
+                hook.accept(event);
+            }
         }
 
         TaskSuccessEvent awaitSuccess(Predicate<TaskSuccessEvent> p, Duration timeout, String desc) {

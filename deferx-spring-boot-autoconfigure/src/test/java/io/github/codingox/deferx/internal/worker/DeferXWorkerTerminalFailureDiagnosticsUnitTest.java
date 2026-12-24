@@ -6,6 +6,7 @@ import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
+import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureCategory;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureSubReason;
@@ -144,12 +145,119 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
     @Test
     void shouldSanitizeControlCharsInTerminalFailureLog() {
         TerminalFailureEvent evt = new TerminalFailureEvent(
-                UUID.randomUUID(), UUID.randomUUID(), "ORDER_X\r\nBAD\u0000", 1, 1,
+                UUID.randomUUID(), UUID.randomUUID(),
+                "ORDER_X\r\ncategory=NON_RETRYABLE\u0000\u001B\u2028\u2029\u0085 END", 1, 1,
                 TerminalFailureCategory.NON_RETRYABLE, TerminalFailureSubReason.LISTENER,
-                "LISTENER:Boom\nline2", java.time.Instant.parse("2026-12-24T00:00:00Z"));
+                "LISTENER:Boom\nkey=val\t\u001Bline2", java.time.Instant.parse("2026-12-24T00:00:00Z"));
         String line = WorkerObservability.formatTerminalFailureLog(evt);
-        assertThat(line).doesNotContain("\r").doesNotContain("\n").doesNotContain("\u0000");
-        assertThat(line).contains("event=deferx.task.terminal_failed");
+        assertThat(line)
+                .doesNotContain("\r").doesNotContain("\n").doesNotContain("\u0000")
+                .doesNotContain("\u001B").doesNotContain("\u2028").doesNotContain("\u2029").doesNotContain("\u0085")
+                .doesNotContain("eventType=ORDER_X\r\n")
+                .contains("event=deferx.task.terminal_failed")
+                .contains("eventType=ORDER_X__category_NON_RETRYABLE______END")
+                .contains("lastError=LISTENER:Boom_key_val__line2");
+        // 确保整个单行日志中不会额外多出伪造的 category= 字段
+        assertThat(line.split("category=")).hasSize(2);
+    }
+
+    @Test
+    void shouldEmitLeaseExpiredExhaustedWithRouteMissingOnUnroutedRecovery() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID token = UUID.randomUUID();
+        List<TerminalFailureEvent> events = new CopyOnWriteArrayList<>();
+        List<String> logs = new CopyOnWriteArrayList<>();
+
+        DeferXWorker worker = newWorker(
+                newStubMySqlDataSource(taskId, "UNROUTED_EXPIRED_EVENT", "{\"v\":1}",
+                        (short) 1, token, 3, 3, "2020-01-01T00:00:00.000000"),
+                new DeferXEventRegistry());
+        worker.setTerminalFailureLogSink(logs::add);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onTerminalFailure(TerminalFailureEvent event) {
+                events.add(event);
+            }
+        });
+
+        Method recoverOne = DeferXWorker.class.getDeclaredMethod("recoverOne", UUID.class);
+        recoverOne.setAccessible(true);
+        recoverOne.invoke(worker, taskId);
+
+        assertThat(events).singleElement().satisfies(e -> {
+            assertThat(e.category()).isEqualTo(TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED);
+            assertThat(e.subReason()).isEqualTo(TerminalFailureSubReason.ROUTE_MISSING);
+            assertThat(e.sanitizedLastError()).isEqualTo("ROUTE:missing");
+        });
+        assertThat(logs).singleElement().satisfies(line -> assertThat(line)
+                .contains("category=LEASE_EXPIRED_EXHAUSTED")
+                .contains("subReason=ROUTE_MISSING")
+                .contains("lastError=ROUTE:missing"));
+    }
+
+    @Test
+    void shouldOnlyReturnFailedRowsInFindTerminalFailedById() {
+        List<String> capturedSql = new CopyOnWriteArrayList<>();
+        short[] currentStatus = {0};
+        DataSource ds = (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getConnection" -> (Connection) Proxy.newProxyInstance(
+                            Connection.class.getClassLoader(),
+                            new Class<?>[]{Connection.class},
+                            (cp, cm, ca) -> switch (cm.getName()) {
+                                case "prepareStatement" -> {
+                                    String sql = String.valueOf(ca[0]);
+                                    capturedSql.add(sql);
+                                    yield (PreparedStatement) Proxy.newProxyInstance(
+                                            PreparedStatement.class.getClassLoader(),
+                                            new Class<?>[]{PreparedStatement.class},
+                                            (pp, pm, pa) -> switch (pm.getName()) {
+                                                case "executeQuery" -> currentStatus[0] == 4
+                                                        ? emptyResultSet()
+                                                        : emptyResultSet();
+                                                case "close" -> null;
+                                                case "isClosed" -> false;
+                                                default -> defaultReturn(pm.getReturnType());
+                                            });
+                                }
+                                case "getAutoCommit" -> true;
+                                case "isClosed" -> false;
+                                case "close", "commit", "rollback", "setAutoCommit" -> null;
+                                default -> defaultReturn(cm.getReturnType());
+                            });
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> defaultReturn(m.getReturnType());
+                });
+        PlatformTransactionManager tm = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+            }
+        };
+        DeferXTaskRepository repo = new DeferXTaskRepository(
+                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", tm, DeferXDatabaseDialect.MYSQL));
+
+        for (short nonFailedStatus : new short[]{0, 1, 2, 3}) {
+            currentStatus[0] = nonFailedStatus;
+            assertThat(repo.findTerminalFailedById(UUID.randomUUID()))
+                    .as("status=%s 的任务不得被 findTerminalFailedById 返回", nonFailedStatus)
+                    .isEmpty();
+        }
+        assertThat(capturedSql).allSatisfy(sql -> {
+            assertThat(sql).contains("`status` = 4");
+            assertThat(sql).doesNotContain("payload").doesNotContain("business_key").doesNotContain("remark");
+        });
     }
 
     record SampleEvent(String name) {
@@ -210,13 +318,20 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
 
     private static DataSource newStubMySqlDataSource(
             UUID taskId, String eventType, String payload, short status, UUID token, int attempts, int maxAttempts) {
+        return newStubMySqlDataSource(taskId, eventType, payload, status, token, attempts, maxAttempts, FUTURE_LITERAL);
+    }
+
+    private static DataSource newStubMySqlDataSource(
+            UUID taskId, String eventType, String payload, short status, UUID token,
+            int attempts, int maxAttempts, String leaseUntil) {
         Connection conn = (Connection) Proxy.newProxyInstance(
                 Connection.class.getClassLoader(),
                 new Class<?>[]{Connection.class},
                 (p, m, a) -> switch (m.getName()) {
                     case "createStatement" -> newStatementProxy();
                     case "prepareStatement" -> newPreparedStatementProxy(
-                            String.valueOf(a[0]), taskId, eventType, payload, status, token, attempts, maxAttempts);
+                            String.valueOf(a[0]), taskId, eventType, payload, status, token,
+                            attempts, maxAttempts, leaseUntil);
                     case "getAutoCommit" -> true;
                     case "isClosed" -> false;
                     case "close", "commit", "rollback", "setAutoCommit" -> null;
@@ -250,7 +365,7 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
 
     private static PreparedStatement newPreparedStatementProxy(
             String sql, UUID taskId, String eventType, String payload,
-            short status, UUID token, int attempts, int maxAttempts) {
+            short status, UUID token, int attempts, int maxAttempts, String leaseUntil) {
         String upper = sql.toUpperCase(Locale.ROOT);
         AtomicBoolean returned = new AtomicBoolean(false);
         return (PreparedStatement) Proxy.newProxyInstance(
@@ -258,7 +373,8 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
                 new Class<?>[]{PreparedStatement.class},
                 (p, m, a) -> switch (m.getName()) {
                     case "executeQuery" -> upper.contains("FOR UPDATE")
-                            ? lockedRowResultSet(taskId, eventType, payload, status, token, attempts, maxAttempts, returned)
+                            ? lockedRowResultSet(taskId, eventType, payload, status, token,
+                                    attempts, maxAttempts, leaseUntil, returned)
                             : emptyResultSet();
                     case "executeUpdate" -> 1;
                     case "close" -> null;
@@ -282,7 +398,7 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
 
     private static ResultSet lockedRowResultSet(
             UUID taskId, String eventType, String payload, short status,
-            UUID token, int attempts, int maxAttempts, AtomicBoolean returned) {
+            UUID token, int attempts, int maxAttempts, String leaseUntil, AtomicBoolean returned) {
         return (ResultSet) Proxy.newProxyInstance(
                 ResultSet.class.getClassLoader(),
                 new Class<?>[]{ResultSet.class},
@@ -297,7 +413,7 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
                     case "getString" -> switch (String.valueOf(a[0])) {
                         case "payload" -> payload;
                         case "scheduled_at", "execute_at" -> PAST_LITERAL;
-                        case "lease_until" -> FUTURE_LITERAL;
+                        case "lease_until" -> leaseUntil;
                         default -> null;
                     };
                     case "getShort" -> status;
