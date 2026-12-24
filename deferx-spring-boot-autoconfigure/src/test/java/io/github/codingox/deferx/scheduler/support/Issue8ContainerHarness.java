@@ -5,6 +5,7 @@ import io.github.codingox.deferx.DeferXListener;
 import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
+import io.github.codingox.deferx.internal.worker.DeferXWorker;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import org.springframework.boot.SpringApplication;
@@ -27,6 +28,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.JdbcDatabaseContainer;
 
@@ -38,13 +40,17 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -116,9 +122,50 @@ public final class Issue8ContainerHarness implements AutoCloseable {
             Dialect dialect,
             GenericContainer<?> redis,
             String prefix) throws SQLException {
-        DriverManagerDataSource dataSource = loadDdl(container, dialect);
+        return startWithRedis(container, dialect, redis, 6379, prefix, false, null, true);
+    }
+
+    public static Issue8ContainerHarness startWithRedisWorker(
+            JdbcDatabaseContainer<?> container,
+            Dialect dialect,
+            GenericContainer<?> redis,
+            String prefix,
+            Duration scanInterval) throws SQLException {
+        return startWithRedisWorker(container, dialect, redis, 6379, prefix, scanInterval);
+    }
+
+    public static Issue8ContainerHarness startWithRedisWorker(
+            JdbcDatabaseContainer<?> container, Dialect dialect, GenericContainer<?> redis,
+            int redisPort, String prefix, Duration scanInterval) throws SQLException {
+        return startWithRedis(container, dialect, redis, redisPort, prefix, true, scanInterval, true);
+    }
+
+    public Issue8ContainerHarness startReplicaWithWorker(GenericContainer<?> redis, String prefix,
+            Duration scanInterval) throws SQLException {
+        return startWithRedis(container, dialect, redis, 6379, prefix, true, scanInterval, false);
+    }
+
+    public static Issue8ContainerHarness startWithRedisIdentity(JdbcDatabaseContainer<?> container,
+            Dialect dialect, GenericContainer<?> redis, String appName, String environment) throws SQLException {
+        return startWithRedis(container, dialect, redis, 6379, "deferx:" + environment + ":" + appName,
+                true, Duration.ofSeconds(30), true, "--spring.application.name=" + appName,
+                "--spring.profiles.active=" + environment);
+    }
+
+    private static Issue8ContainerHarness startWithRedis(
+            JdbcDatabaseContainer<?> container,
+            Dialect dialect,
+            GenericContainer<?> redis,
+            int redisPort,
+            String prefix,
+            boolean workerEnabled,
+            Duration scanInterval,
+            boolean initializeSchema,
+            String... identityArguments) throws SQLException {
+        DriverManagerDataSource dataSource = initializeSchema ? loadDdl(container, dialect)
+                : new DriverManagerDataSource(container.getJdbcUrl(), container.getUsername(), container.getPassword());
         RedisEndpoint.host = redis.getHost();
-        RedisEndpoint.port = redis.getMappedPort(6379);
+        RedisEndpoint.port = redis.getMappedPort(redisPort);
 
         RedisStandaloneConfiguration observerCfg =
                 new RedisStandaloneConfiguration(RedisEndpoint.host, RedisEndpoint.port);
@@ -130,14 +177,23 @@ public final class Issue8ContainerHarness implements AutoCloseable {
         beanDataSource = dataSource;
         SpringApplication app = new SpringApplication(Issue8RedisApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
-        ConfigurableApplicationContext context = app.run(
-                "--deferx.redis.enabled=true",
-                "--deferx.redis.prefix=" + prefix,
-                "--deferx.worker.enabled=false"
-        );
+        List<String> arguments = new ArrayList<>();
+        arguments.add("--deferx.redis.enabled=true");
+        if (identityArguments.length == 0) {
+            arguments.add("--deferx.redis.prefix=" + prefix);
+        } else {
+            Collections.addAll(arguments, identityArguments);
+        }
+        arguments.add("--deferx.worker.enabled=" + workerEnabled);
+        if (scanInterval != null) {
+            arguments.add("--deferx.worker.scan-interval=" + scanInterval);
+        }
+        ConfigurableApplicationContext context = app.run(arguments.toArray(String[]::new));
         DeferXScheduler scheduler = context.getBean(DeferXScheduler.class);
         String queueKey = prefix + ":queue";
-        observer.delete(queueKey);
+        if (!workerEnabled) {
+            observer.delete(queueKey);
+        }
         return new Issue8ContainerHarness(
                 dialect, container, dataSource, context, scheduler, observer, observerFactory, queueKey);
     }
@@ -172,6 +228,18 @@ public final class Issue8ContainerHarness implements AutoCloseable {
 
     public DeferXScheduler scheduler() {
         return scheduler;
+    }
+
+    public DeferXWorker worker() {
+        return context.getBean(DeferXWorker.class);
+    }
+
+    public List<Long> observedOrders() {
+        return List.copyOf(context.getBean(Issue8Listeners.class).received);
+    }
+
+    public TransactionTemplate transactions() {
+        return new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
     }
 
     public void truncateTasks() throws SQLException {
@@ -506,8 +574,11 @@ public final class Issue8ContainerHarness implements AutoCloseable {
     }
 
     public static class Issue8Listeners {
+        private final ConcurrentLinkedQueue<Long> received = new ConcurrentLinkedQueue<>();
+
         @DeferXListener
         public void onTimeout(OrderTimeoutEvent event) {
+            received.add(event.orderId());
         }
     }
 

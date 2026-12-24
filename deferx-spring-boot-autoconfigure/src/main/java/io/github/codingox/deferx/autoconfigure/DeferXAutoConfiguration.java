@@ -183,11 +183,47 @@ public class DeferXAutoConfiguration {
             static class RedisEnabledConfiguration {
 
                 @Bean
-                io.github.codingox.deferx.internal.redis.DeferXRedisIndex deferXRedisIndex(
-                        org.springframework.data.redis.connection.RedisConnectionFactory redisConnectionFactory,
-                        DeferXProperties properties) {
+                io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex deferXRedisIndex(
+                        ListableBeanFactory beans, DeferXProperties properties,
+                        org.springframework.core.env.Environment environment) {
                     return new io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex(
-                            redisConnectionFactory, properties.getRedis().getPrefix());
+                            redisFactory(beans), redisPrefix(properties, environment));
+                }
+
+                @Bean
+                @ConditionalOnProperty(prefix = "deferx.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
+                io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription deferXRedisWakeSubscription(
+                        ListableBeanFactory beans,
+                        io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex index,
+                        io.github.codingox.deferx.internal.worker.DeferXWorker worker) {
+                    return new io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription(
+                            redisFactory(beans), index.wakeChannel(), worker::signalRedisWake);
+                }
+
+                private static org.springframework.data.redis.connection.RedisConnectionFactory redisFactory(
+                        ListableBeanFactory beans) {
+                    var type = org.springframework.data.redis.connection.RedisConnectionFactory.class;
+                    var factory = beans.getBeanProvider(type).getIfUnique();
+                    if (factory == null) {
+                        throw new IllegalStateException("deferx.redis.enabled=true 需要唯一可选的 RedisConnectionFactory；候选："
+                                + java.util.Arrays.toString(beans.getBeanNamesForType(type)));
+                    }
+                    return factory;
+                }
+
+                private static String redisPrefix(DeferXProperties properties,
+                        org.springframework.core.env.Environment environment) {
+                    String explicit = properties.getRedis().getPrefix();
+                    if (explicit != null && !explicit.isBlank()) {
+                        return explicit;
+                    }
+                    String app = environment.getProperty("spring.application.name");
+                    String[] profiles = environment.getActiveProfiles();
+                    if (explicit == null && app != null && app.matches("[A-Za-z0-9._-]+")
+                            && profiles.length == 1 && profiles[0].matches("[A-Za-z0-9._-]+")) {
+                        return "deferx:" + profiles[0] + ":" + app;
+                    }
+                    throw new IllegalStateException("Redis 加速需要有效的 deferx.redis.prefix，或明确的应用名和唯一激活环境");
                 }
             }
         }

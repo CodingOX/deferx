@@ -59,6 +59,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final boolean enabled;
     private final int concurrency;
     private final Duration scanInterval;
+    private final Duration offlineScanInterval;
     private final Duration recoveryInterval;
     private final Duration leaseDuration;
     private final Duration renewInterval;
@@ -74,6 +75,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final DeferXRedisIndex redisIndex;
     private final TransactionTemplate shortTx;
     private final Object monitor = new Object();
+    private long redisWakeVersion;
     private final Object lifecycleLock = new Object();
     private final AtomicInteger fullLoadSkips = new AtomicInteger();
     private final AtomicInteger redisPops = new AtomicInteger();
@@ -81,6 +83,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final AtomicInteger execThreadSeq = new AtomicInteger();
 
     private volatile boolean running;
+    private boolean redisDiscoveryAvailable = true;
     private volatile long nextDbFallbackNanos;
     private Thread loopThread;
     private volatile ThreadPoolExecutor execPool;
@@ -115,6 +118,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         this.enabled = properties.getWorker().isEnabled();
         this.concurrency = properties.getWorker().getConcurrency();
         this.scanInterval = resolveScanInterval(properties, redisIndex);
+        this.offlineScanInterval = resolveScanInterval(properties, null);
         this.recoveryInterval = properties.getWorker().getRecoveryInterval();
         this.leaseDuration = properties.getExecution().getLeaseDuration();
         this.defaultInitialBackoff = properties.getRetry().getInitialBackoff();
@@ -359,6 +363,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     private void scanOnce(ThreadPoolExecutor generation) {
+        long observedWake;
+        synchronized (monitor) {
+            observedWake = redisWakeVersion;
+        }
         int want = Math.min(slots.availablePermits(), INTERNAL_CANDIDATE_LIMIT);
         int reserved = 0;
         for (int i = 0; i < want; i++) {
@@ -393,7 +401,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         if (due.isEmpty()) {
             // 空查归还未用槽后进入扫描等待，不能因此自唤醒空转
-            awaitIdle(scanInterval);
+            awaitIdle(waitForNextHead(), observedWake);
             return;
         }
 
@@ -480,7 +488,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         if (!popped.isEmpty()) {
             return popped;
         }
-        nextDbFallbackNanos = System.nanoTime() + scanInterval.toNanos();
+        nextDbFallbackNanos = System.nanoTime() + currentScanInterval().toNanos();
         dbFallbackScans.incrementAndGet();
         return taskRepository.listDueTaskIds(reserved);
     }
@@ -488,12 +496,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private List<UUID> popFromRedis(int reserved) {
         try {
             List<UUID> popped = redisIndex.popDue(Instant.now().toEpochMilli(), reserved);
+            redisDiscoveryAvailable = true;
             if (!popped.isEmpty()) {
                 redisPops.addAndGet(popped.size());
                 return popped;
             }
         } catch (RuntimeException ex) {
-            log.warn("DeferX Redis 弹出失败，回退 DB 发现", ex);
+            redisDiscoveryFailed(ex);
         }
         return List.of();
     }
@@ -800,6 +809,57 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    private Duration waitForNextHead() {
+        if (redisIndex == null) {
+            return scanInterval;
+        }
+        if (!redisDiscoveryAvailable) {
+            return offlineScanInterval;
+        }
+        long maxWait = Math.min(scanInterval.toMillis(),
+                TimeUnit.NANOSECONDS.toMillis(nextDbFallbackNanos - System.nanoTime()));
+        try {
+            Long head = redisIndex.headEpochMillis();
+            if (head != null) {
+                maxWait = Math.min(maxWait, Math.max(25L, head - System.currentTimeMillis()));
+            }
+        } catch (RuntimeException ex) {
+            redisDiscoveryFailed(ex);
+            maxWait = Math.min(maxWait, offlineScanInterval.toMillis());
+        }
+        return Duration.ofMillis(Math.max(1, maxWait));
+    }
+
+    private Duration currentScanInterval() {
+        return redisDiscoveryAvailable ? scanInterval : offlineScanInterval;
+    }
+
+    private void redisDiscoveryFailed(RuntimeException ex) {
+        if (redisDiscoveryAvailable) {
+            log.warn("DeferX Redis 发现失败，回退 DB: " + ex);
+        }
+        redisDiscoveryAvailable = false;
+    }
+
+    private void awaitIdle(Duration timeout, long observedWake) {
+        synchronized (monitor) {
+            if (running && observedWake == redisWakeVersion) {
+                try {
+                    monitor.wait(Math.max(1L, timeout.toMillis()));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    public void signalRedisWake() {
+        synchronized (monitor) {
+            redisWakeVersion++;
+            monitor.notifyAll();
         }
     }
 
