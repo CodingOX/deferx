@@ -24,7 +24,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * {@code deferx_task} 双库持久化访问层（创建、到期候选、领取、续租、过期恢复与成功回写）。
+ * {@code deferx_task} 双库持久化访问层（创建、到期候选、领取、续租、过期恢复、失败重试与成功回写）。
  *
  * <p>通过 {@link DataSourceUtils} 获取与释放连接，确保自动加入当前 Spring 同数据源本地事务；
  * MySQL 时间列采用 UTC 字面量格式化绑定与读回，彻底规避 1000-01-01 的 Julian/Gregorian 日历偏移
@@ -174,7 +174,7 @@ public final class DeferXTaskRepository {
     // 过期恢复回 PENDING：不改 attempts；token 未变且租约已过期才落盘，避免旧快照覆盖已续租行
     private static final String MYSQL_MARK_EXPIRED_PENDING_SQL = """
             UPDATE deferx_task SET
-                `status` = 0, execute_at = ?,
+                `status` = 0, execute_at = ?, last_error = ?,
                 claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
                 updated_at = ?
             WHERE id = ? AND `status` = 1 AND claim_token = ?
@@ -183,16 +183,17 @@ public final class DeferXTaskRepository {
 
     private static final String POSTGRES_MARK_EXPIRED_PENDING_SQL = """
             UPDATE deferx_task SET
-                status = 0, execute_at = ?,
+                status = 0, execute_at = ?, last_error = ?,
                 claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
                 updated_at = ?
             WHERE id = ? AND status = 1 AND claim_token = ?
               AND lease_until IS NOT NULL AND lease_until <= ?
             """;
 
+    // C2 过期且额度耗尽：写 FAILED + 脱敏 last_error，释放活跃键；要求租约已过期
     private static final String MYSQL_MARK_EXPIRED_FAILED_SQL = """
             UPDATE deferx_task SET
-                `status` = 4, finished_at = ?,
+                `status` = 4, finished_at = ?, last_error = ?, active_key = NULL,
                 claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
                 updated_at = ?
             WHERE id = ? AND `status` = 1 AND claim_token = ?
@@ -201,11 +202,45 @@ public final class DeferXTaskRepository {
 
     private static final String POSTGRES_MARK_EXPIRED_FAILED_SQL = """
             UPDATE deferx_task SET
-                status = 4, finished_at = ?,
+                status = 4, finished_at = ?, last_error = ?, active_key = NULL,
                 claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
                 updated_at = ?
             WHERE id = ? AND status = 1 AND claim_token = ?
               AND lease_until IS NOT NULL AND lease_until <= ?
+            """;
+
+    // C2 普通失败回 PENDING：不改 attempts / active_key；租约是否仍有效由锁后另一次 DB 时间采样裁决
+    private static final String MYSQL_MARK_RETRY_PENDING_SQL = """
+            UPDATE deferx_task SET
+                `status` = 0, execute_at = ?, last_error = ?,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND `status` = 1 AND claim_token = ?
+            """;
+
+    private static final String POSTGRES_MARK_RETRY_PENDING_SQL = """
+            UPDATE deferx_task SET
+                status = 0, execute_at = ?, last_error = ?,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND status = 1 AND claim_token = ?
+            """;
+
+    // C2 监听失败耗尽额度：写 FAILED + 脱敏 last_error，释放活跃键；不要求租约已过期
+    private static final String MYSQL_MARK_TERMINAL_FAILED_SQL = """
+            UPDATE deferx_task SET
+                `status` = 4, finished_at = ?, last_error = ?, active_key = NULL,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND `status` = 1 AND claim_token = ?
+            """;
+
+    private static final String POSTGRES_MARK_TERMINAL_FAILED_SQL = """
+            UPDATE deferx_task SET
+                status = 4, finished_at = ?, last_error = ?, active_key = NULL,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND status = 1 AND claim_token = ?
             """;
 
     private static final String MYSQL_FIND_ACTIVE_BY_ID_SQL = """
@@ -693,14 +728,15 @@ public final class DeferXTaskRepository {
     }
 
     /**
-     * 将锁后已确认过期的 PROCESSING 行带回 PENDING，不改 attempts。
+     * 将锁后已确认过期的 PROCESSING 行带回 PENDING，不改 attempts，写入脱敏 last_error。
      *
-     * <p>WHERE 同时要求 token 未变且 {@code lease_until <= dbNow}，避免旧快照覆盖已续租行。</p>
+     * <p>WHERE 同时要求 token 未变且 {@code lease_until <= dbNow}，避免旧快照覆盖已续租行。
+     * {@code last_error} 须已脱敏并限长；无路由恢复写入 {@code ROUTE:missing}。</p>
      *
      * @return {@code true} 表示更新到 1 行
      */
     public boolean markExpiredRecoveredPending(
-            UUID taskId, UUID claimToken, Instant executeAt, Instant dbNow) {
+            UUID taskId, UUID claimToken, Instant executeAt, String lastError, Instant dbNow) {
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
@@ -708,10 +744,15 @@ public final class DeferXTaskRepository {
                     : POSTGRES_MARK_EXPIRED_PENDING_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 bindInstant(ps, 1, executeAt);
-                bindInstant(ps, 2, dbNow);
-                bindUuid(ps, 3, taskId);
-                bindUuid(ps, 4, claimToken);
-                bindInstant(ps, 5, dbNow);
+                if (lastError == null) {
+                    ps.setNull(2, Types.VARCHAR);
+                } else {
+                    ps.setString(2, lastError);
+                }
+                bindInstant(ps, 3, dbNow);
+                bindUuid(ps, 4, taskId);
+                bindUuid(ps, 5, claimToken);
+                bindInstant(ps, 6, dbNow);
                 return ps.executeUpdate() == 1;
             }
         } catch (SQLException ex) {
@@ -722,11 +763,72 @@ public final class DeferXTaskRepository {
     }
 
     /**
-     * 额度耗尽时将锁后已确认过期的 PROCESSING 行写入 FAILED，不改 attempts。
+     * 在仍持有本轮 token 的 PROCESSING 行上回写 PENDING 重试，不改 attempts，写入脱敏 last_error。
+     *
+     * <p>调用方必须已完成锁后 DB 时间裁决（租约仍有效）。{@code last_error} 须已脱敏并限长。</p>
      *
      * @return {@code true} 表示更新到 1 行
      */
-    public boolean markExpiredFailed(UUID taskId, UUID claimToken, Instant dbNow) {
+    public boolean markRetryPending(
+            UUID taskId, UUID claimToken, Instant executeAt, String lastError, Instant dbNow) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_MARK_RETRY_PENDING_SQL
+                    : POSTGRES_MARK_RETRY_PENDING_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindInstant(ps, 1, executeAt);
+                ps.setString(2, lastError);
+                bindInstant(ps, 3, dbNow);
+                bindUuid(ps, 4, taskId);
+                bindUuid(ps, 5, claimToken);
+                return ps.executeUpdate() == 1;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("失败重试回写 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 监听失败且额度已耗尽时，将仍持有本轮 token 的 PROCESSING 行写入 FAILED。
+     *
+     * <p>不要求租约已过期（区别于 {@link #markExpiredFailed}）。{@code last_error} 须已脱敏并限长。
+     * 不改 attempts。</p>
+     *
+     * @return {@code true} 表示更新到 1 行
+     */
+    public boolean markTerminalFailed(UUID taskId, UUID claimToken, String lastError, Instant dbNow) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_MARK_TERMINAL_FAILED_SQL
+                    : POSTGRES_MARK_TERMINAL_FAILED_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindInstant(ps, 1, dbNow);
+                ps.setString(2, lastError);
+                bindInstant(ps, 3, dbNow);
+                bindUuid(ps, 4, taskId);
+                bindUuid(ps, 5, claimToken);
+                return ps.executeUpdate() == 1;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("最终失败回写 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 额度耗尽时将锁后已确认过期的 PROCESSING 行写入 FAILED。
+     *
+     * <p>释放活跃键并写入脱敏 {@code last_error}；不改 attempts。
+     * 要求租约已过期（区别于 {@link #markTerminalFailed}）。</p>
+     *
+     * @return {@code true} 表示更新到 1 行
+     */
+    public boolean markExpiredFailed(UUID taskId, UUID claimToken, String lastError, Instant dbNow) {
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
@@ -734,10 +836,11 @@ public final class DeferXTaskRepository {
                     : POSTGRES_MARK_EXPIRED_FAILED_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 bindInstant(ps, 1, dbNow);
-                bindInstant(ps, 2, dbNow);
-                bindUuid(ps, 3, taskId);
-                bindUuid(ps, 4, claimToken);
-                bindInstant(ps, 5, dbNow);
+                ps.setString(2, lastError);
+                bindInstant(ps, 3, dbNow);
+                bindUuid(ps, 4, taskId);
+                bindUuid(ps, 5, claimToken);
+                bindInstant(ps, 6, dbNow);
                 return ps.executeUpdate() == 1;
             }
         } catch (SQLException ex) {

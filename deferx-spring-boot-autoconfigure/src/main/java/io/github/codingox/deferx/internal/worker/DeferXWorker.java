@@ -1,6 +1,7 @@
 package io.github.codingox.deferx.internal.worker;
 
 import io.github.codingox.deferx.DeferXContext;
+import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
@@ -42,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 续租线程池宽度与执行槽相同，单个任务的行锁等待不得占满全部续租能力；领取先登记再解码，旧轮次不得覆盖新领取的续租表项。
  * 过期恢复由独立调度驱动，不以空闲执行槽为前提：锁后确认 token 未变且 {@code lease_until <= dbNow}，
  * 不改 attempts，按监听覆盖的封顶指数退避回到 PENDING；额度耗尽则 FAILED。
+ * 监听普通失败在仍持有本轮执行权时按当前监听退避回 PENDING，写入脱敏 last_error，不改 attempts / max_attempts。
  * Redis 模式下仍按 {@code scanInterval} 保留独立 DB 兜底扫描机会，不被持续 Redis 流量饿死。
  * 领取循环绑定 {@code start()} 时捕获的 {@code execPool}：领取前、提交后与循环入口均核验仍是当前池，
  * 失配则还槽并唤醒等待循环，不得把旧世代领取交进 {@code stop} 超时后再 {@code start} 的新池。
@@ -542,6 +544,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         if (metadata == null) {
             log.warn("DeferX 未找到事件类型路由，跳过监听执行: taskId=" + claimed.taskId()
                     + ", eventType=" + claimed.eventType());
+            completeRoutingFailure(claimed);
             return;
         }
         // 先按本轮领取登记，避免解码停顿期间被同任务新领取覆盖后续续租表项
@@ -552,14 +555,17 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 event = eventCodec.decode(claimed.payload(), metadata.eventClass());
             } catch (RuntimeException ex) {
                 log.warn("DeferX 任务载荷解码失败: " + claimed.taskId(), ex);
+                completeDecodeFailure(claimed, metadata, ex);
                 return;
             }
             scheduleNextRenew(claimed);
             // 领取事务已提交。监听不得包在任何 DeferX TransactionTemplate 内，以免占用回写连接。
-            if (!invokeListener(metadata, event, claimed)) {
+            Throwable failure = invokeListener(metadata, event, claimed);
+            if (failure == null) {
+                shortTx.execute(status -> completeSuccessInCurrentTx(claimed));
                 return;
             }
-            shortTx.execute(status -> completeSuccessInCurrentTx(claimed));
+            completeOrdinaryFailure(claimed, metadata, failure);
         } finally {
             inFlight.remove(claimed.taskId(), claimed);
         }
@@ -668,20 +674,25 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     || row.leaseUntil().isAfter(dbNow)) {
                 return RecoveryWrite.NONE;
             }
+            DeferXEventMetadata metadata = eventRegistry.findByTypeName(row.eventType());
+            // 无路由记 ROUTE:missing；有路由宕机恢复记 LEASE:expired，均不进监听。
+            String lastError = metadata == null
+                    ? DeferXLastErrorSanitizer.routeMissing()
+                    : DeferXLastErrorSanitizer.leaseExpired();
             if (row.attempts() >= row.maxAttempts()) {
-                boolean failed = taskRepository.markExpiredFailed(taskId, row.claimToken(), dbNow);
+                boolean failed = taskRepository.markExpiredFailed(
+                        taskId, row.claimToken(), lastError, dbNow);
                 return failed ? RecoveryWrite.failed() : RecoveryWrite.NONE;
             }
             Duration initial = defaultInitialBackoff;
             Duration max = defaultMaxBackoff;
-            DeferXEventMetadata metadata = eventRegistry.findByTypeName(row.eventType());
             if (metadata != null) {
                 initial = metadata.resolvedInitialBackoff();
                 max = metadata.resolvedMaxBackoff();
             }
             Instant executeAt = dbNow.plus(computeBackoff(row.attempts(), initial, max));
             boolean pending = taskRepository.markExpiredRecoveredPending(
-                    taskId, row.claimToken(), executeAt, dbNow);
+                    taskId, row.claimToken(), executeAt, lastError, dbNow);
             return pending ? RecoveryWrite.pending(taskId, executeAt) : RecoveryWrite.NONE;
         });
         if (write == null || !write.written()) {
@@ -721,7 +732,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private boolean invokeListener(DeferXEventMetadata metadata, Object event, ClaimedTask claimed) {
+    private Throwable invokeListener(DeferXEventMetadata metadata, Object event, ClaimedTask claimed) {
         try {
             Method method = metadata.invocableMethod();
             if (metadata.acceptsContext()) {
@@ -733,14 +744,135 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             } else {
                 method.invoke(metadata.listenerBean(), event);
             }
-            return true;
+            return null;
         } catch (InvocationTargetException ex) {
-            // 本切片只覆盖成功路径，监听异常不回写 SUCCESS
-            log.warn("DeferX 监听执行失败: " + claimed.taskId(), ex.getCause());
-            return false;
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            log.warn("DeferX 监听执行失败: " + claimed.taskId(), cause);
+            return cause;
         } catch (IllegalAccessException ex) {
             throw new IllegalStateException("无法调用 DeferX 监听方法: " + metadata.invocableMethod(), ex);
         }
+    }
+
+    /**
+     * 普通可重试失败：仍持有本轮 token 且租约未过期时写回 PENDING，
+     * 按当前监听封顶指数退避后移 execute_at，不改 attempts。
+     */
+    private void completeOrdinaryFailure(
+            ClaimedTask claimed, DeferXEventMetadata metadata, Throwable failure) {
+        String lastError = DeferXLastErrorSanitizer.listenerFailure(failure);
+        if (isNonRetryable(failure) || claimed.attempts() >= claimed.maxAttempts()) {
+            completeTerminalFailure(claimed, lastError);
+            return;
+        }
+        completeRetryPending(
+                claimed,
+                lastError,
+                metadata.resolvedInitialBackoff(),
+                metadata.resolvedMaxBackoff());
+    }
+
+    /**
+     * 有路由但载荷无法解码：不进监听，按当前监听 overlay 退避写 PENDING；额度耗尽则 FAILED。
+     */
+    private void completeDecodeFailure(
+            ClaimedTask claimed, DeferXEventMetadata metadata, Throwable failure) {
+        String lastError = DeferXLastErrorSanitizer.decodeFailure(failure);
+        if (claimed.attempts() >= claimed.maxAttempts()) {
+            completeTerminalFailure(claimed, lastError);
+            return;
+        }
+        completeRetryPending(
+                claimed,
+                lastError,
+                metadata.resolvedInitialBackoff(),
+                metadata.resolvedMaxBackoff());
+    }
+
+    /**
+     * 领取后找不到事件路由：不进监听，按全局退避写 PENDING；额度耗尽则 FAILED。
+     */
+    private void completeRoutingFailure(ClaimedTask claimed) {
+        String lastError = DeferXLastErrorSanitizer.routeMissing();
+        if (claimed.attempts() >= claimed.maxAttempts()) {
+            completeTerminalFailure(claimed, lastError);
+            return;
+        }
+        completeRetryPending(claimed, lastError, defaultInitialBackoff, defaultMaxBackoff);
+    }
+
+    private void completeRetryPending(
+            ClaimedTask claimed, String lastError, Duration initial, Duration max) {
+        RecoveryWrite write = shortTx.execute(status -> {
+            var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
+            if (locked.isEmpty()) {
+                return RecoveryWrite.NONE;
+            }
+            DeferXTaskRepository.LockedTaskRow row = locked.get();
+            Instant dbNow = taskRepository.queryDbNow();
+            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
+                    || !claimed.claimToken().equals(row.claimToken())
+                    || row.leaseUntil() == null
+                    || !row.leaseUntil().isAfter(dbNow)) {
+                log.warn("DeferX 失败重试回写未获执行权: " + claimed.taskId());
+                return RecoveryWrite.NONE;
+            }
+            Instant executeAt = dbNow.plus(computeBackoff(claimed.attempts(), initial, max));
+            boolean pending = taskRepository.markRetryPending(
+                    claimed.taskId(), claimed.claimToken(), executeAt, lastError, dbNow);
+            return pending ? RecoveryWrite.pending(claimed.taskId(), executeAt) : RecoveryWrite.NONE;
+        });
+        if (write == null || !write.written()) {
+            return;
+        }
+        if (write.executeAt() != null && redisIndex != null) {
+            try {
+                redisIndex.enqueue(write.taskId(), write.executeAt().toEpochMilli());
+            } catch (RuntimeException ex) {
+                log.warn("DeferX 失败重试后写入 Redis 索引失败: " + write.taskId(), ex);
+            }
+        }
+        wake();
+    }
+
+    /**
+     * 监听失败且创建时额度已耗尽：仍持有本轮 token 且租约未过期时写 FAILED。
+     */
+    private void completeTerminalFailure(ClaimedTask claimed, String lastError) {
+        Boolean written = shortTx.execute(status -> {
+            var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
+            if (locked.isEmpty()) {
+                return false;
+            }
+            DeferXTaskRepository.LockedTaskRow row = locked.get();
+            Instant dbNow = taskRepository.queryDbNow();
+            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
+                    || !claimed.claimToken().equals(row.claimToken())
+                    || row.leaseUntil() == null
+                    || !row.leaseUntil().isAfter(dbNow)) {
+                log.warn("DeferX 最终失败回写未获执行权: " + claimed.taskId());
+                return false;
+            }
+            return taskRepository.markTerminalFailed(
+                    claimed.taskId(), claimed.claimToken(), lastError, dbNow);
+        });
+        if (!Boolean.TRUE.equals(written)) {
+            log.warn("DeferX 最终失败回写未生效: " + claimed.taskId());
+        }
+    }
+
+    /**
+     * 沿 cause 链识别显式不可重试异常；AOP 代理可能再包一层。
+     */
+    private static boolean isNonRetryable(Throwable failure) {
+        Throwable current = failure;
+        while (current != null) {
+            if (current instanceof NonRetryableDeferXException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     /**

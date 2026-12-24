@@ -223,7 +223,7 @@ class PostgresW02RenewBeforeExpiryOldSnapshotContainerTest {
         Instant dbNowForStaleRecover = awaitOriginalLeaseExpiredWhileCurrentStillValid(
                 taskId, before.leaseUntil(), RENEW_WAIT);
         boolean recovered = taskRepository.markExpiredRecoveredPending(
-                taskId, before.claimToken(), recoverAt, dbNowForStaleRecover);
+                taskId, before.claimToken(), recoverAt, null, dbNowForStaleRecover);
         TaskLeaseRow afterStale;
         try (Connection observer = openIndependentConnection()) {
             afterStale = readTaskLease(observer, taskId);
