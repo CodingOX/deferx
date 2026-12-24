@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: io.github.codingox.deferx.scheduler.MySqlC2UnroutedExpiredRecoveryContainerTest
+-------------------------------------------------------------------------------
+Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 19.95 s -- in io.github.codingox.deferx.scheduler.MySqlC2UnroutedExpiredRecoveryContainerTest

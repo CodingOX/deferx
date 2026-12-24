@@ -1,0 +1,28 @@
+[INFO] Running io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest
+[Postgres-C2Retry 基线元信息] serverVersion=PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit | driver=PostgreSQL JDBC Driver 42.5.4 | image=docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd | repoDigests=[postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd] | platform=linux/arm64 | ddl=docs/sql/deferx-postgresql.sql
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+[C2 无路由过期预置] POSTGRES 01a2a821-cf95-7d0e-b7a6-625733179652 RawTask[status=1, attempts=1, maxAttempts=5, claimToken=275513ac-d458-479d-b3ed-f98328b81fb6, updatedAt=2026-12-24T12:58:37.841Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2019-12-31T16:00:00Z, leaseUntil=2019-12-31T16:00:01Z, executionDeadline=2019-12-31T16:00:02Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+[C2 无路由恢复] POSTGRES 01a2a821-cf95-7d0e-b7a6-625733179652 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:58:48.012Z, executeAt=2026-12-24T12:58:58.012Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2 已切回 60s] POSTGRES 01a2a821-cf95-7d0e-b7a6-625733179652 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:58:48.012Z, executeAt=2026-12-24T12:58:58.012Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+[C2 无路由已领取] POSTGRES 01a2a821-f80e-7aa7-9aa3-a47f55f547d5 RawTask[status=1, attempts=1, maxAttempts=5, claimToken=76a74437-a301-413e-a7c2-9dc1d9ea7d16, updatedAt=2026-12-24T12:58:48.307Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2026-12-24T12:58:48.307Z, leaseUntil=2026-12-24T12:59:18.307Z, executionDeadline=2026-12-24T13:03:48.307Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+[C2 无路由领取] POSTGRES 01a2a821-f80e-7aa7-9aa3-a47f55f547d5 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:58:48.329Z, executeAt=2026-12-24T12:58:58.329Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2 已切回 60s] POSTGRES 01a2a821-f80e-7aa7-9aa3-a47f55f547d5 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:58:48.329Z, executeAt=2026-12-24T12:58:58.329Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[MySQL-C2Retry 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+[C2 无路由过期预置] MYSQL 01a2a822-208a-730e-856d-ec219b2ffee0 RawTask[status=1, attempts=1, maxAttempts=5, claimToken=570ff55c-4cf5-42e5-aa4e-faeb3ffc9871, updatedAt=2026-12-24T12:58:58.558Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2020-01-01T00:00:00Z, leaseUntil=2020-01-01T00:00:01Z, executionDeadline=2020-01-01T00:00:02Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+[C2 无路由恢复] MYSQL 01a2a822-208a-730e-856d-ec219b2ffee0 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:59:08.661Z, executeAt=2026-12-24T12:59:18.661Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2 已切回 60s] MYSQL 01a2a822-208a-730e-856d-ec219b2ffee0 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:59:08.661Z, executeAt=2026-12-24T12:59:18.661Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+[C2 无路由已领取] MYSQL 01a2a822-4865-7f60-9298-b0e61a680660 RawTask[status=1, attempts=1, maxAttempts=5, claimToken=ed7132ed-cb36-4d40-8f1e-c55dc11e5d68, updatedAt=2026-12-24T12:59:08.819Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2026-12-24T12:59:08.819Z, leaseUntil=2026-12-24T12:59:38.819Z, executionDeadline=2026-12-24T13:04:08.819Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+[C2 无路由领取] MYSQL 01a2a822-4865-7f60-9298-b0e61a680660 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:59:08.828Z, executeAt=2026-12-24T12:59:18.828Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2 已切回 60s] MYSQL 01a2a822-4865-7f60-9298-b0e61a680660 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-24T12:59:08.828Z, executeAt=2026-12-24T12:59:18.828Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 33.86 s -- in io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  37.080 s
+[INFO] Finished at: 2026-12-24T20:59:09+08:00

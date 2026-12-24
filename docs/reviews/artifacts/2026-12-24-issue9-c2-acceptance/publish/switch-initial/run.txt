@@ -1,0 +1,3 @@
+JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn -B test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Pcontainer-test -Dtest=C2ReplicaSwitchContainerTest
+2026-12-24T12:44:50Z
+interrupted=tool timeout after 87s; exit unknown; no verdict

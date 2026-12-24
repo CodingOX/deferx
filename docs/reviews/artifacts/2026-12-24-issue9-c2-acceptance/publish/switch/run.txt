@@ -1,0 +1,7 @@
+JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn -B test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Pcontainer-test -Dtest=C2ReplicaSwitchContainerTest
+2026-12-24T12:48:09Z
+exit=0
+2026-12-24T12:49:41Z
+deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/C2ReplicaSwitchContainerTest.java: OK
+deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/scheduler/support/C2RetryContainerHarness.java: OK
+deferx-spring-boot-autoconfigure/src/main/java/io/github/codingox/deferx/internal/worker/DeferXWorker.java: OK

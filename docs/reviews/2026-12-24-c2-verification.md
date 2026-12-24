@@ -4,13 +4,13 @@
 
 ## 结论
 
-MySQL 5.7.44 与 PostgreSQL 15.20 **纯 DB** 切片验证了下列同配置路径，不能单凭本轮证明跨副本改配置后的裁决。后续对照见 [#21 核验记录](2026-12-24-issue21-c2-verification.md)。切片 1～8 均有独立 RED 原件后再改生产代码；切片 9 首次行为跑即为 GREEN（见下「切片 9 无独立 RED」）。
+MySQL 5.7.44 与 PostgreSQL 15.20 **纯 DB** 切片验证了下列同配置路径，不能单凭本轮证明跨副本改配置后的裁决。后续对照见 [#21 核验记录](2026-12-24-issue21-c2-verification.md)。切片 1～8 都有行为 RED 记录；切片 8 的 PostgreSQL RED 仅有 Surefire TXT，缺当轮 JUnit XML，不能算完整归档。切片 9 首次行为跑即为 GREEN（见下「切片 9 无独立 RED」）。
 
 1. 普通失败按当前监听 `initialBackoff=20s` 回写 `PENDING`，退避到期后第二次领取成功；`executionId` 稳定、`claim_token` 每轮更换；终态 `SUCCESS` 释放活跃键，按任务 ID 调用 `find(taskId)` 查不到活跃快照，未按事件类型和业务标识查询。
 2. 切片 2、3 在原租约有效期内因额度耗尽或显式不可重试写 `FAILED`；切片 8 从已过期的 `PROCESSING` 行恢复，创建上限为 1，过期后才写 `FAILED`。三者均有 `last_error`、释放活跃键、不追加额度；并未遍历所有脱敏与截断边界。
 3. 无路由 / 坏数据解码失败不进入监听：领取失败与过期恢复分别走全局 10s 或当前监听 20s 退避，并写入原因（`ROUTE:missing` / `DECODE:IllegalStateException` / `LEASE:expired`）。
 
-独立评审未做；HEAD SHA 未冻结。
+原切片记录写作时尚未独立评审或冻结。后续见 [#20 六项复评](2026-12-24-issue20-c2-rereview.md) 和 [#9 双库配置补证与历史例外](2026-12-24-issue9-c2-acceptance.md)。
 
 ## 切片证据（JDK 17.0.15）
 

@@ -1,0 +1,6 @@
+[INFO] Running io.github.codingox.deferx.internal.worker.DeferXWorkerUnitTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.131 s -- in io.github.codingox.deferx.internal.worker.DeferXWorkerUnitTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  2.912 s
+[INFO] Finished at: 2026-12-24T21:05:35+08:00
