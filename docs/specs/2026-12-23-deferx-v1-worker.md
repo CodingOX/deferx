@@ -1,6 +1,6 @@
 # DeferX V1 · Worker 实施与验收规格
 
-日期：2026-12-23。范围：将已确认的 [ADR-0012](../adr/0012-worker-capacity-lease-and-shutdown.md) 变成可逐片实现、可在真实数据库上验收的契约。状态：**规则已确认；[首轮参数基线](../reviews/2026-12-23-v1-configuration.md)已确认。W-01 主表（到期可执行 + 满载不预领，含 `@Transactional` 代理事务隔离、Redis 持续流量下独立 DB 兜底、缺依赖启动失败及参数校验）已在 MySQL 5.7.44 / PostgreSQL 15.20 的纯 DB 与 Redis 6.2.24 路径实测（8 类 10 例全绿 + 56 个 L1 单测全绿），核验见 [W-01 核验记录](../reviews/2026-12-23-w01-verification.md)。W-02（跨租约续租拒绝、过期恢复不改 attempts、旧快照不得覆盖已续租行）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-02 核验记录](../reviews/2026-12-24-w02-verification.md)。W-03（关停跨越领取提交：迟到提交消耗次数、不交接监听、租约到期后另一副本恢复再领）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-03 核验记录](../reviews/2026-12-24-w03-verification.md)。R-01～R-04 仍未实现。** [V1 需求与技术设计](../reviews/2026-12-23-v1-scope-alignment.md)已收口，按 [ADR-0018](../adr/0018-event-key-and-retry-evolution.md) 补齐跨版本契约。
+日期：2026-12-23。范围：将已确认的 [ADR-0012](../adr/0012-worker-capacity-lease-and-shutdown.md) 变成可逐片实现、可在真实数据库上验收的契约。状态：**规则已确认；[首轮参数基线](../reviews/2026-12-23-v1-configuration.md)已确认。W-01 主表（到期可执行 + 满载不预领，含 `@Transactional` 代理事务隔离、Redis 持续流量下独立 DB 兜底、缺依赖启动失败及参数校验）已在 MySQL 5.7.44 / PostgreSQL 15.20 的纯 DB 与 Redis 6.2.24 路径实测（8 类 10 例全绿 + 56 个 L1 单测全绿），核验见 [W-01 核验记录](../reviews/2026-12-23-w01-verification.md)。W-02（跨租约续租拒绝、过期恢复不改 attempts、旧快照不得覆盖已续租行）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-02 核验记录](../reviews/2026-12-24-w02-verification.md)。W-03（关停跨越领取提交：迟到提交消耗次数、不交接监听、租约到期后另一副本恢复再领）已在 MySQL 5.7.44 / PostgreSQL 15.20 纯 DB 实测，核验见 [W-03 核验记录](../reviews/2026-12-24-w03-verification.md)。R-01～R-04（`#15`）已在 MySQL 5.7.44 / PostgreSQL 15.20 的纯 DB 与 Redis 6.2.24 路径实测（回归锁，生产代码未改），核验见 [R-01～R-04 核验记录](../reviews/2026-12-24-w01-r01-r04-verification.md)。** [V1 需求与技术设计](../reviews/2026-12-23-v1-scope-alignment.md)已收口，按 [ADR-0018](../adr/0018-event-key-and-retry-evolution.md) 补齐跨版本契约。
 
 ## 1. 交付边界
 
@@ -35,7 +35,7 @@
 
 ### W-01 补充验收：逐条交接、即时补位与连续消费
 
-**延期，未执行；不替代上表双实例满载用例。** MySQL、PostgreSQL 各跑纯 DB 和真实 Redis 加速两种路径。每案只放行一个 Worker，通过公开 API 预置互不去重、已到期的首次任务。启动前确认全部已提交；Redis 组核对成员齐全，须有实际 Lua 弹出证据，不能把 DB 兜底当成 Redis 路径通过。用栅栏和有界事件等待控制时序，不凭固定 sleep 判定。
+**已实测（回归锁，生产代码未改）；不替代上表双实例满载用例。** 核验见 [R-01～R-04 核验记录](../reviews/2026-12-24-w01-r01-r04-verification.md)。 MySQL、PostgreSQL 各跑纯 DB 和真实 Redis 加速两种路径。每案只放行一个 Worker，通过公开 API 预置互不去重、已到期的首次任务。启动前确认全部已提交；Redis 组核对成员齐全，须有实际 Lua 弹出证据，不能把 DB 兜底当成 Redis 路径通过。用栅栏和有界事件等待控制时序，不凭固定 sleep 判定。
 
 **R-01｜逐条交接（独立对照）。** 并发 4，确保同批取得至少两个候选。在第一条领取事务确认提交后，保持同批第二条在发起 DB 领取前被栅栏挡住。此时要求第一条已交接且能进入监听，监听入口暂不放行。独立连接应看到第一条 `PROCESSING`、第二条 `PENDING` 且 `attempts=0`。再释放第二条并完成收尾。保留任务 ID 和事件次序：第一条提交确认 → 交接 → 监听进入 → 解除第二条栅栏 → 第二条发起领取。若必须领完整批才能交接则失败；未命中同批阻塞窗口不能算通过。此顺序只用于受控对照，不要求正常并发时监听按领取顺序启动。
 
@@ -103,4 +103,4 @@
 | `docker.io/library/redis:6.2` | 包含 linux/arm64/v8 与 linux/amd64 | `sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231` |
 
 - MySQL 先试在当前 Docker 的 `linux/amd64` 兼容运行；若无法可靠启动则标 BLOCKED，换 AMD64 测试环境，不降验收版本。模拟器可用于功能验证，不用于原生容量或时延结论。PG 和 Redis 可优先用 ARM64。
-- 执行授权仅需覆盖本轮新建的专用临时容器、随机端口、测试账户、空库 DDL/fixture 和回收本轮资源。不连接已有容器数据库，不复用业务数据卷，不读或写 DEV/生产库，不修改宿主配置，不推送镜像。**W-01 主表、W-02 纯 DB 三切片与 W-03 纯 DB 切片 1 已在隔离临时容器加载权威 DDL 并跑过 RED/GREEN；R-01～R-04 仍未运行。**
+- 执行授权仅需覆盖本轮新建的专用临时容器、随机端口、测试账户、空库 DDL/fixture 和回收本轮资源。不连接已有容器数据库，不复用业务数据卷，不读或写 DEV/生产库，不修改宿主配置，不推送镜像。**W-01 主表、W-02 纯 DB 三切片、W-03 纯 DB 切片 1 与 R-01～R-04（纯 DB + Redis）已在隔离临时容器加载权威 DDL 并跑过 GREEN（R-01～R-04 无独立 RED）。**

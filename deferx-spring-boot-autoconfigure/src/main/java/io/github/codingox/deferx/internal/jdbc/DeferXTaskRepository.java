@@ -24,7 +24,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * {@code deferx_task} 双库持久化访问层（创建、到期候选、领取、续租、过期恢复、失败重试与成功回写）。
+ * {@code deferx_task} 双库持久化访问层（创建、到期候选、领取、续租、过期恢复、失败重试与成功回写、终态回写与清理）。
  *
  * <p>通过 {@link DataSourceUtils} 获取与释放连接，确保自动加入当前 Spring 同数据源本地事务；
  * MySQL 时间列采用 UTC 字面量格式化绑定与读回，彻底规避 1000-01-01 的 Julian/Gregorian 日历偏移
@@ -97,7 +97,7 @@ public final class DeferXTaskRepository {
             """;
 
     private static final String MYSQL_LOCK_BY_ID_SQL = """
-            SELECT id, event_type, payload, `status`, attempts, max_attempts, claim_token,
+            SELECT id, event_type, payload, business_key, `status`, attempts, max_attempts, claim_token,
                    DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at,
                    DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until,
                    DATE_FORMAT(execution_deadline, '%Y-%m-%dT%H:%i:%s.%f') AS execution_deadline
@@ -107,7 +107,7 @@ public final class DeferXTaskRepository {
             """;
 
     private static final String POSTGRES_LOCK_BY_ID_SQL = """
-            SELECT id, event_type, payload, status, attempts, max_attempts, claim_token,
+            SELECT id, event_type, payload, business_key, status, attempts, max_attempts, claim_token,
                    execute_at, lease_until, execution_deadline
             FROM deferx_task
             WHERE id = ?
@@ -241,6 +241,20 @@ public final class DeferXTaskRepository {
                 claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
                 updated_at = ?
             WHERE id = ? AND status = 1 AND claim_token = ?
+            """;
+
+    private static final String MYSQL_LIST_FINISHED_SQL = """
+            SELECT id FROM deferx_task
+            WHERE `status` = ? AND finished_at IS NOT NULL AND finished_at < ?
+            ORDER BY finished_at, id
+            LIMIT ?
+            """;
+
+    private static final String POSTGRES_LIST_FINISHED_SQL = """
+            SELECT id FROM deferx_task
+            WHERE status = ? AND finished_at IS NOT NULL AND finished_at < ?
+            ORDER BY finished_at, id
+            LIMIT ?
             """;
 
     private static final String MYSQL_FIND_ACTIVE_BY_ID_SQL = """
@@ -850,6 +864,82 @@ public final class DeferXTaskRepository {
         }
     }
 
+    /**
+     * 非锁定列出指定终态且 {@code finished_at < cutoff} 的任务 ID，供清理分批删除。
+     *
+     * <p>等于 cutoff 的行不会入选；活跃行 {@code finished_at} 为空，比较结果为未知，不会命中。</p>
+     */
+    public List<UUID> listFinishedIds(short status, Instant cutoff, int limit) {
+        if (limit <= 0) {
+            return List.of();
+        }
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_LIST_FINISHED_SQL
+                    : POSTGRES_LIST_FINISHED_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setShort(1, status);
+                bindInstant(ps, 2, cutoff);
+                ps.setInt(3, limit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<UUID> ids = new ArrayList<>();
+                    while (rs.next()) {
+                        ids.add(readUuid(rs, 1));
+                    }
+                    return ids;
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("查询过期终态任务失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 删除复核：仅当仍是同一终态且 {@code finished_at < cutoff} 才删除，并发下可影响 0 行。
+     */
+    public int deleteFinished(List<UUID> ids, short status, Instant cutoff) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = buildDeleteFinishedSql(ids.size());
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int index = 1;
+                for (UUID id : ids) {
+                    bindUuid(ps, index++, id);
+                }
+                ps.setShort(index++, status);
+                bindInstant(ps, index, cutoff);
+                return ps.executeUpdate();
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("删除过期终态任务失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    private String buildDeleteFinishedSql(int idCount) {
+        StringBuilder sql = new StringBuilder(96 + idCount * 2);
+        sql.append("DELETE FROM deferx_task WHERE id IN (");
+        for (int i = 0; i < idCount; i++) {
+            if (i > 0) {
+                sql.append(',');
+            }
+            sql.append('?');
+        }
+        if (dialect == DeferXDatabaseDialect.MYSQL) {
+            sql.append(") AND `status` = ? AND finished_at IS NOT NULL AND finished_at < ?");
+        } else {
+            sql.append(") AND status = ? AND finished_at IS NOT NULL AND finished_at < ?");
+        }
+        return sql.toString();
+    }
+
     private static boolean insertMySql(
             Connection conn,
             UUID taskId,
@@ -1039,6 +1129,7 @@ public final class DeferXTaskRepository {
                 readUuid(rs, "id"),
                 eventType,
                 rs.getString("payload"),
+                rs.getString("business_key"),
                 rs.getShort("status"),
                 readInstant(rs, "execute_at"),
                 rs.getInt("attempts"),
@@ -1068,6 +1159,7 @@ public final class DeferXTaskRepository {
             UUID id,
             String eventType,
             String payload,
+            String businessKey,
             short status,
             Instant executeAt,
             int attempts,

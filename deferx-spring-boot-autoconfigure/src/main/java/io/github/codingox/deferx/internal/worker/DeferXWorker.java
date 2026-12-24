@@ -533,6 +533,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     claimToken,
                     row.eventType(),
                     row.payload(),
+                    row.businessKey(),
                     newAttempts,
                     row.maxAttempts()
             );
@@ -552,7 +553,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         try {
             Object event;
             try {
-                event = eventCodec.decode(claimed.payload(), metadata.eventClass());
+                event = eventCodec.decode(
+                        claimed.payload(),
+                        metadata.eventClass(),
+                        metadata.keyDescriptor(),
+                        claimed.businessKey());
             } catch (RuntimeException ex) {
                 log.warn("DeferX 任务载荷解码失败: " + claimed.taskId(), ex);
                 completeDecodeFailure(claimed, metadata, ex);
@@ -955,6 +960,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             UUID claimToken,
             String eventType,
             String payload,
+            String businessKey,
             int attempts,
             int maxAttempts
     ) {
