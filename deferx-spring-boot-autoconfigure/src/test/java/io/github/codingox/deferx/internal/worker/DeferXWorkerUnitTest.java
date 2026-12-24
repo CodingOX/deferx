@@ -1724,7 +1724,7 @@ class DeferXWorkerUnitTest {
                         yield switch (col) {
                             case "payload" -> row.payload();
                             case "business_key" -> row.businessKey();
-                            case "execute_at" -> row.executeAt();
+                            case "scheduled_at", "execute_at" -> row.executeAt();
                             case "lease_until" -> row.leaseUntil();
                             default -> null;
                         };
