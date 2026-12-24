@@ -49,11 +49,17 @@ public final class LuaDeferXRedisIndex implements DeferXRedisIndex {
             return members
             """;
 
+    private static final String REMOVE_LUA = """
+            redis.call('ZREM', KEYS[1], ARGV[1])
+            return 1
+            """;
+
     private final StringRedisTemplate template;
     private final String queueKey;
     private final String wakeChannel;
     private final DefaultRedisScript<Long> enqueueScript;
     private final DefaultRedisScript<List> popScript;
+    private final DefaultRedisScript<Long> removeScript;
 
     public LuaDeferXRedisIndex(RedisConnectionFactory factory, String prefix) {
         if (prefix == null || prefix.isBlank()) {
@@ -75,6 +81,11 @@ public final class LuaDeferXRedisIndex implements DeferXRedisIndex {
         pop.setScriptText(POP_LUA);
         pop.setResultType(List.class);
         this.popScript = pop;
+
+        DefaultRedisScript<Long> remove = new DefaultRedisScript<>();
+        remove.setScriptText(REMOVE_LUA);
+        remove.setResultType(Long.class);
+        this.removeScript = remove;
     }
 
     @Override
@@ -107,6 +118,11 @@ public final class LuaDeferXRedisIndex implements DeferXRedisIndex {
             ids.add(UUID.fromString(asString(member)));
         }
         return ids;
+    }
+
+    @Override
+    public void remove(UUID taskId) {
+        template.execute(removeScript, List.of(queueKey), taskId.toString());
     }
 
     private static String asString(Object raw) {

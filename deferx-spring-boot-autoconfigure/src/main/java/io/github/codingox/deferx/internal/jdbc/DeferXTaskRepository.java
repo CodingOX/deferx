@@ -1,5 +1,7 @@
 package io.github.codingox.deferx.internal.jdbc;
 
+import io.github.codingox.deferx.ActiveTaskStatus;
+import io.github.codingox.deferx.DeferXSnapshot;
 import org.springframework.jdbc.datasource.DataSourceUtils;
 
 import javax.sql.DataSource;
@@ -206,6 +208,100 @@ public final class DeferXTaskRepository {
               AND lease_until IS NOT NULL AND lease_until <= ?
             """;
 
+    private static final String MYSQL_FIND_ACTIVE_BY_ID_SQL = """
+            SELECT id, `status`, attempts, max_attempts, remark,
+                   DATE_FORMAT(scheduled_at, '%Y-%m-%dT%H:%i:%s.%f') AS scheduled_at,
+                   DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at
+            FROM deferx_task
+            WHERE id = ? AND `status` IN (0, 1)
+            """;
+
+    private static final String POSTGRES_FIND_ACTIVE_BY_ID_SQL = """
+            SELECT id, status, attempts, max_attempts, remark, scheduled_at, execute_at
+            FROM deferx_task
+            WHERE id = ? AND status IN (0, 1)
+            """;
+
+    private static final String MYSQL_FIND_ACTIVE_BY_KEY_SQL = """
+            SELECT id, `status`, attempts, max_attempts, remark,
+                   DATE_FORMAT(scheduled_at, '%Y-%m-%dT%H:%i:%s.%f') AS scheduled_at,
+                   DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at
+            FROM deferx_task
+            WHERE event_type = ? AND active_key = ? AND `status` IN (0, 1)
+            """;
+
+    private static final String POSTGRES_FIND_ACTIVE_BY_KEY_SQL = """
+            SELECT id, status, attempts, max_attempts, remark, scheduled_at, execute_at
+            FROM deferx_task
+            WHERE event_type = ? AND active_key = ? AND status IN (0, 1)
+            """;
+
+    private static final String MYSQL_FIND_ACTIVE_ID_BY_KEY_SQL = """
+            SELECT id FROM deferx_task
+            WHERE event_type = ? AND active_key = ? AND `status` IN (0, 1)
+            """;
+
+    private static final String POSTGRES_FIND_ACTIVE_ID_BY_KEY_SQL = """
+            SELECT id FROM deferx_task
+            WHERE event_type = ? AND active_key = ? AND status IN (0, 1)
+            """;
+
+    private static final String MYSQL_LOCK_MUTATION_BY_ID_SQL = """
+            SELECT id, `status`, attempts,
+                   DATE_FORMAT(scheduled_at, '%Y-%m-%dT%H:%i:%s.%f') AS scheduled_at,
+                   DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at
+            FROM deferx_task
+            WHERE id = ?
+            FOR UPDATE
+            """;
+
+    private static final String POSTGRES_LOCK_MUTATION_BY_ID_SQL = """
+            SELECT id, status, attempts, scheduled_at, execute_at
+            FROM deferx_task
+            WHERE id = ?
+            FOR UPDATE
+            """;
+
+    private static final String MYSQL_CANCEL_PENDING_SQL = """
+            UPDATE deferx_task SET
+                `status` = 3, finished_at = ?, active_key = NULL,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND `status` = 0
+            """;
+
+    private static final String POSTGRES_CANCEL_PENDING_SQL = """
+            UPDATE deferx_task SET
+                status = 3, finished_at = ?, active_key = NULL,
+                claim_token = NULL, claimed_at = NULL, lease_until = NULL, execution_deadline = NULL,
+                updated_at = ?
+            WHERE id = ? AND status = 0
+            """;
+
+    private static final String MYSQL_RESCHEDULE_FIRST_WAIT_SQL = """
+            UPDATE deferx_task SET
+                scheduled_at = ?, execute_at = ?, updated_at = ?
+            WHERE id = ? AND `status` = 0
+            """;
+
+    private static final String POSTGRES_RESCHEDULE_FIRST_WAIT_SQL = """
+            UPDATE deferx_task SET
+                scheduled_at = ?, execute_at = ?, updated_at = ?
+            WHERE id = ? AND status = 0
+            """;
+
+    private static final String MYSQL_RESCHEDULE_BACKOFF_SQL = """
+            UPDATE deferx_task SET
+                execute_at = ?, updated_at = ?
+            WHERE id = ? AND `status` = 0
+            """;
+
+    private static final String POSTGRES_RESCHEDULE_BACKOFF_SQL = """
+            UPDATE deferx_task SET
+                execute_at = ?, updated_at = ?
+            WHERE id = ? AND status = 0
+            """;
+
     private final DataSource dataSource;
     private final DeferXDatabaseDialect dialect;
 
@@ -278,6 +374,157 @@ public final class DeferXTaskRepository {
             }
         } catch (SQLException ex) {
             throw new IllegalStateException("写入 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 按任务 ID 查询活跃快照（仅 PENDING / PROCESSING）。
+     */
+    public Optional<DeferXSnapshot> findActiveSnapshotById(UUID taskId) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_FIND_ACTIVE_BY_ID_SQL : POSTGRES_FIND_ACTIVE_BY_ID_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindUuid(ps, 1, taskId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(readActiveSnapshot(rs));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("查询活跃任务快照失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 按事件类型与活跃键查询当前活跃快照（仅 PENDING / PROCESSING）。
+     */
+    public Optional<DeferXSnapshot> findActiveSnapshotByActiveKey(String eventTypeName, byte[] activeKey) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_FIND_ACTIVE_BY_KEY_SQL : POSTGRES_FIND_ACTIVE_BY_KEY_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setBytes(1, eventTypeName.getBytes(StandardCharsets.UTF_8));
+                ps.setBytes(2, activeKey);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(readActiveSnapshot(rs));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("按业务标识查询活跃任务快照失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 按事件类型与活跃键定位当前活跃任务 ID（PENDING / PROCESSING），不锁定。
+     */
+    public Optional<UUID> findActiveIdByActiveKey(String eventTypeName, byte[] activeKey) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_FIND_ACTIVE_ID_BY_KEY_SQL : POSTGRES_FIND_ACTIVE_ID_BY_KEY_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setBytes(1, eventTypeName.getBytes(StandardCharsets.UTF_8));
+                ps.setBytes(2, activeKey);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(readUuid(rs, 1));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("按业务标识定位活跃任务失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 按主键锁定任务行，供改期/取消在条件更新前读取当前状态。
+     */
+    public Optional<MutationRow> lockMutationRowById(UUID taskId) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_LOCK_MUTATION_BY_ID_SQL : POSTGRES_LOCK_MUTATION_BY_ID_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindUuid(ps, 1, taskId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(readMutationRow(rs));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("锁定 deferx_task 变更行失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 将仍为 PENDING 的指定任务取消为终态，释放 active_key 并写入 finished_at。
+     */
+    public boolean cancelPendingById(UUID taskId, Instant dbNow) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_CANCEL_PENDING_SQL : POSTGRES_CANCEL_PENDING_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                bindInstant(ps, 1, dbNow);
+                bindInstant(ps, 2, dbNow);
+                bindUuid(ps, 3, taskId);
+                return ps.executeUpdate() == 1;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("取消 deferx_task 失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
+     * 将仍为 PENDING 的任务改期。首次等待同步写 {@code scheduled_at} 与 {@code execute_at}；
+     * 退避等待只改 {@code execute_at}。
+     */
+    public boolean reschedulePendingById(UUID taskId, Instant alignedAt, boolean firstWait, Instant dbNow) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql;
+            if (firstWait) {
+                sql = dialect == DeferXDatabaseDialect.MYSQL
+                        ? MYSQL_RESCHEDULE_FIRST_WAIT_SQL : POSTGRES_RESCHEDULE_FIRST_WAIT_SQL;
+            } else {
+                sql = dialect == DeferXDatabaseDialect.MYSQL
+                        ? MYSQL_RESCHEDULE_BACKOFF_SQL : POSTGRES_RESCHEDULE_BACKOFF_SQL;
+            }
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                int idx = 1;
+                if (firstWait) {
+                    bindInstant(ps, idx++, alignedAt);
+                }
+                bindInstant(ps, idx++, alignedAt);
+                bindInstant(ps, idx++, dbNow);
+                bindUuid(ps, idx, taskId);
+                return ps.executeUpdate() == 1;
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("改期 deferx_task 失败: " + ex.getMessage(), ex);
         } finally {
             DataSourceUtils.releaseConnection(conn, dataSource);
         }
@@ -654,6 +901,34 @@ public final class DeferXTaskRepository {
         return value == null ? null : value.toInstant();
     }
 
+    private MutationRow readMutationRow(ResultSet rs) throws SQLException {
+        return new MutationRow(
+                readUuid(rs, "id"),
+                rs.getShort("status"),
+                readInstant(rs, "scheduled_at"),
+                readInstant(rs, "execute_at"),
+                rs.getInt("attempts")
+        );
+    }
+
+    private DeferXSnapshot readActiveSnapshot(ResultSet rs) throws SQLException {
+        short status = rs.getShort("status");
+        ActiveTaskStatus activeStatus = switch (status) {
+            case STATUS_PENDING -> ActiveTaskStatus.PENDING;
+            case STATUS_PROCESSING -> ActiveTaskStatus.PROCESSING;
+            default -> throw new IllegalStateException("活跃快照查询返回了非活跃状态: " + status);
+        };
+        return new DeferXSnapshot(
+                readUuid(rs, "id"),
+                activeStatus,
+                readInstant(rs, "scheduled_at"),
+                readInstant(rs, "execute_at"),
+                rs.getInt("attempts"),
+                rs.getInt("max_attempts"),
+                Optional.ofNullable(rs.getString("remark"))
+        );
+    }
+
     private LockedTaskRow readLockedRow(ResultSet rs) throws SQLException {
         byte[] eventTypeBytes = rs.getBytes("event_type");
         String eventType = eventTypeBytes == null ? null : new String(eventTypeBytes, StandardCharsets.UTF_8);
@@ -674,6 +949,18 @@ public final class DeferXTaskRepository {
     /**
      * 领取/回写短事务中锁定后的任务行。
      */
+    /**
+     * 改期/取消短事务中锁定后的任务行。
+     */
+    public record MutationRow(
+            UUID id,
+            short status,
+            Instant scheduledAt,
+            Instant executeAt,
+            int attempts
+    ) {
+    }
+
     public record LockedTaskRow(
             UUID id,
             String eventType,

@@ -108,6 +108,10 @@ class DeferXWorkerUnitTest {
             public List<UUID> popDue(long cutoffEpochMillis, int batch) {
                 return List.of(redisCandidate);
             }
+
+            @Override
+            public void remove(UUID taskId) {
+            }
         };
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));

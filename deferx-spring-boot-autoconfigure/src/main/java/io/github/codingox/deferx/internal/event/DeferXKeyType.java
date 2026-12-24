@@ -37,6 +37,13 @@ public enum DeferXKeyType {
      * 按声明类型严格校验运行时 key 对象类型（禁止 Integer/String 混用代替 Long 等隐式转换）。
      */
     public void verifyRuntimeValueType(Object value) {
+        verifyRuntimeValueType(value, null);
+    }
+
+    /**
+     * 带事件类型名称的运行时校验，失败消息必须含 eventType、expected、actual。
+     */
+    public void verifyRuntimeValueType(Object value, String eventType) {
         boolean match = switch (this) {
             case STRING -> value instanceof String;
             case INT -> value instanceof Integer;
@@ -44,8 +51,11 @@ public enum DeferXKeyType {
             case UUID -> value instanceof UUID;
         };
         if (!match) {
+            String eventPart = eventType == null ? "" : "eventType=" + eventType + ", ";
             throw new IllegalArgumentException(
-                    "业务标识类型不匹配: 预期 " + this + "，实际为 " + value.getClass().getName()
+                    "业务标识类型不匹配: " + eventPart
+                            + "expected=" + this
+                            + ", actual=" + value.getClass().getName()
             );
         }
     }

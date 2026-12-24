@@ -22,4 +22,9 @@ public interface DeferXRedisIndex {
      * 短 Lua：{@code ZRANGEBYSCORE} 非空才 {@code ZREM}，返回已移除的成员。
      */
     List<UUID> popDue(long cutoffEpochMillis, int batch);
+
+    /**
+     * 成功取消后从 ZSET 移除成员；不发布唤醒。
+     */
+    void remove(UUID taskId);
 }
