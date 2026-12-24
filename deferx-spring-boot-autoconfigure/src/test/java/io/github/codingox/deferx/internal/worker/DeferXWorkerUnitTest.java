@@ -9,10 +9,17 @@ import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 import javax.sql.DataSource;
+import java.io.IOException;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
@@ -25,7 +32,9 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -164,6 +173,166 @@ class DeferXWorkerUnitTest {
                 .isTrue();
     }
 
+    @Test
+    void shouldKeepNewerClaimInFlightWhenOlderDecodeFinishesLate() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        UUID tokenA = UUID.randomUUID();
+        UUID tokenB = UUID.randomUUID();
+        CountDownLatch hold = new CountDownLatch(1);
+        CountDownLatch aListenerEntered = new CountDownLatch(1);
+        CountDownLatch bListenerEntered = new CountDownLatch(1);
+        BlockingDeserializer.entered = new CountDownLatch(1);
+        BlockingDeserializer.release = new CountDownLatch(1);
+
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payloadA = codec.encode(new BlockedEvent("a"), null);
+        String payloadB = codec.encode(new TestEvent("b"), null);
+        DataSource ds = newStubMySqlDataSource(List::of, () -> null, () -> true);
+
+        HoldListener blockedListener = new HoldListener(aListenerEntered, hold);
+        HoldListener fastListener = new HoldListener(bListenerEntered, hold);
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_BLOCKED", BlockedEvent.class, null, blockedListener, "blockedListener",
+                HoldListener.class.getMethod("onBlocked", BlockedEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, fastListener, "fastListener",
+                HoldListener.class.getMethod("onTest", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+
+        DeferXProperties props = newProperties(2, Duration.ofSeconds(1), Duration.ofSeconds(2));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+
+        Class<?> claimedType = claimedTaskType();
+        Method executeClaimed = DeferXWorker.class.getDeclaredMethod("executeClaimed", claimedType);
+        executeClaimed.setAccessible(true);
+        Object claimedA = newClaimedTask(claimedType, taskId, tokenA, "TEST_BLOCKED", payloadA);
+        Object claimedB = newClaimedTask(claimedType, taskId, tokenB, "TEST_UNIT", payloadB);
+
+        Thread threadA = new Thread(() -> {
+            try {
+                executeClaimed.invoke(worker, claimedA);
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        }, "w02-old-claim");
+        Thread threadB = new Thread(() -> {
+            try {
+                executeClaimed.invoke(worker, claimedB);
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        }, "w02-new-claim");
+        threadA.setDaemon(true);
+        threadB.setDaemon(true);
+        threadA.start();
+
+        assertThat(BlockingDeserializer.entered.await(3, TimeUnit.SECONDS))
+                .as("旧领取必须停在解码")
+                .isTrue();
+        threadB.start();
+        assertThat(bListenerEntered.await(3, TimeUnit.SECONDS))
+                .as("新领取必须完成解码并进入监听")
+                .isTrue();
+        assertThat(inFlightClaimToken(worker, taskId))
+                .as("新领取登记后，续租表必须是新 token")
+                .isEqualTo(tokenB);
+
+        BlockingDeserializer.release.countDown();
+        assertThat(aListenerEntered.await(3, TimeUnit.SECONDS))
+                .as("旧领取解码结束后进入监听")
+                .isTrue();
+        assertThat(inFlightClaimToken(worker, taskId))
+                .as("旧领取迟到登记不得覆盖新领取的续租表项")
+                .isEqualTo(tokenB);
+
+        hold.countDown();
+        threadA.join(TimeUnit.SECONDS.toMillis(2));
+        threadB.join(TimeUnit.SECONDS.toMillis(2));
+    }
+
+    @Test
+    void shouldRenewUnblockedTaskWhileSiblingRenewWaitsOnRowLock() throws Exception {
+        UUID taskA = UUID.randomUUID();
+        UUID taskB = UUID.randomUUID();
+        CountDownLatch listenersEntered = new CountDownLatch(2);
+        CountDownLatch holdListeners = new CountDownLatch(1);
+        CountDownLatch aRenewBlocked = new CountDownLatch(1);
+        CountDownLatch releaseALock = new CountDownLatch(1);
+        AtomicInteger bRenewLocks = new AtomicInteger();
+        AtomicBoolean listed = new AtomicBoolean();
+        Map<UUID, StubTaskRow> rows = new ConcurrentHashMap<>();
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("ok"), null);
+        rows.put(taskA, new StubTaskRow(taskA, "TEST_UNIT", payload, (short) 0,
+                PAST_LITERAL, 0, 5, null, FUTURE_LITERAL));
+        rows.put(taskB, new StubTaskRow(taskB, "TEST_UNIT", payload, (short) 0,
+                PAST_LITERAL, 0, 5, null, FUTURE_LITERAL));
+
+        DataSource ds = newPerConnectionStubDataSource(
+                () -> listed.compareAndSet(false, true) ? List.of(taskA, taskB) : List.of(),
+                (id) -> {
+                    StubTaskRow row = rows.get(id);
+                    if (row != null && row.status() == 1 && id.equals(taskA) && listenersEntered.getCount() == 0) {
+                        aRenewBlocked.countDown();
+                        if (!releaseALock.await(5, TimeUnit.SECONDS)) {
+                            throw new SQLException("A 行锁闸门超时");
+                        }
+                    }
+                    if (row != null && row.status() == 1 && id.equals(taskB) && aRenewBlocked.getCount() == 0) {
+                        bRenewLocks.incrementAndGet();
+                    }
+                    return row;
+                },
+                (sql, id) -> {
+                    if (sql.contains("ATTEMPTS") && id != null) {
+                        StubTaskRow prev = rows.get(id);
+                        if (prev != null) {
+                            rows.put(id, new StubTaskRow(prev.id(), prev.eventType(), prev.payload(), (short) 1,
+                                    prev.executeAt(), prev.attempts() + 1, prev.maxAttempts(),
+                                    UUID.randomUUID(), FUTURE_LITERAL));
+                        }
+                        return true;
+                    }
+                    return true;
+                }
+        );
+
+        HoldListener listener = new HoldListener(listenersEntered, holdListeners);
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "holdListener",
+                HoldListener.class.getMethod("onTest", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+
+        DeferXProperties props = newProperties(2, Duration.ofSeconds(1), Duration.ofSeconds(2));
+        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
+        props.getExecution().setRenewInterval(Duration.ofMillis(40));
+        props.getExecution().setLeaseDuration(Duration.ofSeconds(30));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        worker.start();
+        try {
+            assertThat(listenersEntered.await(3, TimeUnit.SECONDS))
+                    .as("两个任务都必须进入监听")
+                    .isTrue();
+            assertThat(aRenewBlocked.await(3, TimeUnit.SECONDS))
+                    .as("任务 A 的续租必须撞上被阻塞的行锁")
+                    .isTrue();
+            long deadline = System.nanoTime() + Duration.ofMillis(400).toNanos();
+            while (System.nanoTime() < deadline && bRenewLocks.get() < 1) {
+                new CountDownLatch(1).await(20, TimeUnit.MILLISECONDS);
+            }
+            assertThat(bRenewLocks.get())
+                    .as("A 的续租阻塞不得阻止 B 取得续租行锁")
+                    .isGreaterThanOrEqualTo(1);
+        } finally {
+            releaseALock.countDown();
+            holdListeners.countDown();
+            worker.stop();
+        }
+    }
+
     private static DeferXProperties newProperties(int concurrency, Duration scanInterval, Duration shutdownTimeout) {
         DeferXProperties props = new DeferXProperties();
         props.getWorker().setEnabled(true);
@@ -219,6 +388,175 @@ class DeferXWorkerUnitTest {
             }
             completed.set(true);
         }
+    }
+
+    public static class HoldListener {
+        private final CountDownLatch entered;
+        private final CountDownLatch hold;
+
+        HoldListener(CountDownLatch entered, CountDownLatch hold) {
+            this.entered = entered;
+            this.hold = hold;
+        }
+
+        @DeferXListener
+        public void onTest(TestEvent event) {
+            awaitHold();
+        }
+
+        @DeferXListener
+        public void onBlocked(BlockedEvent event) {
+            awaitHold();
+        }
+
+        private void awaitHold() {
+            entered.countDown();
+            try {
+                if (!hold.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("监听闸门超时");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @DeferXType("TEST_BLOCKED")
+    @JsonDeserialize(using = BlockingDeserializer.class)
+    record BlockedEvent(String value) {
+    }
+
+    public static final class BlockingDeserializer extends JsonDeserializer<BlockedEvent> {
+        static volatile CountDownLatch entered = new CountDownLatch(1);
+        static volatile CountDownLatch release = new CountDownLatch(1);
+
+        @Override
+        public BlockedEvent deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+            entered.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) {
+                    throw new IOException("解码闸门超时");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new IOException("解码闸门中断", ex);
+            }
+            ctxt.readTree(p);
+            return new BlockedEvent("ok");
+        }
+    }
+
+    private static Class<?> claimedTaskType() {
+        for (Class<?> nested : DeferXWorker.class.getDeclaredClasses()) {
+            if ("ClaimedTask".equals(nested.getSimpleName())) {
+                return nested;
+            }
+        }
+        throw new IllegalStateException("找不到 ClaimedTask");
+    }
+
+    private static Object newClaimedTask(
+            Class<?> claimedType, UUID taskId, UUID token, String eventType, String payload) throws Exception {
+        Constructor<?> ctor = claimedType.getDeclaredConstructor(
+                UUID.class, UUID.class, String.class, String.class, int.class, int.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(taskId, token, eventType, payload, 1, 5);
+    }
+
+    private static UUID inFlightClaimToken(DeferXWorker worker, UUID taskId) throws Exception {
+        Field field = DeferXWorker.class.getDeclaredField("inFlight");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<UUID, Object> inFlight = (Map<UUID, Object>) field.get(worker);
+        Object claimed = inFlight.get(taskId);
+        assertThat(claimed).as("续租表必须已登记 taskId=%s", taskId).isNotNull();
+        Method token = claimed.getClass().getDeclaredMethod("claimToken");
+        token.setAccessible(true);
+        return (UUID) token.invoke(claimed);
+    }
+
+    @FunctionalInterface
+    interface LockById {
+        StubTaskRow lock(UUID id) throws SQLException, InterruptedException;
+    }
+
+    @FunctionalInterface
+    interface UpdateBySql {
+        boolean update(String sql, UUID id) throws SQLException;
+    }
+
+    private static DataSource newPerConnectionStubDataSource(
+            SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySql updateBySql) {
+        return (DataSource) Proxy.newProxyInstance(
+                DataSource.class.getClassLoader(),
+                new Class<?>[]{DataSource.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "getConnection" -> newLockAwareConnection(listDueSupplier, lockById, updateBySql);
+                    case "toString" -> "UnitStubPerConnectionDataSource";
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "equals" -> p == a[0];
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+    }
+
+    private static Connection newLockAwareConnection(
+            SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySql updateBySql) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "createStatement" -> newStatementProxy();
+                    case "prepareStatement" -> newLockAwarePreparedStatement(
+                            String.valueOf(a[0]), listDueSupplier, lockById, updateBySql);
+                    case "getAutoCommit" -> true;
+                    case "isClosed" -> false;
+                    case "close", "commit", "rollback", "setAutoCommit" -> null;
+                    case "toString" -> "UnitStubLockAwareConnection";
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+    }
+
+    private static PreparedStatement newLockAwarePreparedStatement(
+            String sql,
+            SqlSupplier<List<UUID>> listDueSupplier,
+            LockById lockById,
+            UpdateBySql updateBySql) {
+        String upper = sql.toUpperCase(Locale.ROOT);
+        byte[][] boundId = {null};
+        return (PreparedStatement) Proxy.newProxyInstance(
+                PreparedStatement.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (p, m, a) -> switch (m.getName()) {
+                    case "setBytes" -> {
+                        if (a.length >= 2 && a[1] instanceof byte[] bytes && bytes.length == 16) {
+                            boundId[0] = bytes;
+                        }
+                        yield null;
+                    }
+                    case "executeQuery" -> {
+                        if (upper.contains("FOR UPDATE")) {
+                            StubTaskRow row = lockById.lock(boundId[0] == null ? null : bytesToUuid(boundId[0]));
+                            yield row == null ? emptyResultSet() : lockedRowResultSet(row);
+                        }
+                        if (upper.contains("LEASE_UNTIL") && upper.contains("STATUS")) {
+                            yield emptyResultSet();
+                        }
+                        yield dueIdsResultSet(listDueSupplier.get());
+                    }
+                    case "executeUpdate" -> updateBySql.update(
+                            upper, boundId[0] == null ? null : bytesToUuid(boundId[0])) ? 1 : 0;
+                    case "close" -> null;
+                    case "isClosed" -> false;
+                    default -> defaultReturn(m.getReturnType());
+                }
+        );
+    }
+
+    private static UUID bytesToUuid(byte[] bytes) {
+        ByteBuffer buf = ByteBuffer.wrap(bytes);
+        return new UUID(buf.getLong(), buf.getLong());
     }
 
     private static DataSource newStubMySqlDataSource(
