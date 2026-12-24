@@ -6,7 +6,7 @@
 
 W-01 主表两案（到期可执行、满载不预领）及复审补强的 **真实 `@Transactional` Spring 代理事务隔离**、**Redis 持续流量下独立 DB 兜底扫描**、**缺 Redis 依赖启动失败**、**Worker/Execution 参数启动校验** 与 **固定执行池有界关停** 已全部通过验证：**56 个 L1 单测**与 **8 个双库容器测试类（共 10 个容器用例）**在 JDK 17.0.15 下全部 GREEN，字节码版本均为 `major version: 61`，`deferx-spring-boot-starter` 无传递引入 `spring-jdbc` / `spring-data-redis` / `kotlin-stdlib`。
 
-R-01～R-04（`#15`）已另文记录，见 [R-01～R-04 核验记录](./2026-12-24-w01-r01-r04-verification.md)。Redis 断连/`SUBSCRIBE`/自动前缀（`#10`）仍 **未实现 / 未验收**。W-02（`#6`）见 [W-02 核验记录](./2026-12-24-w02-verification.md)；W-03（`#7`）见 [W-03 核验记录](./2026-12-24-w03-verification.md)。`reschedule`/`cancel`/`find`（`#8`）已另票落地。
+R-01～R-04（`#15`）已另文记录，见 [R-01～R-04 核验记录](./2026-12-24-w01-r01-r04-verification.md)。Redis 断连/`SUBSCRIBE`/自动前缀（`#10`）不属于 W-01 原始验收，后续见 [Redis 故障核验](./2026-12-24-redis-failure-verification.md)。W-02（`#6`）见 [W-02 核验记录](./2026-12-24-w02-verification.md)；W-03（`#7`）见 [W-03 核验记录](./2026-12-24-w03-verification.md)。`reschedule`/`cancel`/`find`（`#8`）已另票落地。
 
 ## 复审发现与闭环修复摘要
 
@@ -75,6 +75,6 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -B -Pcontainer-test \
 - W-01 补充 R-01～R-04（`#15`）已另文记录，见 [R-01～R-04 核验记录](./2026-12-24-w01-r01-r04-verification.md)
 - W-03 关停跨越领取提交（`#7`）已另文记录，见 [W-03 核验记录](./2026-12-24-w03-verification.md)
 - `reschedule` / `cancel` / `find`（含 `find(UUID)`）与改期/取消后的 Redis 索引维护（`#8`）已另票落地
-- Redis `SUBSCRIBE` / 漏通知 / 断连重连 / 自动前缀解析 / 跨应用隔离（`#10`）
+- Redis `SUBSCRIBE` / 漏通知 / 断连重连 / 自动前缀解析 / 跨应用隔离（`#10`）已另文记录，见 [Redis 故障核验](./2026-12-24-redis-failure-verification.md)
 - 消费端 `DeferXEventCodec.decode` 对 `@DeferXKey` 存在性与 `business_key` 精确复核（C1）
 - Redis Cluster / 托管代理拓扑兼容性

@@ -27,3 +27,5 @@
 ## 实库验收清单
 
 覆盖无 Redis 类路径、已有 Redis 但未开启、显式启用却缺配置、启动时离线、运行中断连重连、队头提前与漏收通知、两个 Worker 并发弹出及 DB 兜底。分别记录 Boot、驱动、服务版本和拓扑；单机结果不外推到 Cluster 或托管代理。
+
+后续实库结果见 [#10 Redis 故障核验](./2026-12-24-redis-failure-verification.md) 和 [W-01 核验](./2026-12-23-w01-verification.md)。
