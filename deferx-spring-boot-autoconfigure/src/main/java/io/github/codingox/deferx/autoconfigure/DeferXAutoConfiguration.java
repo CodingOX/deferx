@@ -156,6 +156,18 @@ public class DeferXAutoConfiguration {
             }
 
             /**
+             * 终态清理独立于 Worker：Worker 关闭时仍可按保留期分批删除历史。
+             */
+            @Bean
+            io.github.codingox.deferx.internal.cleanup.DeferXCleanup deferXCleanup(
+                    io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources resources,
+                    DeferXProperties properties,
+                    io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository taskRepository) {
+                return new io.github.codingox.deferx.internal.cleanup.DeferXCleanup(
+                        resources, properties, taskRepository);
+            }
+
+            /**
              * 显式开启 Redis 加速但类路径缺少 Spring Data Redis 时立即启动失败（ADR-0009），
              * 与 {@link RedisEnabledConfiguration} 严格互补，禁止静默降级为纯 DB。
              */

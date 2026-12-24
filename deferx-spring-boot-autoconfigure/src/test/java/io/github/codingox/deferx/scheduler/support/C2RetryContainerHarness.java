@@ -1,0 +1,855 @@
+package io.github.codingox.deferx.scheduler.support;
+
+import io.github.codingox.deferx.DeferXContext;
+import io.github.codingox.deferx.DeferXKey;
+import io.github.codingox.deferx.DeferXListener;
+import io.github.codingox.deferx.DeferXScheduler;
+import io.github.codingox.deferx.DeferXType;
+import io.github.codingox.deferx.NonRetryableDeferXException;
+import io.github.codingox.deferx.ScheduleResult;
+import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
+import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+import org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
+import org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration;
+import org.springframework.boot.autoconfigure.sql.init.SqlInitializationAutoConfiguration;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.JdbcDatabaseContainer;
+
+import javax.sql.DataSource;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Issue #9 C2 双库容器夹具：权威 DDL、Worker 开启、可观测失败监听。
+ *
+ * <p>全局 {@code deferx.retry.initial-backoff=10s}，监听注解 overlay 为 20s，
+ * 用以把「当前监听退避」与「全局默认」区分开。</p>
+ *
+ * @author CodingOX
+ * @since 2026-12-24
+ */
+public final class C2RetryContainerHarness implements AutoCloseable {
+
+    public enum Dialect {
+        MYSQL,
+        POSTGRES
+    }
+
+    /** 监听注解 overlay：必须明显长于全局 10s、短于 60s 上限。 */
+    public static final Duration LISTENER_INITIAL_BACKOFF = Duration.ofSeconds(20);
+    public static final Duration GLOBAL_INITIAL_BACKOFF = Duration.ofSeconds(10);
+    public static final String RAW_FAILURE_MESSAGE = "transient-close-failed";
+    public static final int LISTENER_MAX_ATTEMPTS = 5;
+    public static final String UNROUTED_EVENT_TYPE = "C2_UNKNOWN_ROUTE";
+    public static final String ORDER_EVENT_TYPE = "C2_ORDER_TIMEOUT";
+    public static final String RETRY_SUCCESS_EVENT_TYPE = "C2_RETRY_SUCCESS";
+    public static final String CORRUPT_PAYLOAD = "<<<not-json>>>";
+
+    private static final DateTimeFormatter MYSQL_READ_UTC =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS");
+    private static final short STATUS_PENDING = 0;
+    private static final short STATUS_SUCCESS = 2;
+    private static final short STATUS_FAILED = 4;
+
+    private static DataSource beanDataSource;
+
+    private final Dialect dialect;
+    private final JdbcDatabaseContainer<?> container;
+    private final ConfigurableApplicationContext context;
+    private final DeferXScheduler scheduler;
+
+    private C2RetryContainerHarness(
+            Dialect dialect,
+            JdbcDatabaseContainer<?> container,
+            ConfigurableApplicationContext context,
+            DeferXScheduler scheduler) {
+        this.dialect = dialect;
+        this.container = container;
+        this.context = context;
+        this.scheduler = scheduler;
+    }
+
+    public static C2RetryContainerHarness start(JdbcDatabaseContainer<?> container, Dialect dialect)
+            throws SQLException {
+        DriverManagerDataSource dataSource = loadDdl(container, dialect);
+        beanDataSource = dataSource;
+        SpringApplication app = new SpringApplication(C2RetryApp.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        ConfigurableApplicationContext context = app.run(
+                "--deferx.redis.enabled=false",
+                "--deferx.worker.concurrency=1",
+                "--deferx.worker.scan-interval=200ms",
+                "--deferx.worker.recovery-interval=10s",
+                "--deferx.worker.shutdown-timeout=3s",
+                "--deferx.execution.lease-duration=30s",
+                "--deferx.retry.max-attempts=5",
+                "--deferx.retry.initial-backoff=10s",
+                "--deferx.retry.max-backoff=60s"
+        );
+        return new C2RetryContainerHarness(
+                dialect, container, context, context.getBean(DeferXScheduler.class));
+    }
+
+    private static DriverManagerDataSource loadDdl(JdbcDatabaseContainer<?> container, Dialect dialect)
+            throws SQLException {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(
+                container.getJdbcUrl(), container.getUsername(), container.getPassword());
+        dataSource.setDriverClassName(container.getDriverClassName());
+        try (Connection conn = dataSource.getConnection()) {
+            String versionSql = dialect == Dialect.MYSQL ? "SELECT VERSION()" : "SELECT version()";
+            String label = dialect == Dialect.MYSQL ? "MySQL-C2Retry" : "Postgres-C2Retry";
+            String ddlRelative = dialect == Dialect.MYSQL
+                    ? AuthoritativeDdlLoader.MYSQL_DDL_RELATIVE_PATH
+                    : AuthoritativeDdlLoader.POSTGRES_DDL_RELATIVE_PATH;
+            BaselineDatabaseContainers.DatabaseMetadataSnapshot snap =
+                    BaselineDatabaseContainers.inspect(container, conn, versionSql);
+            System.out.println(snap.formatForLog(label, ddlRelative));
+            AuthoritativeDdlLoader.execute(
+                    conn,
+                    dialect == Dialect.MYSQL
+                            ? AuthoritativeDdlLoader.resolveMySqlDdlPath()
+                            : AuthoritativeDdlLoader.resolvePostgresDdlPath()
+            );
+        }
+        return dataSource;
+    }
+
+    public Dialect dialect() {
+        return dialect;
+    }
+
+    public ConfigurableApplicationContext context() {
+        return context;
+    }
+
+    public DeferXScheduler scheduler() {
+        return scheduler;
+    }
+
+    public C2FailingListener listener() {
+        return context.getBean(C2FailingListener.class);
+    }
+
+    public C2Cap1FailingListener cap1Listener() {
+        return context.getBean(C2Cap1FailingListener.class);
+    }
+
+    public C2NonRetryableListener nonRetryableListener() {
+        return context.getBean(C2NonRetryableListener.class);
+    }
+
+    public C2FailThenSucceedListener retrySuccessListener() {
+        return context.getBean(C2FailThenSucceedListener.class);
+    }
+
+    public void truncateTasks() throws SQLException {
+        try (Connection conn = openIndependentConnection(); Statement stmt = conn.createStatement()) {
+            stmt.execute("TRUNCATE TABLE deferx_task");
+        }
+        ListenerGate.reset();
+        RetrySuccessGate.reset();
+    }
+
+    public Connection openIndependentConnection() throws SQLException {
+        return DriverManager.getConnection(
+                container.getJdbcUrl(), container.getUsername(), container.getPassword());
+    }
+
+    public UUID scheduleDueOrder(long orderId) {
+        ScheduleResult result = scheduler.schedule(
+                new OrderTimeoutEvent(orderId), Instant.parse("2020-01-01T00:00:00Z"), "C2 普通失败");
+        assertThat(result).isInstanceOf(ScheduleResult.Created.class);
+        return ((ScheduleResult.Created) result).taskId();
+    }
+
+    public UUID scheduleDueCap1Order(long orderId) {
+        ScheduleResult result = scheduler.schedule(
+                new Cap1TimeoutEvent(orderId), Instant.parse("2020-01-01T00:00:00Z"), "C2 创建上限 1");
+        assertThat(result).isInstanceOf(ScheduleResult.Created.class);
+        return ((ScheduleResult.Created) result).taskId();
+    }
+
+    public UUID scheduleDueNonRetryableOrder(long orderId) {
+        ScheduleResult result = scheduler.schedule(
+                new NonRetryableTimeoutEvent(orderId), Instant.parse("2020-01-01T00:00:00Z"), "C2 不可重试");
+        assertThat(result).isInstanceOf(ScheduleResult.Created.class);
+        return ((ScheduleResult.Created) result).taskId();
+    }
+
+    public UUID scheduleDueRetrySuccessOrder(long orderId) {
+        ScheduleResult result = scheduler.schedule(
+                new RetrySuccessEvent(orderId), Instant.parse("2020-01-01T00:00:00Z"), "C2 失败后重试成功");
+        assertThat(result).isInstanceOf(ScheduleResult.Created.class);
+        return ((ScheduleResult.Created) result).taskId();
+    }
+
+    /**
+     * 无路由坏数据：独立连接插入未知 event_type 的到期 PENDING，公开 API 无法创建未注册类型。
+     */
+    public UUID insertUnroutedDueTask(long orderId) throws SQLException {
+        return insertDuePending(
+                UNROUTED_EVENT_TYPE.getBytes(StandardCharsets.UTF_8),
+                Long.toString(orderId),
+                "{\"orderId\":" + orderId + "}");
+    }
+
+    /**
+     * 无路由过期领取：独立连接插入已过期 PROCESSING，绕过领取回写，只走恢复路径。
+     */
+    public UUID insertExpiredUnroutedProcessing(long orderId) throws SQLException {
+        return insertExpiredProcessing(UNROUTED_EVENT_TYPE, orderId);
+    }
+
+    /**
+     * 有路由过期领取：独立连接插入已过期 PROCESSING，绕过领取回写，只走恢复路径。
+     */
+    public UUID insertExpiredRoutedProcessing(long orderId) throws SQLException {
+        return insertExpiredProcessing(ORDER_EVENT_TYPE, orderId, 5);
+    }
+
+    /**
+     * 创建上限 1 的有路由过期领取：当前监听配置仍为 5，恢复须 FAILED 而不是追加额度。
+     */
+    public UUID insertExpiredRoutedCap1Processing(long orderId) throws SQLException {
+        return insertExpiredProcessing(ORDER_EVENT_TYPE, orderId, 1);
+    }
+
+    private UUID insertExpiredProcessing(String eventTypeName, long orderId) throws SQLException {
+        return insertExpiredProcessing(eventTypeName, orderId, 5);
+    }
+
+    private UUID insertExpiredProcessing(String eventTypeName, long orderId, int maxAttempts) throws SQLException {
+        UUID taskId = UUID.randomUUID();
+        UUID claimToken = UUID.randomUUID();
+        String bizKey = Long.toString(orderId);
+        byte[] eventType = eventTypeName.getBytes(StandardCharsets.UTF_8);
+        byte[] activeKey = bizKey.getBytes(StandardCharsets.UTF_8);
+        String payload = "{\"orderId\":" + orderId + "}";
+        try (Connection conn = openIndependentConnection()) {
+            if (dialect == Dialect.MYSQL) {
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        INSERT INTO deferx_task (
+                            id, event_type, business_key, active_key, payload, remark,
+                            `status`, scheduled_at, execute_at, attempts, max_attempts,
+                            claim_token, claimed_at, lease_until, execution_deadline,
+                            last_error, created_at, updated_at, finished_at
+                        ) VALUES (?, ?, ?, ?, ?, NULL, 1,
+                                  '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000',
+                                  1, ?, ?,
+                                  '2020-01-01 00:00:00.000', '2020-01-01 00:00:01.000',
+                                  '2020-01-01 00:00:02.000', NULL,
+                                  '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000', NULL)
+                        """)) {
+                    ps.setBytes(1, uuidToBytes(taskId));
+                    ps.setBytes(2, eventType);
+                    ps.setString(3, bizKey);
+                    ps.setBytes(4, activeKey);
+                    ps.setString(5, payload);
+                    ps.setInt(6, maxAttempts);
+                    ps.setBytes(7, uuidToBytes(claimToken));
+                    ps.executeUpdate();
+                }
+            } else {
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        INSERT INTO deferx_task (
+                            id, event_type, business_key, active_key, payload, remark,
+                            status, scheduled_at, execute_at, attempts, max_attempts,
+                            claim_token, claimed_at, lease_until, execution_deadline,
+                            last_error, created_at, updated_at, finished_at
+                        ) VALUES (?, ?, ?, ?, ?, NULL, 1,
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  1, ?, ?,
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  TIMESTAMPTZ '2020-01-01 00:00:01+00',
+                                  TIMESTAMPTZ '2020-01-01 00:00:02+00', NULL,
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00', NULL)
+                        """)) {
+                    ps.setObject(1, taskId);
+                    ps.setBytes(2, eventType);
+                    ps.setString(3, bizKey);
+                    ps.setBytes(4, activeKey);
+                    ps.setString(5, payload);
+                    ps.setInt(6, maxAttempts);
+                    ps.setObject(7, claimToken);
+                    ps.executeUpdate();
+                }
+            }
+        }
+        return taskId;
+    }
+
+    private UUID insertDuePending(byte[] eventType, String bizKey, String payload) throws SQLException {
+        UUID taskId = UUID.randomUUID();
+        byte[] activeKey = bizKey.getBytes(StandardCharsets.UTF_8);
+        try (Connection conn = openIndependentConnection()) {
+            if (dialect == Dialect.MYSQL) {
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        INSERT INTO deferx_task (
+                            id, event_type, business_key, active_key, payload, remark,
+                            `status`, scheduled_at, execute_at, attempts, max_attempts,
+                            claim_token, claimed_at, lease_until, execution_deadline,
+                            last_error, created_at, updated_at, finished_at
+                        ) VALUES (?, ?, ?, ?, ?, NULL, 0,
+                                  '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000',
+                                  0, 5, NULL, NULL, NULL, NULL, NULL,
+                                  '2020-01-01 00:00:00.000', '2020-01-01 00:00:00.000', NULL)
+                        """)) {
+                    ps.setBytes(1, uuidToBytes(taskId));
+                    ps.setBytes(2, eventType);
+                    ps.setString(3, bizKey);
+                    ps.setBytes(4, activeKey);
+                    ps.setString(5, payload);
+                    ps.executeUpdate();
+                }
+            } else {
+                try (PreparedStatement ps = conn.prepareStatement("""
+                        INSERT INTO deferx_task (
+                            id, event_type, business_key, active_key, payload, remark,
+                            status, scheduled_at, execute_at, attempts, max_attempts,
+                            claim_token, claimed_at, lease_until, execution_deadline,
+                            last_error, created_at, updated_at, finished_at
+                        ) VALUES (?, ?, ?, ?, ?, NULL, 0,
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  0, 5, NULL, NULL, NULL, NULL, NULL,
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+                                  TIMESTAMPTZ '2020-01-01 00:00:00+00', NULL)
+                        """)) {
+                    ps.setObject(1, taskId);
+                    ps.setBytes(2, eventType);
+                    ps.setString(3, bizKey);
+                    ps.setBytes(4, activeKey);
+                    ps.setString(5, payload);
+                    ps.executeUpdate();
+                }
+            }
+        }
+        return taskId;
+    }
+
+    /**
+     * 有路由坏数据：event_type 已注册，payload 无法解码。公开 schedule 路径写不出非法 JSON。
+     */
+    public UUID insertCorruptPayloadDueTask(long orderId) throws SQLException {
+        return insertDuePending(
+                ORDER_EVENT_TYPE.getBytes(StandardCharsets.UTF_8),
+                Long.toString(orderId),
+                CORRUPT_PAYLOAD);
+    }
+
+    public RawTask readTask(Connection conn, UUID taskId) throws SQLException {
+        if (dialect == Dialect.MYSQL) {
+            String sql = """
+                    SELECT `status`, attempts, max_attempts, claim_token, last_error, active_key,
+                           DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at,
+                           DATE_FORMAT(claimed_at, '%Y-%m-%dT%H:%i:%s.%f') AS claimed_at,
+                           DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until,
+                           DATE_FORMAT(execution_deadline, '%Y-%m-%dT%H:%i:%s.%f') AS execution_deadline,
+                           DATE_FORMAT(finished_at, '%Y-%m-%dT%H:%i:%s.%f') AS finished_at
+                    FROM deferx_task WHERE id = ?
+                    """;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setBytes(1, uuidToBytes(taskId));
+                try (ResultSet rs = ps.executeQuery()) {
+                    assertThat(rs.next()).as("独立连接应查到任务 %s", taskId).isTrue();
+                    byte[] tokenBytes = rs.getBytes("claim_token");
+                    byte[] activeKey = rs.getBytes("active_key");
+                    return new RawTask(
+                            rs.getShort("status"),
+                            rs.getInt("attempts"),
+                            rs.getInt("max_attempts"),
+                            tokenBytes == null ? null : bytesToUuid(tokenBytes),
+                            parseMysqlUtcNullable(rs.getString("execute_at")),
+                            parseMysqlUtcNullable(rs.getString("claimed_at")),
+                            parseMysqlUtcNullable(rs.getString("lease_until")),
+                            parseMysqlUtcNullable(rs.getString("execution_deadline")),
+                            parseMysqlUtcNullable(rs.getString("finished_at")),
+                            rs.getString("last_error"),
+                            activeKey != null && activeKey.length > 0
+                    );
+                }
+            }
+        }
+        String sql = """
+                SELECT status, attempts, max_attempts, claim_token, last_error, active_key,
+                       execute_at, claimed_at, lease_until, execution_deadline, finished_at
+                FROM deferx_task WHERE id = ?
+                """;
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setObject(1, taskId);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).as("独立连接应查到任务 %s", taskId).isTrue();
+                Object activeKey = rs.getObject("active_key");
+                return new RawTask(
+                        rs.getShort("status"),
+                        rs.getInt("attempts"),
+                        rs.getInt("max_attempts"),
+                        rs.getObject("claim_token", UUID.class),
+                        toInstant(rs.getObject("execute_at", OffsetDateTime.class)),
+                        toInstant(rs.getObject("claimed_at", OffsetDateTime.class)),
+                        toInstant(rs.getObject("lease_until", OffsetDateTime.class)),
+                        toInstant(rs.getObject("execution_deadline", OffsetDateTime.class)),
+                        toInstant(rs.getObject("finished_at", OffsetDateTime.class)),
+                        rs.getString("last_error"),
+                        activeKey != null
+                );
+            }
+        }
+    }
+
+    public Instant readDbNow(Connection conn) throws SQLException {
+        if (dialect == Dialect.MYSQL) {
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery(
+                         "SELECT DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.%f')")) {
+                assertThat(rs.next()).isTrue();
+                return parseMysqlUtc(rs.getString(1));
+            }
+        }
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT date_trunc('milliseconds', clock_timestamp())")) {
+            assertThat(rs.next()).isTrue();
+            return rs.getObject(1, OffsetDateTime.class).toInstant();
+        }
+    }
+
+    /**
+     * 监听返回后轮询到 PENDING，且必须发生在原租约到期之前，排除 W-02 过期恢复假绿。
+     */
+    /**
+     * 无路由领取不进监听，PROCESSING 窗口极短。轮询到 PENDING 且 last_error 已写入即视为回写完成。
+     */
+    public ObservedPending awaitPendingWithLastError(UUID taskId, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        Instant lastNow = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+                lastNow = readDbNow(observer);
+            }
+            if (last.status() == STATUS_PENDING
+                    && last.attempts() >= 1
+                    && last.lastError() != null
+                    && !last.lastError().isBlank()) {
+                return new ObservedPending(last, lastNow);
+            }
+            tick(Duration.ofMillis(20));
+        }
+        throw new AssertionError("等待无路由 PENDING 回写超时。last=" + last + " dbNow=" + lastNow);
+    }
+
+    /**
+     * 过期恢复路径：轮询到 PENDING 且租约已清空。不把 last_error 当成等待条件，以便缺失摘要能走到断言而不是超时。
+     */
+    public ObservedPending awaitRecoveredPending(UUID taskId, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        Instant lastNow = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+                lastNow = readDbNow(observer);
+            }
+            if (last.status() == STATUS_PENDING
+                    && last.attempts() >= 1
+                    && last.claimToken() == null
+                    && last.leaseUntil() == null) {
+                return new ObservedPending(last, lastNow);
+            }
+            tick(Duration.ofMillis(50));
+        }
+        throw new AssertionError("等待过期恢复 PENDING 超时。last=" + last + " dbNow=" + lastNow);
+    }
+
+    /**
+     * 过期恢复耗尽路径：轮询到 FAILED 且租约已清空。不把 last_error 当成等待条件，以便缺失摘要能走到断言。
+     */
+    public ObservedFailed awaitRecoveredFailed(UUID taskId, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        Instant lastNow = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+                lastNow = readDbNow(observer);
+            }
+            if (last.status() == STATUS_FAILED
+                    && last.attempts() >= 1
+                    && last.claimToken() == null
+                    && last.leaseUntil() == null) {
+                return new ObservedFailed(last, lastNow);
+            }
+            tick(Duration.ofMillis(50));
+        }
+        throw new AssertionError("等待过期恢复 FAILED 超时。last=" + last + " dbNow=" + lastNow);
+    }
+
+    public ObservedPending awaitPendingBeforeLeaseExpiry(
+            UUID taskId, Instant originalLeaseUntil, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        Instant lastNow = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+                lastNow = readDbNow(observer);
+            }
+            if (last.status() == STATUS_PENDING) {
+                assertThat(lastNow)
+                        .as("C2 失败回写必须发生在原租约到期前，否则可能是过期恢复而非失败重试。dbNow=%s leaseUntil=%s",
+                                lastNow, originalLeaseUntil)
+                        .isBefore(originalLeaseUntil);
+                return new ObservedPending(last, lastNow);
+            }
+            tick(Duration.ofMillis(50));
+        }
+        throw new AssertionError("等待 PENDING 超时。last=" + last + " dbNow=" + lastNow
+                + " originalLeaseUntil=" + originalLeaseUntil);
+    }
+
+    /**
+     * 监听返回后轮询到 FAILED，且必须发生在原租约到期之前，排除 W-02 过期恢复耗尽假绿。
+     */
+    public RawTask awaitProcessing(UUID taskId, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+            }
+            if (last.status() == 1 && last.attempts() == 1 && last.leaseUntil() != null) {
+                return last;
+            }
+            tick(Duration.ofMillis(50));
+        }
+        throw new AssertionError("等待 PROCESSING 超时。last=" + last);
+    }
+
+    public ObservedFailed awaitFailedBeforeLeaseExpiry(
+            UUID taskId, Instant originalLeaseUntil, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        Instant lastNow = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+                lastNow = readDbNow(observer);
+            }
+            if (last.status() == STATUS_FAILED) {
+                assertThat(lastNow)
+                        .as("C2 最终失败必须发生在原租约到期前，否则可能是过期恢复耗尽。dbNow=%s leaseUntil=%s",
+                                lastNow, originalLeaseUntil)
+                        .isBefore(originalLeaseUntil);
+                return new ObservedFailed(last, lastNow);
+            }
+            tick(Duration.ofMillis(50));
+        }
+        throw new AssertionError("等待 FAILED 超时。last=" + last + " dbNow=" + lastNow
+                + " originalLeaseUntil=" + originalLeaseUntil);
+    }
+
+    /**
+     * 第二次领取成功后轮询到 SUCCESS，且租约已清空、终态时间已写入。
+     */
+    public ObservedSucceeded awaitSucceeded(UUID taskId, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        RawTask last = null;
+        Instant lastNow = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+                lastNow = readDbNow(observer);
+            }
+            if (last.status() == STATUS_SUCCESS
+                    && last.claimToken() == null
+                    && last.finishedAt() != null) {
+                return new ObservedSucceeded(last, lastNow);
+            }
+            tick(Duration.ofMillis(50));
+        }
+        throw new AssertionError("等待 SUCCESS 超时。last=" + last + " dbNow=" + lastNow);
+    }
+
+    public static void tick(Duration wait) {
+        CountDownLatch latch = new CountDownLatch(1);
+        try {
+            if (!latch.await(wait.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                return;
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("轮询等待被中断", ex);
+        }
+    }
+
+    private static Instant parseMysqlUtc(String raw) {
+        return LocalDateTime.parse(raw, MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
+    }
+
+    private static Instant parseMysqlUtcNullable(String raw) {
+        return raw == null ? null : parseMysqlUtc(raw);
+    }
+
+    private static Instant toInstant(OffsetDateTime value) {
+        return value == null ? null : value.toInstant();
+    }
+
+    private static byte[] uuidToBytes(UUID uuid) {
+        ByteBuffer buffer = ByteBuffer.allocate(16);
+        buffer.putLong(uuid.getMostSignificantBits());
+        buffer.putLong(uuid.getLeastSignificantBits());
+        return buffer.array();
+    }
+
+    private static UUID bytesToUuid(byte[] bytes) {
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        return new UUID(buffer.getLong(), buffer.getLong());
+    }
+
+    @Override
+    public void close() {
+        if (context != null) {
+            context.close();
+        }
+        beanDataSource = null;
+    }
+
+    public record RawTask(
+            short status,
+            int attempts,
+            int maxAttempts,
+            UUID claimToken,
+            Instant executeAt,
+            Instant claimedAt,
+            Instant leaseUntil,
+            Instant executionDeadline,
+            Instant finishedAt,
+            String lastError,
+            boolean activeKeyPresent
+    ) {
+    }
+
+    public record ObservedPending(RawTask row, Instant observedAt) {
+    }
+
+    public record ObservedFailed(RawTask row, Instant observedAt) {
+    }
+
+    public record ObservedSucceeded(RawTask row, Instant observedAt) {
+    }
+
+    public static final class ListenerGate {
+        public static volatile CountDownLatch entered = new CountDownLatch(1);
+        public static volatile CountDownLatch returned = new CountDownLatch(1);
+        public static final AtomicInteger invocations = new AtomicInteger();
+        public static final AtomicReference<UUID> executionId = new AtomicReference<>();
+        public static final AtomicInteger attempt = new AtomicInteger();
+        public static final AtomicInteger maxAttempts = new AtomicInteger();
+
+        private ListenerGate() {
+        }
+
+        public static void reset() {
+            entered = new CountDownLatch(1);
+            returned = new CountDownLatch(1);
+            invocations.set(0);
+            executionId.set(null);
+            attempt.set(0);
+            maxAttempts.set(0);
+        }
+    }
+
+    @DeferXType("C2_ORDER_TIMEOUT")
+    public record OrderTimeoutEvent(@DeferXKey long orderId) {
+    }
+
+    @DeferXType("C2_CAP1_TIMEOUT")
+    public record Cap1TimeoutEvent(@DeferXKey long orderId) {
+    }
+
+    @DeferXType("C2_NON_RETRYABLE")
+    public record NonRetryableTimeoutEvent(@DeferXKey long orderId) {
+    }
+
+    @DeferXType(RETRY_SUCCESS_EVENT_TYPE)
+    public record RetrySuccessEvent(@DeferXKey long orderId) {
+    }
+
+    /**
+     * 切片 9：首次普通失败后按监听退避等待，第二次领取成功。
+     */
+    public static final class RetrySuccessGate {
+        public static volatile CountDownLatch firstEntered = new CountDownLatch(1);
+        public static volatile CountDownLatch firstReturned = new CountDownLatch(1);
+        public static volatile CountDownLatch secondEntered = new CountDownLatch(1);
+        public static volatile CountDownLatch secondReturned = new CountDownLatch(1);
+        public static final AtomicInteger invocations = new AtomicInteger();
+        public static final CopyOnWriteArrayList<UUID> executionIds = new CopyOnWriteArrayList<>();
+        public static final CopyOnWriteArrayList<Integer> attempts = new CopyOnWriteArrayList<>();
+        public static final CopyOnWriteArrayList<Integer> maxAttempts = new CopyOnWriteArrayList<>();
+
+        private RetrySuccessGate() {
+        }
+
+        public static void reset() {
+            firstEntered = new CountDownLatch(1);
+            firstReturned = new CountDownLatch(1);
+            secondEntered = new CountDownLatch(1);
+            secondReturned = new CountDownLatch(1);
+            invocations.set(0);
+            executionIds.clear();
+            attempts.clear();
+            maxAttempts.clear();
+        }
+    }
+
+    /**
+     * 切片 1：普通 {@link RuntimeException} 失败。后续切片可改闸门行为。
+     */
+    public static class C2FailingListener {
+
+        @Transactional
+        @DeferXListener(maxAttempts = LISTENER_MAX_ATTEMPTS, initialBackoff = "20s", maxBackoff = "60s")
+        public void onTimeout(OrderTimeoutEvent event, DeferXContext context) {
+            ListenerGate.invocations.incrementAndGet();
+            ListenerGate.executionId.set(context.executionId());
+            ListenerGate.attempt.set(context.attempt());
+            ListenerGate.maxAttempts.set(context.maxAttempts());
+            ListenerGate.entered.countDown();
+            ListenerGate.returned.countDown();
+            throw new RuntimeException(RAW_FAILURE_MESSAGE);
+        }
+    }
+
+    /**
+     * 切片 2：创建时冻结 maxAttempts=1，当前全局配置仍为 5，首次普通失败应 FAILED。
+     */
+    public static class C2Cap1FailingListener {
+
+        @Transactional
+        @DeferXListener(maxAttempts = 1, initialBackoff = "20s", maxBackoff = "60s")
+        public void onTimeout(Cap1TimeoutEvent event, DeferXContext context) {
+            ListenerGate.invocations.incrementAndGet();
+            ListenerGate.executionId.set(context.executionId());
+            ListenerGate.attempt.set(context.attempt());
+            ListenerGate.maxAttempts.set(context.maxAttempts());
+            ListenerGate.entered.countDown();
+            ListenerGate.returned.countDown();
+            throw new RuntimeException(RAW_FAILURE_MESSAGE);
+        }
+    }
+
+    /**
+     * 切片 3：显式不可重试异常在仍有额度时也应直接 FAILED。
+     */
+    public static class C2NonRetryableListener {
+
+        @Transactional
+        @DeferXListener(maxAttempts = LISTENER_MAX_ATTEMPTS, initialBackoff = "20s", maxBackoff = "60s")
+        public void onTimeout(NonRetryableTimeoutEvent event, DeferXContext context) {
+            ListenerGate.invocations.incrementAndGet();
+            ListenerGate.executionId.set(context.executionId());
+            ListenerGate.attempt.set(context.attempt());
+            ListenerGate.maxAttempts.set(context.maxAttempts());
+            ListenerGate.entered.countDown();
+            ListenerGate.returned.countDown();
+            throw new NonRetryableDeferXException(RAW_FAILURE_MESSAGE);
+        }
+    }
+
+    /**
+     * 切片 9：第一次抛普通异常，第二次正常返回。
+     */
+    public static class C2FailThenSucceedListener {
+
+        @Transactional
+        @DeferXListener(maxAttempts = LISTENER_MAX_ATTEMPTS, initialBackoff = "20s", maxBackoff = "60s")
+        public void onTimeout(RetrySuccessEvent event, DeferXContext context) {
+            int n = RetrySuccessGate.invocations.incrementAndGet();
+            RetrySuccessGate.executionIds.add(context.executionId());
+            RetrySuccessGate.attempts.add(context.attempt());
+            RetrySuccessGate.maxAttempts.add(context.maxAttempts());
+            if (n == 1) {
+                RetrySuccessGate.firstEntered.countDown();
+                RetrySuccessGate.firstReturned.countDown();
+                throw new RuntimeException(RAW_FAILURE_MESSAGE);
+            }
+            RetrySuccessGate.secondEntered.countDown();
+            RetrySuccessGate.secondReturned.countDown();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableTransactionManagement
+    @EnableAutoConfiguration(exclude = {
+            DataSourceAutoConfiguration.class, DataSourceTransactionManagerAutoConfiguration.class,
+            JdbcTemplateAutoConfiguration.class, RedisAutoConfiguration.class,
+            RedisRepositoriesAutoConfiguration.class, SqlInitializationAutoConfiguration.class
+    })
+    static class C2RetryApp {
+        @Bean
+        DataSource dataSource() {
+            return beanDataSource;
+        }
+
+        @Bean
+        PlatformTransactionManager transactionManager(DataSource ds) {
+            return new DataSourceTransactionManager(ds);
+        }
+
+        @Bean
+        C2FailingListener c2FailingListener() {
+            return new C2FailingListener();
+        }
+
+        @Bean
+        C2Cap1FailingListener c2Cap1FailingListener() {
+            return new C2Cap1FailingListener();
+        }
+
+        @Bean
+        C2NonRetryableListener c2NonRetryableListener() {
+            return new C2NonRetryableListener();
+        }
+
+        @Bean
+        C2FailThenSucceedListener c2FailThenSucceedListener() {
+            return new C2FailThenSucceedListener();
+        }
+    }
+}

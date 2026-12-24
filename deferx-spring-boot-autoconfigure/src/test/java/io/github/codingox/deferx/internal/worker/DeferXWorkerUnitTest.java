@@ -1,11 +1,14 @@
 package io.github.codingox.deferx.internal.worker;
 
+import io.github.codingox.deferx.DeferXKey;
 import io.github.codingox.deferx.DeferXListener;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
+import io.github.codingox.deferx.internal.event.DeferXKeyDescriptor;
+import io.github.codingox.deferx.internal.event.DeferXKeyType;
 import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
@@ -231,6 +234,50 @@ class DeferXWorkerUnitTest {
         assertThat(listenerCompleted.get())
                 .as("stop() 必须在 shutdownTimeout 内等待在途执行线程完成")
                 .isTrue();
+    }
+
+    @Test
+    void shouldNotEnterListenerWhenDecodedKeyDoesNotMatchPersistedBusinessKey() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        AtomicBoolean claimedOnce = new AtomicBoolean(false);
+        CountDownLatch listenerEntered = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        DeferXKeyDescriptor key = DeferXKeyDescriptor.forRecordComponent(
+                KeyedEvent.class.getRecordComponents()[0], DeferXKeyType.LONG);
+        String payload = codec.encode(new KeyedEvent(10001L), key);
+
+        DataSource ds = newStubMySqlDataSource(
+                () -> claimedOnce.get() ? List.of() : List.of(taskId),
+                () -> new StubTaskRow(taskId, "C1_KEYED", payload,
+                        claimedOnce.get() ? (short) 1 : (short) 0,
+                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL, "10002"),
+                () -> {
+                    claimedOnce.set(true);
+                    return true;
+                }
+        );
+
+        KeyedListener listener = new KeyedListener(listenerEntered);
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "C1_KEYED", KeyedEvent.class, key, listener, "keyedListener",
+                KeyedListener.class.getMethod("onEvent", KeyedEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+
+        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        worker.start();
+        try {
+            boolean entered = listenerEntered.await(400, TimeUnit.MILLISECONDS);
+            assertThat(entered)
+                    .as("JSON 键 10001 与任务行 business_key 不一致时不得进入监听")
+                    .isFalse();
+            assertThat(claimedOnce.get())
+                    .as("任务应已被领取，失败发生在交接而非发现")
+                    .isTrue();
+        } finally {
+            worker.stop();
+        }
     }
 
     @Test
@@ -567,12 +614,41 @@ class DeferXWorkerUnitTest {
             int attempts,
             int maxAttempts,
             UUID claimToken,
-            String leaseUntil
+            String leaseUntil,
+            String businessKey
     ) {
+        StubTaskRow(
+                UUID id,
+                String eventType,
+                String payload,
+                short status,
+                String executeAt,
+                int attempts,
+                int maxAttempts,
+                UUID claimToken,
+                String leaseUntil) {
+            this(id, eventType, payload, status, executeAt, attempts, maxAttempts, claimToken, leaseUntil, null);
+        }
     }
 
     @DeferXType("TEST_UNIT")
     record TestEvent(String value) {
+    }
+
+    @DeferXType("C1_KEYED")
+    private record KeyedEvent(@DeferXKey long orderId) {
+    }
+
+    private static final class KeyedListener {
+        private final CountDownLatch entered;
+
+        private KeyedListener(CountDownLatch entered) {
+            this.entered = entered;
+        }
+
+        public void onEvent(KeyedEvent event) {
+            entered.countDown();
+        }
     }
 
     public static class SlowListener {
@@ -683,9 +759,9 @@ class DeferXWorkerUnitTest {
     private static Object newClaimedTask(
             Class<?> claimedType, UUID taskId, UUID token, String eventType, String payload) throws Exception {
         Constructor<?> ctor = claimedType.getDeclaredConstructor(
-                UUID.class, UUID.class, String.class, String.class, int.class, int.class);
+                UUID.class, UUID.class, String.class, String.class, String.class, int.class, int.class);
         ctor.setAccessible(true);
-        return ctor.newInstance(taskId, token, eventType, payload, 1, 5);
+        return ctor.newInstance(taskId, token, eventType, payload, null, 1, 5);
     }
 
     private static UUID inFlightClaimToken(DeferXWorker worker, UUID taskId) throws Exception {
@@ -907,6 +983,7 @@ class DeferXWorkerUnitTest {
                         String col = String.valueOf(a[0]);
                         yield switch (col) {
                             case "payload" -> row.payload();
+                            case "business_key" -> row.businessKey();
                             case "execute_at" -> row.executeAt();
                             case "lease_until" -> row.leaseUntil();
                             default -> null;
