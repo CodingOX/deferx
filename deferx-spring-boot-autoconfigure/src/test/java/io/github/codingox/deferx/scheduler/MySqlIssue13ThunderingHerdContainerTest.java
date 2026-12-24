@@ -178,15 +178,17 @@ class MySqlIssue13ThunderingHerdContainerTest extends AbstractIssue13ThunderingH
     @Override
     protected LockWaitSnapshot readLockWaitBlockedBy(Connection observer, long holderSessionId) throws SQLException {
         String sql = """
-                SELECT waiter.ID AS waiting_thread,
-                       waiter.STATE AS waiting_state,
-                       waiter.INFO AS waiting_query
-                FROM information_schema.processlist waiter
-                WHERE waiter.ID <> ?
-                  AND waiter.ID <> CONNECTION_ID()
-                  AND waiter.COMMAND = 'Query'
-                  AND waiter.INFO LIKE '%FROM deferx_task%'
-                  AND waiter.INFO LIKE '%FOR UPDATE%'
+                SELECT r.trx_mysql_thread_id AS waiting_thread,
+                       CONCAT('blocking=', b.trx_mysql_thread_id,
+                              ',state=', COALESCE(p.STATE, 'UNKNOWN')) AS waiting_state,
+                       p.INFO AS waiting_query
+                FROM information_schema.innodb_lock_waits w
+                INNER JOIN information_schema.innodb_trx r ON r.trx_id = w.requesting_trx_id
+                INNER JOIN information_schema.innodb_trx b ON b.trx_id = w.blocking_trx_id
+                LEFT JOIN information_schema.processlist p ON p.ID = r.trx_mysql_thread_id
+                WHERE b.trx_mysql_thread_id = ?
+                  AND r.trx_mysql_thread_id <> CONNECTION_ID()
+                  AND r.trx_state = 'LOCK WAIT'
                 """;
         try (PreparedStatement ps = observer.prepareStatement(sql)) {
             ps.setLong(1, holderSessionId);

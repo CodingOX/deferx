@@ -187,4 +187,9 @@ class PostgresIssue13TimeoutAndClassificationContainerTest extends AbstractIssue
     protected String expectedSqlTimeoutSource() {
         return "pg.set_config(statement_timeout,local)";
     }
+
+    @Override
+    protected String expectedLockTimeoutDetailMarker() {
+        return "55P03";
+    }
 }

@@ -206,6 +206,11 @@ class MySqlIssue13TimeoutAndClassificationContainerTest extends AbstractIssue13T
         return "jdbc.queryTimeout";
     }
 
+    @Override
+    protected String expectedLockTimeoutDetailMarker() {
+        return "1205";
+    }
+
     private static Instant parseMysqlUtc(String raw) {
         return LocalDateTime.parse(raw, MYSQL_READ_UTC).toInstant(ZoneOffset.UTC);
     }

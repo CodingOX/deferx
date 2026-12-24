@@ -110,6 +110,8 @@ abstract class AbstractIssue13TimeoutAndClassificationContainerTest {
 
     protected abstract String expectedSqlTimeoutSource();
 
+    protected abstract String expectedLockTimeoutDetailMarker();
+
     @BeforeEach
     void resetState() throws SQLException {
         ListenerGate.reset();
@@ -221,6 +223,10 @@ abstract class AbstractIssue13TimeoutAndClassificationContainerTest {
                 .isTrue();
         assertThat(waitedMillis).isLessThanOrEqualTo(MAX_EXPECTED_LOCK_WAIT.toMillis());
         assertThat(renewFailure.writeStarted()).as("锁等待超时发生在 FOR UPDATE，写入尚未开始").isFalse();
+        assertThat(renewFailure.detail())
+                .as("锁等待超时诊断摘要必须包含数据库错误码/SQLState 标记 %s，实际=%s",
+                        expectedLockTimeoutDetailMarker(), renewFailure.detail())
+                .contains(expectedLockTimeoutDetailMarker());
         assertThat(timeouts).isNotNull();
         assertThat(timeouts.connectionTimeoutMillis()).isEqualTo(1500L);
         assertThat(timeouts.connectionTimeoutSource()).isEqualTo("pool.getConnectionTimeout");

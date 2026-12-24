@@ -93,6 +93,9 @@ abstract class AbstractIssue13ThunderingHerdContainerTest {
     protected static final Duration EVENT_WAIT = Duration.ofSeconds(15);
     protected static final Duration COMPLETION_WAIT = Duration.ofSeconds(30);
     protected static final Duration POLL_TICK = Duration.ofMillis(35);
+    // MySQL 5.7 INFORMATION_SCHEMA.INNODB_LOCK_WAITS / INNODB_TRX 内部缓存约 100ms；
+    // 轮询间隔小于 100ms 会反复重置缓存时间戳导致持续命中旧快照，因此锁等待探针单独使用 150ms 间隔。
+    protected static final Duration LOCK_WAIT_POLL_TICK = Duration.ofMillis(150);
     protected static final String REDIS_62_IMAGE =
             "docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231";
     protected static final int REDIS_OFFLINE_PORT = 6380;
@@ -625,7 +628,7 @@ abstract class AbstractIssue13ThunderingHerdContainerTest {
             if (last != null) {
                 return last;
             }
-            tick(POLL_TICK);
+            tick(LOCK_WAIT_POLL_TICK);
         }
         throw new AssertionError("未观察到被连接 " + holderSessionId + " 阻塞的真实 CLAIM 行锁等待（"
                 + timeout + "），last=" + last);
@@ -633,6 +636,7 @@ abstract class AbstractIssue13ThunderingHerdContainerTest {
 
     private void awaitNoLockWaitBlockedBy(long holderSessionId, Duration timeout) throws SQLException {
         long deadline = System.nanoTime() + timeout.toNanos();
+        LockWaitSnapshot last = null;
         while (System.nanoTime() < deadline) {
             LockWaitSnapshot wait;
             try (Connection observer = openIndependentConnection()) {
@@ -641,9 +645,10 @@ abstract class AbstractIssue13ThunderingHerdContainerTest {
             if (wait == null) {
                 return;
             }
-            tick(POLL_TICK);
+            last = wait;
+            tick(LOCK_WAIT_POLL_TICK);
         }
-        throw new AssertionError("释放锁后仍观察到锁等待，holderSessionId=" + holderSessionId);
+        throw new AssertionError("释放锁后仍观察到锁等待，holderSessionId=" + holderSessionId + ", last=" + last);
     }
 
     private void logLine(String phase, String detail) {
