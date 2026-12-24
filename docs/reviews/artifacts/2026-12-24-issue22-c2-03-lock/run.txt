@@ -1,0 +1,2 @@
+JAVA_HOME=$(/usr/libexec/java_home -v 17) mvn -B test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Pcontainer-test -Dtest=MySqlC2OrdinaryFailureRetryContainerTest,PostgresC2OrdinaryFailureRetryContainerTest
+exit=1
