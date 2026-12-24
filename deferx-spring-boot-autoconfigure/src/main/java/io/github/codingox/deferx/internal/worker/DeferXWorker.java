@@ -43,6 +43,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 过期恢复由独立调度驱动，不以空闲执行槽为前提：锁后确认 token 未变且 {@code lease_until <= dbNow}，
  * 不改 attempts，按监听覆盖的封顶指数退避回到 PENDING；额度耗尽则 FAILED。
  * Redis 模式下仍按 {@code scanInterval} 保留独立 DB 兜底扫描机会，不被持续 Redis 流量饿死。
+ * 领取循环绑定 {@code start()} 时捕获的 {@code execPool}：领取前、提交后与循环入口均核验仍是当前池，
+ * 失配则还槽并唤醒等待循环，不得把旧世代领取交进 {@code stop} 超时后再 {@code start} 的新池。
  * {@code deferx.worker.enabled=false} 时不启动调度线程、不领取、不恢复。</p>
  *
  * @author CodingOX
@@ -191,7 +193,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             running = true;
             nextDbFallbackNanos = System.nanoTime() + scanInterval.toNanos();
-            execPool = newExecPool();
+            ThreadPoolExecutor generation = newExecPool();
+            execPool = generation;
             renewScheduler = newRenewScheduler();
             recoveryScheduler = newRecoveryScheduler();
             recoveryScheduler.scheduleWithFixedDelay(
@@ -199,7 +202,9 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     recoveryInterval.toMillis(),
                     recoveryInterval.toMillis(),
                     TimeUnit.MILLISECONDS);
-            Thread thread = new Thread(this::runLoop, "deferx-worker");
+            // 世代必须在创建线程时捕获：旧线程若晚于二次 start 才进入 runLoop，
+            // 不得把新池误认成本轮身份，与新循环并行扫描。
+            Thread thread = new Thread(() -> runLoop(generation), "deferx-worker");
             thread.setDaemon(true);
             loopThread = thread;
             thread.start();
@@ -252,7 +257,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             ThreadPoolExecutor pool = execPool;
             execPool = null;
             if (thread != null) {
-                thread.interrupt();
+                // 关停只关闸门并唤醒循环，不打断领取线程：进行中的领取事务必须提交，
+                // 否则已占用的 attempts/租约会回滚，迟到提交无法按 W-03 消耗一次领取。
                 long remainingMs = remainingMillis(deadlineNanos);
                 if (remainingMs > 0L) {
                     try {
@@ -337,12 +343,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         return dbFallbackScans.get();
     }
 
-    private void runLoop() {
-        while (running && !Thread.currentThread().isInterrupted()) {
+    private void runLoop(ThreadPoolExecutor generation) {
+        // 绑定 start() 当时传入的执行池。零预算 stop 后再 start 会换新池，旧循环不得向新池交接。
+        while (running && execPool == generation && !Thread.currentThread().isInterrupted()) {
             try {
-                scanOnce();
+                scanOnce(generation);
             } catch (RuntimeException ex) {
-                if (!running) {
+                if (!running || execPool != generation) {
                     return;
                 }
                 log.warn("DeferX Worker 扫描循环异常，将等待下次扫描", ex);
@@ -351,7 +358,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private void scanOnce() {
+    private void scanOnce(ThreadPoolExecutor generation) {
         int want = Math.min(slots.availablePermits(), INTERNAL_CANDIDATE_LIMIT);
         int reserved = 0;
         for (int i = 0; i < want; i++) {
@@ -394,7 +401,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         boolean hadClaimError = false;
         try {
             for (UUID taskId : due) {
-                if (!running) {
+                if (!running || execPool != generation) {
                     break;
                 }
                 ClaimedTask claimed;
@@ -413,13 +420,12 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     remaining--;
                     continue;
                 }
-                ThreadPoolExecutor pool = execPool;
-                if (!running || pool == null) {
-                    // 关停窗口内已领但未交接：不启动监听，直接释放未交接槽位，任务交由 DB 租约恢复
+                if (!running || execPool != generation) {
+                    // 本轮闸门已关或 Worker 已进入新世代：不向新池交接，任务交由 DB 租约恢复
                     break;
                 }
                 try {
-                    pool.execute(() -> {
+                    generation.execute(() -> {
                         try {
                             executeClaimed(claimed);
                         } catch (Throwable ex) {
@@ -760,6 +766,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private void releaseUnusedSlots(int count) {
         if (count > 0) {
             slots.release(count);
+            // 失配还槽时新循环可能正停在 awaitSignal；只 release 不 wake 会漏扫后续到期任务。
+            wake();
         }
     }
 
