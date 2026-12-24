@@ -178,6 +178,129 @@ class DeferXWorkerUnitTest {
     }
 
     @Test
+    void shouldNotHandoffLateClaimAfterZeroBudgetStopThenStart() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        CountDownLatch claimEntered = new CountDownLatch(1);
+        CountDownLatch releaseClaim = new CountDownLatch(1);
+        CountDownLatch listenerEntered = new CountDownLatch(1);
+        AtomicBoolean listed = new AtomicBoolean();
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("ok"), null);
+
+        DataSource ds = newPerConnectionStubDataSource(
+                () -> listed.compareAndSet(false, true) ? List.of(taskId) : List.of(),
+                (id) -> {
+                    claimEntered.countDown();
+                    if (!releaseClaim.await(5, TimeUnit.SECONDS)) {
+                        throw new SQLException("领取行锁闸门超时");
+                    }
+                    return new StubTaskRow(taskId, "TEST_UNIT", payload, (short) 0,
+                            PAST_LITERAL, 0, 5, null, FUTURE_LITERAL);
+                },
+                (sql, id) -> true
+        );
+
+        HoldListener listener = new HoldListener(listenerEntered, new CountDownLatch(0));
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "holdListener",
+                HoldListener.class.getMethod("onTest", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+
+        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
+        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        worker.start();
+        try {
+            assertThat(claimEntered.await(3, TimeUnit.SECONDS))
+                    .as("旧领取必须停在提交前的行锁")
+                    .isTrue();
+            worker.stop();
+            assertThat(worker.isRunning()).as("零预算 stop 必须先关闸门").isFalse();
+            worker.start();
+            assertThat(worker.isRunning()).as("同实例必须能再次 start").isTrue();
+            releaseClaim.countDown();
+            boolean handedOff = listenerEntered.await(400, TimeUnit.MILLISECONDS);
+            assertThat(handedOff)
+                    .as("零预算 stop 后再 start，旧领取不得跨世代交进新执行池")
+                    .isFalse();
+        } finally {
+            releaseClaim.countDown();
+            worker.stop();
+        }
+    }
+
+    @Test
+    void shouldWakeClaimLoopAfterDiscardingStaleGenerationSlot() throws Exception {
+        UUID taskA = UUID.randomUUID();
+        UUID taskB = UUID.randomUUID();
+        CountDownLatch claimAEntered = new CountDownLatch(1);
+        CountDownLatch releaseClaimA = new CountDownLatch(1);
+        CountDownLatch listenerA = new CountDownLatch(1);
+        CountDownLatch listenerB = new CountDownLatch(1);
+        AtomicBoolean listedA = new AtomicBoolean();
+        AtomicBoolean listedB = new AtomicBoolean();
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payloadA = codec.encode(new TestEvent("a"), null);
+        String payloadB = codec.encode(new TestEvent("b"), null);
+
+        DataSource ds = newPerConnectionStubDataSource(
+                () -> {
+                    if (listedA.compareAndSet(false, true)) {
+                        return List.of(taskA);
+                    }
+                    if (listedB.compareAndSet(false, true)) {
+                        return List.of(taskB);
+                    }
+                    return List.of();
+                },
+                (id) -> {
+                    if (taskA.equals(id)) {
+                        claimAEntered.countDown();
+                        if (!releaseClaimA.await(5, TimeUnit.SECONDS)) {
+                            throw new SQLException("领取行锁闸门超时");
+                        }
+                    }
+                    String payload = taskA.equals(id) ? payloadA : payloadB;
+                    return new StubTaskRow(id, "TEST_UNIT", payload, (short) 0,
+                            PAST_LITERAL, 0, 5, null, FUTURE_LITERAL);
+                },
+                (sql, id) -> true
+        );
+
+        ValueListener listener = new ValueListener(listenerA, listenerB);
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "valueListener",
+                ValueListener.class.getMethod("onTest", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+
+        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
+        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        worker.start();
+        try {
+            assertThat(claimAEntered.await(3, TimeUnit.SECONDS))
+                    .as("旧领取必须停在提交前的行锁")
+                    .isTrue();
+            worker.stop();
+            worker.start();
+            // 给新循环时间走进满载 awaitSignal，避免旧领取释放早于新循环入等待
+            assertThat(new CountDownLatch(1).await(150, TimeUnit.MILLISECONDS)).isFalse();
+            releaseClaimA.countDown();
+            assertThat(listenerA.await(400, TimeUnit.MILLISECONDS))
+                    .as("旧领取仍不得跨世代交接")
+                    .isFalse();
+            assertThat(listenerB.await(2, TimeUnit.SECONDS))
+                    .as("失配还槽后必须唤醒新循环，使其能领取另一条到期任务")
+                    .isTrue();
+        } finally {
+            releaseClaimA.countDown();
+            worker.stop();
+        }
+    }
+
+    @Test
     void shouldKeepNewerClaimInFlightWhenOlderDecodeFinishesLate() throws Exception {
         UUID taskId = UUID.randomUUID();
         UUID tokenA = UUID.randomUUID();
@@ -391,6 +514,25 @@ class DeferXWorkerUnitTest {
                 Thread.currentThread().interrupt();
             }
             completed.set(true);
+        }
+    }
+
+    public static class ValueListener {
+        private final CountDownLatch aEntered;
+        private final CountDownLatch bEntered;
+
+        ValueListener(CountDownLatch aEntered, CountDownLatch bEntered) {
+            this.aEntered = aEntered;
+            this.bEntered = bEntered;
+        }
+
+        @DeferXListener
+        public void onTest(TestEvent event) {
+            if ("a".equals(event.value())) {
+                aEntered.countDown();
+            } else if ("b".equals(event.value())) {
+                bEntered.countDown();
+            }
         }
     }
 
