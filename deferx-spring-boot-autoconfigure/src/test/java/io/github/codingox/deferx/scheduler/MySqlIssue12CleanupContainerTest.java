@@ -114,6 +114,26 @@ class MySqlIssue12CleanupContainerTest {
         scheduler = context.getBean(DeferXScheduler.class);
         assertThat(context.getBean(DeferXWorker.class).isRunning()).isFalse();
         assertThat(cleanup.isRunning()).isTrue();
+        awaitInitialCleanupRound(cleanup);
+    }
+
+    /**
+     * 等待后台 deferx-cleanup 线程在空表完成首轮 runOnceInternal 并进入 1h 休眠，
+     * 避免首轮异步清理与后续用例的逐条自动提交插入发生竞态。
+     */
+    private static void awaitInitialCleanupRound(DeferXCleanup target) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (target.lastQueriedStatuses().isEmpty()) {
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("等待 deferx-cleanup 首轮空表清理完成超时 (10s)");
+            }
+            try {
+                Thread.sleep(20L);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待 deferx-cleanup 首轮空表清理时被中断", ex);
+            }
+        }
     }
 
     @AfterAll
