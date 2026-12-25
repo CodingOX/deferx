@@ -160,11 +160,10 @@ public class DeferXAutoConfiguration {
              */
             @Bean
             io.github.codingox.deferx.internal.cleanup.DeferXCleanup deferXCleanup(
-                    io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources resources,
                     DeferXProperties properties,
                     io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository taskRepository) {
                 return new io.github.codingox.deferx.internal.cleanup.DeferXCleanup(
-                        resources, properties, taskRepository);
+                        properties, taskRepository);
             }
 
             /**
