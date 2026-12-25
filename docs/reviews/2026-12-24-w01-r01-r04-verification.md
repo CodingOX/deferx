@@ -31,6 +31,17 @@ R-01 Redis 源文件曾在归档后从工作区丢失，已按纯 DB 闸门 + Re
 
 ## 明确未验证
 
-- Redis 故障矩阵（`#10`）
-- 独立评审（本轮未交 Reviewer）
+- Redis 故障矩阵（`#10`，后续已单独实测）
+- 独立评审（2026-12-24 首轮未交 Reviewer；2026-12-25 见下方 `#17` 整改复测节）
 - V1 整体验收
+
+## `#17` 独立评审整改复测（2026-12-25）
+
+针对 Issue `#17` 只读评审提出的 `R17-01～R17-07`（5 P1 + 2 P2），补齐只读空闲等待诊断回调与公共探针 `W01R0xProbeSupport`，升级 R-01～R-04 全部 20 个容器测试类（共 28 个用例），结果归档于 [2026-12-25-issue17-r01-r04-fix-green](artifacts/2026-12-25-issue17-r01-r04-fix-green/)（20 XML / 20 TXT，`28 / 0 / 0 / 0`）：
+
+- **生产最小改动**：`WorkerDiagnostics.WorkerDiagnosticObserver` 新增默认空实现 `onIdleWaitEntered(long, int)` / `onIdleWaitExited(String, long)`；`DeferXWorker.awaitIdle` 仅在进入/退出空闲等待时安全回调并上报 `wakeReason`（不改变调度、锁与唤醒语义）。
+- **R-01（`R17-01`）**：4 类全部断言单批 `>= 2`、动态 `firstTaskId/secondTaskId`、完整事件次序（`first-commit → first-handoff → listener-1-enter` 与 `second-claim-blocked → second-gate-released → second-claim-entered → listener-2-enter`）、`popsDelta=2` 与 `dbFallbackScanCount=3` 并落定 `STATUS_SUCCESS / attempts=1`。
+- **R-02（`R17-02`）**：8 类严格锁死 `fullLoadSkipCount()`、逐轮 `calls` 数量与参数（第一案 `(4,4) → (1,1)`，第二案 `(32,32) → (1,1)`）及发现不变式。
+- **R-03（`R17-03`）**：4 类均补齐 `c=4 / 20` 与 `c=33 / 40` 双案，校验每轮 `limit ∈ [1, min(concurrency, 32)]` 且相邻非空发现间隔 `< scan-interval / 4`。
+- **R-04（`R17-04`）**：4 类均补齐 `c=4 / 20` 与 `c=33 / 40` 双案（`scan-interval=2s`，零固定 sleep），Redis 路径同时监控 `LuaPopProbe`、`ListDueProbe` 与 `dbFallbackScanCount()`，断言 `wakeReason=SCAN_TIMEOUT`、安静窗增量严格为 `0` 且退出后可发生下一次合法发现。
+- **公共探针与证据完整性（`R17-05～07`）**：`W01R0xProbeSupport` 统一 `ListDueProbe`（支持 `setInt/setLong` 与 `limit<=0` 校验）、`LuaPopProbe`（覆盖 `deferx-redis-discovery` 与 `deferx-worker` 线程且在调用成功后记录）、无竞态 `watchIdleWindow` 与 `assertDiscoveryInvariant`；Redis 版本 `redis_version:6.2.24` 与双库镜像 digest 均已记录于归档 XML 与说明文件。

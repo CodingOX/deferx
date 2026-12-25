@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: io.github.codingox.deferx.scheduler.MySqlW01R01RedisSequentialHandoffContainerTest
+-------------------------------------------------------------------------------
+Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 10.74 s -- in io.github.codingox.deferx.scheduler.MySqlW01R01RedisSequentialHandoffContainerTest
