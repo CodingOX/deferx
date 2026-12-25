@@ -6,9 +6,11 @@ import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import io.github.codingox.deferx.probe.DualReplicaTestHarness;
+import io.github.codingox.deferx.scheduler.support.W01R0xProbeSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +30,6 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -36,8 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import javax.sql.DataSource;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -47,40 +46,34 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
-import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * W-01 / R-03：PostgreSQL 15.20 纯 DB。并发 4、预置 20 条到期任务；
- * 完成首轮快照（4 PROCESSING / 16 PENDING）后放行全部监听，积压须在扫描周期前排空。
+ * W-01 / R-03：PostgreSQL 15.20 纯 DB。覆盖两案（并发 4 / 20 条、并发 33 / 40 条）；
+ * 完成首轮快照后放行全部监听，校验每轮上限与相邻非空轮次间隔，积压须持续补位排空。
  *
  * @author CodingOX
  * @since 2026-12-24
  */
 @Tag("container")
-@Timeout(60)
+@Timeout(90)
 class PostgresW01R03DrainBacklogContainerTest {
 
     private static final short STATUS_PENDING = 0;
     private static final short STATUS_PROCESSING = 1;
     private static final short STATUS_SUCCESS = 2;
-    private static final int CONCURRENCY = 4;
-    private static final int TASK_COUNT = 20;
+    private static final int INTERNAL_CAP = 32;
     private static final long ORDER_BASE = 15621L;
-    private static final Duration WAIT = Duration.ofSeconds(15);
+    private static final Duration WAIT = Duration.ofSeconds(20);
     private static final Duration SCAN_INTERVAL = Duration.ofSeconds(30);
 
     private static PostgreSQLContainer<?> container;
-    private static ConfigurableApplicationContext replica;
-    private static DeferXScheduler scheduler;
-    private static DeferXWorker worker;
+    private static final W01R0xProbeSupport.ListDueProbe LIST_DUE_PROBE = new W01R0xProbeSupport.ListDueProbe();
+    private static final W01R0xProbeSupport.DiscoveryRecorder RECORDER = new W01R0xProbeSupport.DiscoveryRecorder();
 
     @BeforeAll
     @Timeout(240)
@@ -104,104 +97,136 @@ class PostgresW01R03DrainBacklogContainerTest {
                         """);
             }
         }
-
         ReplicaDbHolder.dataSource = newReplicaDataSource();
-        replica = startReplica();
-        scheduler = replica.getBean(DeferXScheduler.class);
-        worker = replica.getBean(DeferXWorker.class);
     }
 
     @AfterAll
     static void tearDown() {
         ListenerGate.releaseAll.countDown();
-        if (replica != null) {
-            replica.close();
-        }
         if (container != null) {
             container.stop();
         }
     }
 
     @BeforeEach
-    void cleanTables() throws SQLException {
-        worker.stop();
-        ListDueProbe.reset();
-        ListenerGate.reset();
+    void resetState() throws SQLException {
+        LIST_DUE_PROBE.reset();
+        RECORDER.reset();
+        ListenerGate.reset(4);
         try (Connection conn = openIndependentConnection(); Statement stmt = conn.createStatement()) {
-            stmt.execute("TRUNCATE TABLE deferx_task RESTART IDENTITY CASCADE");
-            stmt.execute("TRUNCATE TABLE demo_orders RESTART IDENTITY CASCADE");
+            stmt.execute("TRUNCATE TABLE deferx_task");
+            stmt.execute("TRUNCATE TABLE demo_orders");
         }
     }
 
     @Test
-    void shouldKeepRefillingUntilBacklogDrainsOnPostgres15PureDb()
-            throws SQLException, InterruptedException {
-        try (Connection arrange = openIndependentConnection();
-             PreparedStatement insert = arrange.prepareStatement(
-                     "INSERT INTO demo_orders (order_id, closed) VALUES (?, 0)")) {
-            for (int i = 0; i < TASK_COUNT; i++) {
-                insert.setLong(1, ORDER_BASE + i);
-                insert.executeUpdate();
+    void shouldKeepRefillingUntilBacklogDrainsOnPostgres15PureDb() throws SQLException {
+        runDrainCase(4, 20, ORDER_BASE);
+    }
+
+    @Test
+    void shouldKeepRefillingUntilBacklogDrainsForConcurrency33OnPostgres15PureDb() throws SQLException {
+        runDrainCase(33, 40, ORDER_BASE + 100);
+    }
+
+    private void runDrainCase(int concurrency, int taskCount, long orderBase) throws SQLException {
+        ListenerGate.reset(concurrency);
+        try (ConfigurableApplicationContext replica = startReplica(concurrency)) {
+            DeferXScheduler scheduler = replica.getBean(DeferXScheduler.class);
+            DeferXWorker worker = replica.getBean(DeferXWorker.class);
+            worker.stop();
+            worker.setDiagnosticObserver(RECORDER);
+
+            try (Connection arrange = openIndependentConnection();
+                 PreparedStatement insert = arrange.prepareStatement(
+                         "INSERT INTO demo_orders (order_id, closed) VALUES (?, 0)")) {
+                for (int i = 0; i < taskCount; i++) {
+                    insert.setLong(1, orderBase + i);
+                    insert.executeUpdate();
+                }
             }
+            Instant due = Instant.parse("2020-01-01T00:00:00Z");
+            for (int i = 0; i < taskCount; i++) {
+                ScheduleResult created = scheduler.schedule(new OrderTimeoutEvent(orderBase + i), due);
+                assertThat(created).isInstanceOf(ScheduleResult.Created.class);
+            }
+
+            LIST_DUE_PROBE.armed.set(true);
+            RECORDER.arm();
+            long startedAt = System.nanoTime();
+            worker.start();
+
+            DualReplicaTestHarness.awaitLatch(
+                    ListenerGate.allSlotsEntered, WAIT, "首轮 " + concurrency + " 个监听必须进入");
+            long filledAt = System.nanoTime();
+            assertThat(ListenerGate.entered.get()).isEqualTo(concurrency);
+
+            Snapshot first;
+            try (Connection observer = openIndependentConnection()) {
+                first = snapshot(observer);
+            }
+            assertThat(first.processing()).isEqualTo(concurrency);
+            assertThat(first.pending()).isEqualTo(taskCount - concurrency);
+            assertThat(first.success()).isEqualTo(0);
+            assertThat(first.pendingWithAttempts()).isEqualTo(0);
+            assertThat(LIST_DUE_PROBE.calls).isNotEmpty();
+            assertThat(LIST_DUE_PROBE.calls.get(0).limit()).isEqualTo(Math.min(concurrency, INTERNAL_CAP));
+            assertThat(LIST_DUE_PROBE.calls.get(0).returnedCount()).isEqualTo(Math.min(concurrency, INTERNAL_CAP));
+
+            int callsAfterFirst = LIST_DUE_PROBE.calls.size();
+            ListenerGate.releaseAll.countDown();
+            Snapshot drained = awaitSnapshot(taskCount, 0, 0, WAIT);
+            long drainedAt = System.nanoTime();
+
+            assertThat(TimeUnit.NANOSECONDS.toMillis(drainedAt - filledAt))
+                    .isLessThan(SCAN_INTERVAL.toMillis() / 2);
+            assertThat(TimeUnit.NANOSECONDS.toMillis(drainedAt - startedAt))
+                    .isLessThan(SCAN_INTERVAL.toMillis());
+            assertThat(drained.success()).isEqualTo(taskCount);
+            assertThat(drained.processing()).isEqualTo(0);
+            assertThat(drained.pending()).isEqualTo(0);
+            assertThat(LIST_DUE_PROBE.calls.size()).isGreaterThan(callsAfterFirst);
+
+            assertLimitsAndIntervals(concurrency, LIST_DUE_PROBE.calls, RECORDER.snapshotDiscoveries());
+            System.out.println("[W01-R03-PG c=" + concurrency + "] calls=" + LIST_DUE_PROBE.calls.size()
+                    + " limits=" + LIST_DUE_PROBE.limits
+                    + " first=" + first
+                    + " drained=" + drained
+                    + " drainMs=" + TimeUnit.NANOSECONDS.toMillis(drainedAt - filledAt));
+            worker.stop();
+        } finally {
+            ListenerGate.releaseAll.countDown();
         }
+    }
 
-        UUID[] taskIds = new UUID[TASK_COUNT];
-        Instant due = Instant.parse("2020-01-01T00:00:00Z");
-        for (int i = 0; i < TASK_COUNT; i++) {
-            ScheduleResult created = scheduler.schedule(new OrderTimeoutEvent(ORDER_BASE + i), due);
-            assertThat(created).isInstanceOf(ScheduleResult.Created.class);
-            taskIds[i] = ((ScheduleResult.Created) created).taskId();
+    private static void assertLimitsAndIntervals(
+            int concurrency,
+            List<W01R0xProbeSupport.CandidateCall> calls,
+            List<WorkerDiagnostics.DiscoveryEvent> discoveries) {
+        int cap = Math.min(concurrency, INTERNAL_CAP);
+        for (W01R0xProbeSupport.CandidateCall call : calls) {
+            assertThat(call.limit())
+                    .as("每轮请求上限必须在 [1, %s] 内，实际=%s", cap, call)
+                    .isBetween(1, cap);
+            assertThat(call.returnedCount()).isBetween(0, call.limit());
         }
-
-        ListDueProbe.armed.set(true);
-        long startedAt = System.nanoTime();
-        worker.start();
-
-        DualReplicaTestHarness.awaitLatch(ListenerGate.fourEntered, WAIT, "首轮四个监听必须进入");
-        long fourEnteredAt = System.nanoTime();
-        assertThat(ListenerGate.entered.get())
-                .as("挡住首轮四条时不得再交接更多监听")
-                .isEqualTo(CONCURRENCY);
-
-        Snapshot first;
-        try (Connection observer = openIndependentConnection()) {
-            first = snapshot(observer);
+        for (WorkerDiagnostics.DiscoveryEvent event : discoveries) {
+            W01R0xProbeSupport.assertDiscoveryInvariant(event, concurrency);
         }
-        assertThat(first.processing()).as("首轮独立连接 PROCESSING").isEqualTo(CONCURRENCY);
-        assertThat(first.pending()).as("首轮独立连接 PENDING").isEqualTo(TASK_COUNT - CONCURRENCY);
-        assertThat(first.success()).as("首轮尚无成功").isEqualTo(0);
-        assertThat(first.pendingWithAttempts()).as("未领取行 attempts 必须为 0").isEqualTo(0);
-        assertThat(ListDueProbe.limits)
-                .as("首轮必须发出 listDue，且 LIMIT 绑定空槽")
-                .isNotEmpty();
-        int firstLimit = ListDueProbe.limits.get(0);
-        assertThat(firstLimit)
-                .as("首轮请求上限不得超过并发 4；超限即使终态正确也失败")
-                .isEqualTo(CONCURRENCY);
-        assertThat(first.processing())
-                .as("返回数 ≤ 请求上限 ≤ 实际预留 ≤ min(空槽, 32)")
-                .isLessThanOrEqualTo(firstLimit);
-
-        int limitsAfterFirst = ListDueProbe.limits.size();
-        ListenerGate.releaseAll.countDown();
-        Snapshot drained = awaitSnapshot(TASK_COUNT, 0, 0, WAIT);
-        long drainedAt = System.nanoTime();
-        assertThat(TimeUnit.NANOSECONDS.toMillis(drainedAt - fourEnteredAt))
-                .as("积压须由还槽/循环持续补位排空，不得等 %s 扫描定时器".formatted(SCAN_INTERVAL))
-                .isLessThan(SCAN_INTERVAL.toMillis() / 2);
-        assertThat(TimeUnit.NANOSECONDS.toMillis(drainedAt - startedAt))
-                .as("全部完成必须发生在首轮扫描周期内")
-                .isLessThan(SCAN_INTERVAL.toMillis());
-        assertThat(drained.success()).as("全部任务 SUCCESS").isEqualTo(TASK_COUNT);
-        assertThat(drained.processing()).as("排空后不得残留 PROCESSING").isEqualTo(0);
-        assertThat(drained.pending()).as("排空后不得残留 PENDING").isEqualTo(0);
-        assertThat(ListDueProbe.limits.size())
-                .as("放行后只要还有积压就必须继续 listDue，不得停在首轮")
-                .isGreaterThan(limitsAfterFirst);
-        System.out.println("[W01-R03-PG] limits=" + ListDueProbe.limits
-                + " first=" + first
-                + " drained=" + drained
-                + " drainMs=" + TimeUnit.NANOSECONDS.toMillis(drainedAt - fourEnteredAt));
+        long maxGapMs = SCAN_INTERVAL.toMillis() / 4;
+        long prevNonEmpty = -1L;
+        for (W01R0xProbeSupport.CandidateCall call : calls) {
+            if (call.returnedCount() <= 0) {
+                continue;
+            }
+            if (prevNonEmpty > 0L) {
+                long gapMs = TimeUnit.NANOSECONDS.toMillis(call.timestampNanos() - prevNonEmpty);
+                assertThat(gapMs)
+                        .as("相邻非空补位轮次间隔不得停顿等定时扫描（阈值 %sms）", maxGapMs)
+                        .isLessThan(maxGapMs);
+            }
+            prevNonEmpty = call.timestampNanos();
+        }
     }
 
     private static Snapshot awaitSnapshot(int success, int processing, int pending, Duration timeout)
@@ -256,12 +281,12 @@ class PostgresW01R03DrainBacklogContainerTest {
         return DriverManager.getConnection(container.getJdbcUrl(), container.getUsername(), container.getPassword());
     }
 
-    private static ConfigurableApplicationContext startReplica() {
+    private static ConfigurableApplicationContext startReplica(int concurrency) {
         SpringApplication app = new SpringApplication(ReplicaApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
         return app.run(
                 "--deferx.redis.enabled=false",
-                "--deferx.worker.concurrency=" + CONCURRENCY,
+                "--deferx.worker.concurrency=" + concurrency,
                 "--deferx.worker.scan-interval=30s",
                 "--deferx.worker.recovery-interval=1h",
                 "--deferx.worker.shutdown-timeout=8s",
@@ -284,99 +309,17 @@ class PostgresW01R03DrainBacklogContainerTest {
         static DataSource dataSource;
     }
 
-    static final class ListDueProbe {
-        static final AtomicBoolean armed = new AtomicBoolean();
-        static final List<Integer> limits = new CopyOnWriteArrayList<>();
-
-        static void reset() {
-            armed.set(false);
-            limits.clear();
-        }
-    }
-
     static final class ListenerGate {
         static final AtomicInteger entered = new AtomicInteger();
-        static volatile CountDownLatch fourEntered = new CountDownLatch(CONCURRENCY);
+        static volatile int targetSlots = 4;
+        static volatile CountDownLatch allSlotsEntered = new CountDownLatch(4);
         static volatile CountDownLatch releaseAll = new CountDownLatch(1);
 
-        static void reset() {
+        static void reset(int concurrency) {
             entered.set(0);
-            fourEntered = new CountDownLatch(CONCURRENCY);
+            targetSlots = concurrency;
+            allSlotsEntered = new CountDownLatch(concurrency);
             releaseAll = new CountDownLatch(1);
-        }
-    }
-
-    static final class ProbingDataSource extends DelegatingDataSource {
-        ProbingDataSource(DataSource target) {
-            super(target);
-        }
-
-        @Override
-        public Connection getConnection() throws SQLException {
-            return probeConnection(super.getConnection());
-        }
-
-        @Override
-        public Connection getConnection(String username, String password) throws SQLException {
-            return probeConnection(super.getConnection(username, password));
-        }
-
-        private static Connection probeConnection(Connection conn) {
-            return (Connection) Proxy.newProxyInstance(
-                    Connection.class.getClassLoader(),
-                    new Class<?>[] {Connection.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("prepareStatement".equals(method.getName())
-                                    && args != null && args.length >= 1 && args[0] instanceof String sql
-                                    && isListDueSql(sql)) {
-                                PreparedStatement ps = (PreparedStatement) method.invoke(conn, args);
-                                return probeListDue(ps);
-                            }
-                            if ("unwrap".equals(method.getName())) {
-                                return conn.unwrap((Class<?>) args[0]);
-                            }
-                            if ("isWrapperFor".equals(method.getName())) {
-                                return conn.isWrapperFor((Class<?>) args[0]);
-                            }
-                            return method.invoke(conn, args);
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
-        }
-
-        private static boolean isListDueSql(String sql) {
-            String normalized = sql.replace("`", "").toLowerCase(Locale.ROOT);
-            return normalized.contains("from deferx_task")
-                    && normalized.contains("limit ?")
-                    && normalized.contains("status = 0")
-                    && normalized.contains("execute_at")
-                    && !normalized.contains("lease_until");
-        }
-
-        private static PreparedStatement probeListDue(PreparedStatement ps) {
-            int[] bound = new int[8];
-            return (PreparedStatement) Proxy.newProxyInstance(
-                    PreparedStatement.class.getClassLoader(),
-                    new Class<?>[] {PreparedStatement.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("setInt".equals(method.getName()) && args != null && args.length >= 2) {
-                                int index = (Integer) args[0];
-                                if (index >= 0 && index < bound.length) {
-                                    bound[index] = (Integer) args[1];
-                                }
-                            }
-                            Object result = method.invoke(ps, args);
-                            if ("executeQuery".equals(method.getName()) && ListDueProbe.armed.get()) {
-                                ListDueProbe.limits.add(bound[2]);
-                            }
-                            return result;
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
         }
     }
 
@@ -388,8 +331,8 @@ class PostgresW01R03DrainBacklogContainerTest {
         @Transactional
         public void onTimeout(OrderTimeoutEvent event) {
             int n = ListenerGate.entered.incrementAndGet();
-            if (n <= CONCURRENCY) {
-                ListenerGate.fourEntered.countDown();
+            if (n <= ListenerGate.targetSlots) {
+                ListenerGate.allSlotsEntered.countDown();
             }
             DualReplicaTestHarness.awaitLatch(ListenerGate.releaseAll, WAIT, "R-03 首轮快照后再放行全部监听");
         }
@@ -405,7 +348,7 @@ class PostgresW01R03DrainBacklogContainerTest {
     static class ReplicaApp {
         @Bean
         DataSource dataSource() {
-            return new ProbingDataSource(ReplicaDbHolder.dataSource);
+            return LIST_DUE_PROBE.wrap(ReplicaDbHolder.dataSource);
         }
 
         @Bean

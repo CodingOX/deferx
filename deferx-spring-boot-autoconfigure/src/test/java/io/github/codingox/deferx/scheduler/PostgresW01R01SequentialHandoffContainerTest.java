@@ -6,9 +6,11 @@ import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import io.github.codingox.deferx.probe.DualReplicaTestHarness;
+import io.github.codingox.deferx.scheduler.support.W01R0xProbeSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +30,6 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -50,17 +51,21 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * W-01 / R-01：PostgreSQL 15.20 纯 DB。同批至少两条候选时，第一条领取提交并交接进监听后，
- * 第二条仍可被挡在发起 DB 领取之前；独立连接看到第一条 PROCESSING、第二条 PENDING。
+ * W-01 / R-01：PostgreSQL 15.20 纯 DB。确保同批取得至少两条候选（单次 listDue 返回 >= 2），
+ * 第一条领取提交并交接进监听后，第二条仍被挡在发起 DB 领取前；放行后两条均收尾 SUCCESS。
  *
  * @author CodingOX
  * @since 2026-12-24
@@ -71,6 +76,7 @@ class PostgresW01R01SequentialHandoffContainerTest {
 
     private static final short STATUS_PENDING = 0;
     private static final short STATUS_PROCESSING = 1;
+    private static final short STATUS_SUCCESS = 2;
     private static final long ORDER_1 = 15001L;
     private static final long ORDER_2 = 15002L;
     private static final Duration WAIT = Duration.ofSeconds(15);
@@ -79,6 +85,8 @@ class PostgresW01R01SequentialHandoffContainerTest {
     private static ConfigurableApplicationContext replica;
     private static DeferXScheduler scheduler;
     private static DeferXWorker worker;
+    private static final W01R0xProbeSupport.ListDueProbe LIST_DUE_PROBE = new W01R0xProbeSupport.ListDueProbe();
+    private static final W01R0xProbeSupport.DiscoveryRecorder RECORDER = new W01R0xProbeSupport.DiscoveryRecorder();
 
     @BeforeAll
     @Timeout(240)
@@ -107,6 +115,24 @@ class PostgresW01R01SequentialHandoffContainerTest {
         replica = startReplica();
         scheduler = replica.getBean(DeferXScheduler.class);
         worker = replica.getBean(DeferXWorker.class);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDiscovery(WorkerDiagnostics.DiscoveryEvent event) {
+                RECORDER.onDiscovery(event);
+            }
+
+            @Override
+            public void onBeforeHandoff(UUID taskId, UUID claimToken, String eventType) {
+                if (!EventLog.events.contains("first-handoff")) {
+                    EventLog.record("first-handoff");
+                }
+            }
+
+            @Override
+            public void onHandoff(WorkerDiagnostics.HandoffEvent event) {
+                RECORDER.onHandoff(event);
+            }
+        });
     }
 
     @AfterAll
@@ -124,6 +150,8 @@ class PostgresW01R01SequentialHandoffContainerTest {
     @BeforeEach
     void cleanTables() throws SQLException {
         worker.stop();
+        LIST_DUE_PROBE.reset();
+        RECORDER.reset();
         SecondClaimGate.reset();
         ListenerGate.reset();
         EventLog.reset();
@@ -151,9 +179,12 @@ class PostgresW01R01SequentialHandoffContainerTest {
                 new OrderTimeoutEvent(ORDER_2), Instant.parse("2020-01-01T00:00:00Z"));
         assertThat(created1).isInstanceOf(ScheduleResult.Created.class);
         assertThat(created2).isInstanceOf(ScheduleResult.Created.class);
-        UUID task1 = ((ScheduleResult.Created) created1).taskId();
-        UUID task2 = ((ScheduleResult.Created) created2).taskId();
+        Map<Long, UUID> orderToTask = new ConcurrentHashMap<>();
+        orderToTask.put(ORDER_1, ((ScheduleResult.Created) created1).taskId());
+        orderToTask.put(ORDER_2, ((ScheduleResult.Created) created2).taskId());
 
+        LIST_DUE_PROBE.armed.set(true);
+        RECORDER.arm();
         SecondClaimGate.armed.set(true);
         worker.start();
 
@@ -165,31 +196,87 @@ class PostgresW01R01SequentialHandoffContainerTest {
                 .as("挡住第二条 DB 领取时第二条不得进入监听")
                 .isEqualTo(1L);
 
+        assertThat(LIST_DUE_PROBE.calls)
+                .as("被挡窗口内必须仅发起 1 次 listDue")
+                .hasSize(1);
+        assertThat(LIST_DUE_PROBE.calls.get(0).returnedCount())
+                .as("同批 listDue 返回候选数必须 >= 2")
+                .isGreaterThanOrEqualTo(2);
+        assertThat(RECORDER.discoveries).hasSize(1);
+        W01R0xProbeSupport.assertDiscoveryInvariant(RECORDER.discoveries.get(0), 4);
+        assertThat(RECORDER.discoveries.get(0).returnedCount()).isGreaterThanOrEqualTo(2);
+
+        long firstOrder = ListenerGate.firstOrderId.get();
+        long secondOrder = firstOrder == ORDER_1 ? ORDER_2 : ORDER_1;
+        UUID firstTaskId = orderToTask.get(firstOrder);
+        UUID secondTaskId = orderToTask.get(secondOrder);
+
         TaskRow row1;
         TaskRow row2;
         try (Connection observer = openIndependentConnection()) {
-            row1 = readTask(observer, task1);
-            row2 = readTask(observer, task2);
+            row1 = readTask(observer, firstTaskId);
+            row2 = readTask(observer, secondTaskId);
         }
         assertThat(row1.status()).as("第一条必须已提交为 PROCESSING").isEqualTo(STATUS_PROCESSING);
         assertThat(row1.attempts()).as("第一条提交消耗一次领取").isEqualTo(1);
         assertThat(row2.status()).as("第二条仍应 PENDING").isEqualTo(STATUS_PENDING);
         assertThat(row2.attempts()).as("第二条不得预领消耗次数").isEqualTo(0);
 
-        List<String> events = EventLog.snapshot();
-        System.out.println("[W01-R01-PG 事件] " + events);
-        assertThat(events)
-                .as("须命中同批窗口：第一条提交 → 第一条监听 → 第二条领取被挡")
-                .contains("first-commit", "listener-1-enter", "second-claim-blocked");
-        assertThat(events.indexOf("first-commit"))
-                .as("第一条提交确认必须早于监听进入")
-                .isLessThan(events.indexOf("listener-1-enter"));
-
         SecondClaimGate.armed.set(false);
+        EventLog.record("second-gate-released");
         SecondClaimGate.allow.countDown();
         DualReplicaTestHarness.awaitLatch(
                 ListenerGate.secondEntered, WAIT, "放行第二条领取后应进入监听");
         ListenerGate.allowReturn.countDown();
+
+        awaitSuccess(firstTaskId, WAIT);
+        awaitSuccess(secondTaskId, WAIT);
+
+        List<String> events = EventLog.snapshot();
+        System.out.println("[W01-R01-PG 事件] firstTaskId=" + firstTaskId
+                + " secondTaskId=" + secondTaskId
+                + " listDueCalls=" + LIST_DUE_PROBE.calls
+                + " events=" + events);
+        assertThat(events).contains(
+                "first-commit",
+                "first-handoff",
+                "listener-1-enter",
+                "second-claim-blocked",
+                "second-gate-released",
+                "second-claim-entered",
+                "listener-2-enter"
+        );
+        assertThat(events.indexOf("first-commit"))
+                .isLessThan(events.indexOf("first-handoff"));
+        assertThat(events.indexOf("first-handoff"))
+                .isLessThan(events.indexOf("listener-1-enter"));
+        assertThat(events.indexOf("second-claim-blocked"))
+                .isLessThan(events.indexOf("second-gate-released"));
+        assertThat(events.indexOf("second-gate-released"))
+                .isLessThan(events.indexOf("second-claim-entered"));
+        assertThat(events.indexOf("second-claim-entered"))
+                .isLessThan(events.indexOf("listener-2-enter"));
+    }
+
+    private static void awaitSuccess(UUID taskId, Duration timeout) throws SQLException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        TaskRow last = null;
+        while (System.nanoTime() < deadline) {
+            try (Connection observer = openIndependentConnection()) {
+                last = readTask(observer, taskId);
+            }
+            if (last.status() == STATUS_SUCCESS && last.attempts() == 1) {
+                return;
+            }
+            CountDownLatch tick = new CountDownLatch(1);
+            try {
+                tick.await(25, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待任务收尾被中断", ex);
+            }
+        }
+        throw new AssertionError("任务 " + taskId + " 未在窗口内收尾 SUCCESS，last=" + last);
     }
 
     private static TaskRow readTask(Connection conn, UUID taskId) throws SQLException {
@@ -199,14 +286,19 @@ class PostgresW01R01SequentialHandoffContainerTest {
                 """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setObject(1, taskId);
-            try (ResultSet rs = ps.executeQuery()) {
-                assertThat(rs.next()).as("独立连接应查到任务 %s", taskId).isTrue();
+            try (ResultSet rs = rsOrFail(ps, taskId)) {
                 return new TaskRow(
                         rs.getShort("status"),
                         rs.getInt("attempts"),
                         rs.getObject("claim_token", UUID.class));
             }
         }
+    }
+
+    private static ResultSet rsOrFail(PreparedStatement ps, UUID taskId) throws SQLException {
+        ResultSet rs = ps.executeQuery();
+        assertThat(rs.next()).as("独立连接应查到任务 %s", taskId).isTrue();
+        return rs;
     }
 
     private static Connection openIndependentConnection() throws SQLException {
@@ -272,11 +364,13 @@ class PostgresW01R01SequentialHandoffContainerTest {
     }
 
     static final class ListenerGate {
+        static final AtomicLong firstOrderId = new AtomicLong(-1L);
         static volatile CountDownLatch firstEntered = new CountDownLatch(1);
         static volatile CountDownLatch secondEntered = new CountDownLatch(1);
         static volatile CountDownLatch allowReturn = new CountDownLatch(1);
 
         static void reset() {
+            firstOrderId.set(-1L);
             firstEntered = new CountDownLatch(1);
             secondEntered = new CountDownLatch(1);
             allowReturn = new CountDownLatch(1);
@@ -291,7 +385,7 @@ class PostgresW01R01SequentialHandoffContainerTest {
         @Override
         protected void doCommit(DefaultTransactionStatus status) {
             super.doCommit(status);
-            if ("deferx-worker".equals(Thread.currentThread().getName())
+            if (W01R0xProbeSupport.isWorkerThread()
                     && SecondClaimGate.locks.get() == 1
                     && !EventLog.events.contains("first-commit")) {
                 EventLog.record("first-commit");
@@ -299,68 +393,66 @@ class PostgresW01R01SequentialHandoffContainerTest {
         }
     }
 
-    static final class GatedDataSource extends DelegatingDataSource {
-        GatedDataSource(DataSource target) {
-            super(target);
-        }
+    static DataSource wrapGate(DataSource target) {
+        return new org.springframework.jdbc.datasource.DelegatingDataSource(target) {
+            @Override
+            public Connection getConnection() throws SQLException {
+                return gateConnection(super.getConnection());
+            }
 
-        @Override
-        public Connection getConnection() throws SQLException {
-            return gateConnection(super.getConnection());
-        }
+            @Override
+            public Connection getConnection(String username, String password) throws SQLException {
+                return gateConnection(super.getConnection(username, password));
+            }
+        };
+    }
 
-        @Override
-        public Connection getConnection(String username, String password) throws SQLException {
-            return gateConnection(super.getConnection(username, password));
-        }
-
-        private static Connection gateConnection(Connection conn) {
-            return (Connection) Proxy.newProxyInstance(
-                    Connection.class.getClassLoader(),
-                    new Class<?>[] {Connection.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("prepareStatement".equals(method.getName())
-                                    && args != null && args.length >= 1 && args[0] instanceof String sql
-                                    && sql.toUpperCase(Locale.ROOT).contains("FOR UPDATE")) {
-                                PreparedStatement ps = (PreparedStatement) method.invoke(conn, args);
-                                return gateLockStatement(ps);
-                            }
-                            if ("unwrap".equals(method.getName())) {
-                                return conn.unwrap((Class<?>) args[0]);
-                            }
-                            if ("isWrapperFor".equals(method.getName())) {
-                                return conn.isWrapperFor((Class<?>) args[0]);
-                            }
-                            return method.invoke(conn, args);
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
+    private static Connection gateConnection(Connection conn) {
+        return (Connection) Proxy.newProxyInstance(
+                Connection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    try {
+                        if ("prepareStatement".equals(method.getName())
+                                && args != null && args.length >= 1 && args[0] instanceof String sql
+                                && sql.toUpperCase(Locale.ROOT).contains("FOR UPDATE")) {
+                            PreparedStatement ps = (PreparedStatement) method.invoke(conn, args);
+                            return gateLockStatement(ps);
                         }
-                    });
-        }
-
-        private static PreparedStatement gateLockStatement(PreparedStatement ps) {
-            return (PreparedStatement) Proxy.newProxyInstance(
-                    PreparedStatement.class.getClassLoader(),
-                    new Class<?>[] {PreparedStatement.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("executeQuery".equals(method.getName())
-                                    && "deferx-worker".equals(Thread.currentThread().getName())) {
-                                int n = SecondClaimGate.locks.incrementAndGet();
-                                if (n == 2 && SecondClaimGate.armed.get()) {
-                                    EventLog.record("second-claim-blocked");
-                                    SecondClaimGate.blocked.countDown();
-                                    DualReplicaTestHarness.awaitLatch(
-                                            SecondClaimGate.allow, WAIT, "放行同批第二条 FOR UPDATE");
-                                }
-                            }
-                            return method.invoke(ps, args);
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
+                        if ("unwrap".equals(method.getName())) {
+                            return conn.unwrap((Class<?>) args[0]);
                         }
-                    });
-        }
+                        if ("isWrapperFor".equals(method.getName())) {
+                            return conn.isWrapperFor((Class<?>) args[0]);
+                        }
+                        return method.invoke(conn, args);
+                    } catch (InvocationTargetException ex) {
+                        throw ex.getCause();
+                    }
+                });
+    }
+
+    private static PreparedStatement gateLockStatement(PreparedStatement ps) {
+        return (PreparedStatement) Proxy.newProxyInstance(
+                PreparedStatement.class.getClassLoader(),
+                new Class<?>[]{PreparedStatement.class},
+                (proxy, method, args) -> {
+                    try {
+                        if ("executeQuery".equals(method.getName()) && W01R0xProbeSupport.isWorkerThread()) {
+                            int n = SecondClaimGate.locks.incrementAndGet();
+                            if (n == 2 && SecondClaimGate.armed.get()) {
+                                EventLog.record("second-claim-blocked");
+                                SecondClaimGate.blocked.countDown();
+                                DualReplicaTestHarness.awaitLatch(
+                                        SecondClaimGate.allow, WAIT, "放行同批第二条 FOR UPDATE");
+                                EventLog.record("second-claim-entered");
+                            }
+                        }
+                        return method.invoke(ps, args);
+                    } catch (InvocationTargetException ex) {
+                        throw ex.getCause();
+                    }
+                });
     }
 
     @DeferXType("ORDER_TIMEOUT")
@@ -370,10 +462,10 @@ class PostgresW01R01SequentialHandoffContainerTest {
         @DeferXListener
         @Transactional
         public void onTimeout(OrderTimeoutEvent event) {
-            if (event.orderId() == ORDER_1) {
+            if (ListenerGate.firstOrderId.compareAndSet(-1L, event.orderId())) {
                 EventLog.record("listener-1-enter");
                 ListenerGate.firstEntered.countDown();
-            } else if (event.orderId() == ORDER_2) {
+            } else {
                 EventLog.record("listener-2-enter");
                 ListenerGate.secondEntered.countDown();
             }
@@ -391,7 +483,7 @@ class PostgresW01R01SequentialHandoffContainerTest {
     static class ReplicaApp {
         @Bean
         DataSource dataSource() {
-            return new GatedDataSource(ReplicaDbHolder.dataSource);
+            return wrapGate(LIST_DUE_PROBE.wrap(ReplicaDbHolder.dataSource));
         }
 
         @Bean

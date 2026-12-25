@@ -6,9 +6,11 @@ import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import io.github.codingox.deferx.probe.DualReplicaTestHarness;
+import io.github.codingox.deferx.scheduler.support.W01R0xProbeSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +31,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisScriptingCommands;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -43,9 +44,6 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import javax.sql.DataSource;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -54,21 +52,17 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Properties;
-import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * W-01 / R-02 第一案：PostgreSQL 15.20 + Redis 6.2.24。并发 4、预置 20 条到期任务；
- * 首轮 Lua {@code batch=4}，挡住四个监听后独立连接 4 条 PROCESSING / 16 条 PENDING，ZSET 剩 16；
- * 只放行其中一个完成后，还槽补位轮 {@code batch=1}，扫描周期前进入第五个监听，ZSET 剩 15。
+ * 首轮严格 1 次 Lua POP（batch=4, 返回 4），满载不发新弹出；
+ * 放行一个完成后补位轮严格 1 次（batch=1, 返回 1），再满载总弹出严格为 2。
  *
  * @author CodingOX
  * @since 2026-12-24
@@ -99,6 +93,8 @@ class PostgresW01R02RedisCandidateCapContainerTest {
     private static ConfigurableApplicationContext replica;
     private static DeferXScheduler scheduler;
     private static DeferXWorker worker;
+    private static final W01R0xProbeSupport.LuaPopProbe LUA_POP_PROBE = new W01R0xProbeSupport.LuaPopProbe();
+    private static final W01R0xProbeSupport.DiscoveryRecorder RECORDER = new W01R0xProbeSupport.DiscoveryRecorder();
 
     @BeforeAll
     @Timeout(240)
@@ -113,9 +109,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
 
         var info = redis.execInContainer("redis-cli", "INFO", "server");
         System.out.println(info.getStdout());
-        assertThat(info.getStdout())
-                .as("验收 Redis 6.2.x")
-                .contains("redis_version:6.2");
+        assertThat(info.getStdout()).contains("redis_version:6.2");
 
         dataSource = newReplicaDataSource();
         try (Connection conn = dataSource.getConnection()) {
@@ -140,9 +134,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
         try (RedisConnection connection = observerFactory.getConnection()) {
             Properties server = connection.serverCommands().info("server");
             System.out.println("observer INFO server: " + server);
-            assertThat(String.valueOf(server.get("redis_version")))
-                    .as("独立观测连接 redis_version")
-                    .startsWith("6.2");
+            assertThat(String.valueOf(server.get("redis_version"))).startsWith("6.2");
         }
 
         ReplicaDbHolder.dataSource = dataSource;
@@ -151,6 +143,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
         replica = startReplica();
         scheduler = replica.getBean(DeferXScheduler.class);
         worker = replica.getBean(DeferXWorker.class);
+        worker.setDiagnosticObserver(RECORDER);
     }
 
     @AfterAll
@@ -174,7 +167,8 @@ class PostgresW01R02RedisCandidateCapContainerTest {
     @BeforeEach
     void cleanTables() throws SQLException {
         worker.stop();
-        LuaPopProbe.reset();
+        LUA_POP_PROBE.reset();
+        RECORDER.reset();
         ListenerGate.reset();
         try (Connection conn = openIndependentConnection(); Statement stmt = conn.createStatement()) {
             stmt.execute("TRUNCATE TABLE deferx_task");
@@ -185,7 +179,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
 
     @Test
     void shouldCapFirstLuaPopToConcurrencyThenRefillOneSlotOnPostgres15Redis62()
-            throws SQLException, InterruptedException {
+            throws SQLException {
         try (Connection arrange = openIndependentConnection();
              PreparedStatement insert = arrange.prepareStatement(
                      "INSERT INTO demo_orders (order_id, closed) VALUES (?, 0)")) {
@@ -203,80 +197,86 @@ class PostgresW01R02RedisCandidateCapContainerTest {
         awaitQueueCard(TASK_COUNT, REDIS_WAIT);
 
         int popsBefore = worker.redisPopCount();
-        LuaPopProbe.armed.set(true);
+        int skipsBefore = worker.fullLoadSkipCount();
+        LUA_POP_PROBE.armed.set(true);
+        RECORDER.arm();
         long startedAt = System.nanoTime();
         worker.start();
 
         DualReplicaTestHarness.awaitLatch(ListenerGate.fourEntered, WAIT, "首轮四个监听必须进入");
         long fourEnteredAt = System.nanoTime();
-        assertThat(ListenerGate.entered.get())
-                .as("挡住首轮四条时不得再交接更多监听")
-                .isEqualTo(CONCURRENCY);
+        awaitFullLoadSkips(skipsBefore + 1, WAIT);
+        assertThat(ListenerGate.entered.get()).isEqualTo(CONCURRENCY);
 
         Snapshot first;
         try (Connection dbObserver = openIndependentConnection()) {
             first = snapshot(dbObserver);
         }
-        assertThat(first.processing()).as("首轮独立连接 PROCESSING").isEqualTo(CONCURRENCY);
-        assertThat(first.pending()).as("首轮独立连接 PENDING").isEqualTo(TASK_COUNT - CONCURRENCY);
-        assertThat(first.success()).as("首轮尚无成功").isEqualTo(0);
-        assertThat(first.pendingWithAttempts()).as("未领取行 attempts 必须为 0").isEqualTo(0);
-        assertThat(observer.opsForZSet().zCard(QUEUE_KEY))
-                .as("首轮弹出后 Redis 组剩余 16 个成员")
-                .isEqualTo((long) (TASK_COUNT - CONCURRENCY));
-        int firstPops = worker.redisPopCount() - popsBefore;
-        assertThat(firstPops)
-                .as("须有实际 Lua 弹出证据；不能把启动空扫的 DB 兜底当成 Redis 路径")
-                .isEqualTo(CONCURRENCY);
-        assertThat(LuaPopProbe.batches)
-                .as("首轮必须发出 Lua 弹出，且 batch 绑定空槽")
-                .isNotEmpty();
-        int firstBatch = LuaPopProbe.batches.get(0);
-        assertThat(firstBatch)
-                .as("首轮 Lua 请求上限不得超过并发 4；超限即使终态正确也失败")
-                .isEqualTo(CONCURRENCY);
-        assertThat(firstPops)
-                .as("返回数 ≤ 请求上限 ≤ 实际预留 ≤ min(空槽, 32)")
-                .isLessThanOrEqualTo(firstBatch);
+        assertThat(first.processing()).isEqualTo(CONCURRENCY);
+        assertThat(first.pending()).isEqualTo(TASK_COUNT - CONCURRENCY);
+        assertThat(first.success()).isEqualTo(0);
+        assertThat(first.pendingWithAttempts()).isEqualTo(0);
+        assertThat(observer.opsForZSet().zCard(QUEUE_KEY)).isEqualTo((long) (TASK_COUNT - CONCURRENCY));
+        assertThat(worker.redisPopCount() - popsBefore).isEqualTo(CONCURRENCY);
+        assertThat(LUA_POP_PROBE.calls)
+                .as("首轮满载窗口必须严格只有 1 次 Lua POP，无槽不得再弹出")
+                .hasSize(1);
+        assertThat(LUA_POP_PROBE.calls.get(0).limit()).isEqualTo(CONCURRENCY);
+        assertThat(LUA_POP_PROBE.calls.get(0).returnedCount()).isEqualTo(CONCURRENCY);
 
+        int skipsAfterFirst = worker.fullLoadSkipCount();
         ListenerGate.releaseFirst.countDown();
         DualReplicaTestHarness.awaitLatch(ListenerGate.fifthEntered, WAIT, "还槽后须在扫描周期前补位第五条");
         long fifthEnteredAt = System.nanoTime();
+        awaitFullLoadSkips(skipsAfterFirst + 1, WAIT);
         assertThat(TimeUnit.NANOSECONDS.toMillis(fifthEnteredAt - fourEnteredAt))
-                .as("第五条须由还槽唤醒，不得等 %s 扫描定时器".formatted(SCAN_INTERVAL))
                 .isLessThan(SCAN_INTERVAL.toMillis() / 2);
         assertThat(TimeUnit.NANOSECONDS.toMillis(fifthEnteredAt - startedAt))
-                .as("补位必须发生在首轮扫描周期内")
                 .isLessThan(SCAN_INTERVAL.toMillis());
 
         Snapshot second;
         try (Connection dbObserver = openIndependentConnection()) {
             second = snapshot(dbObserver);
         }
-        assertThat(second.success()).as("只放行其中一个后应有 1 条 SUCCESS").isEqualTo(1);
-        assertThat(second.processing()).as("三条仍阻塞 + 补位一条 = 4 条 PROCESSING").isEqualTo(CONCURRENCY);
-        assertThat(second.pending()).as("剩余未领取").isEqualTo(TASK_COUNT - CONCURRENCY - 1);
-        assertThat(second.pendingWithAttempts()).as("未领取行 attempts 仍为 0").isEqualTo(0);
-        assertThat(observer.opsForZSet().zCard(QUEUE_KEY))
-                .as("补位弹出后 Redis 组剩余 15 个成员")
-                .isEqualTo((long) (TASK_COUNT - CONCURRENCY - 1));
-        assertThat(worker.redisPopCount() - popsBefore)
-                .as("补位轮须再 Lua 弹出 1 条")
-                .isEqualTo(CONCURRENCY + 1);
-        assertThat(LuaPopProbe.batches.size())
-                .as("还槽补位必须再发一次 Lua 弹出")
-                .isGreaterThanOrEqualTo(2);
-        int refillBatch = LuaPopProbe.batches.get(1);
-        assertThat(refillBatch)
-                .as("单槽归还后的补位轮 Lua 请求上限必须为 1")
-                .isEqualTo(1);
-        System.out.println("[W01-R02-PG-Redis] batches=" + LuaPopProbe.batches
+        assertThat(second.success()).isEqualTo(1);
+        assertThat(second.processing()).isEqualTo(CONCURRENCY);
+        assertThat(second.pending()).isEqualTo(TASK_COUNT - CONCURRENCY - 1);
+        assertThat(second.pendingWithAttempts()).isEqualTo(0);
+        assertThat(observer.opsForZSet().zCard(QUEUE_KEY)).isEqualTo((long) (TASK_COUNT - CONCURRENCY - 1));
+        assertThat(worker.redisPopCount() - popsBefore).isEqualTo(CONCURRENCY + 1);
+        assertThat(LUA_POP_PROBE.calls)
+                .as("还槽补位后再次满载，总 Lua POP 必须严格为 2")
+                .hasSize(2);
+        assertThat(LUA_POP_PROBE.calls.get(1).limit()).isEqualTo(1);
+        assertThat(LUA_POP_PROBE.calls.get(1).returnedCount()).isEqualTo(1);
+        for (WorkerDiagnostics.DiscoveryEvent event : RECORDER.snapshotDiscoveries()) {
+            W01R0xProbeSupport.assertDiscoveryInvariant(event, CONCURRENCY);
+        }
+        System.out.println("[W01-R02-PG-Redis] calls=" + LUA_POP_PROBE.calls
                 + " popsDelta=" + (worker.redisPopCount() - popsBefore)
                 + " first=" + first
                 + " second=" + second
+                + " fullLoadSkips=" + (worker.fullLoadSkipCount() - skipsBefore)
                 + " refillMs=" + TimeUnit.NANOSECONDS.toMillis(fifthEnteredAt - fourEnteredAt));
 
         ListenerGate.releaseRest.countDown();
+    }
+
+    private static void awaitFullLoadSkips(int minTotal, Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (worker.fullLoadSkipCount() >= minTotal) {
+                return;
+            }
+            CountDownLatch tick = new CountDownLatch(1);
+            try {
+                tick.await(20, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待满载跳过被中断", ex);
+            }
+        }
+        throw new AssertionError("超时未等到 fullLoadSkipCount >= " + minTotal + "，实际=" + worker.fullLoadSkipCount());
     }
 
     private static Snapshot snapshot(Connection conn) throws SQLException {
@@ -320,8 +320,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
                 throw new AssertionError("等待 ZSET 成员被中断", ex);
             }
         }
-        throw new AssertionError("独立 Redis 未观测到 " + expected + " 个 ZSET 成员 key="
-                + QUEUE_KEY + " lastCard=" + last);
+        throw new AssertionError("独立 Redis 未观测到 " + expected + " 个 ZSET 成员 lastCard=" + last);
     }
 
     private static ConfigurableApplicationContext startReplica() {
@@ -356,8 +355,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
     }
 
     private static Connection openIndependentConnection() throws SQLException {
-        return DriverManager.getConnection(
-                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+        return DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
     }
 
     record Snapshot(int pending, int processing, int success, int pendingWithAttempts) {}
@@ -369,31 +367,6 @@ class PostgresW01R02RedisCandidateCapContainerTest {
     static final class RedisHolder {
         static String host;
         static int port;
-    }
-
-    static final class LuaPopProbe {
-        static final AtomicBoolean armed = new AtomicBoolean();
-        static final List<Integer> batches = new CopyOnWriteArrayList<>();
-
-        static void reset() {
-            armed.set(false);
-            batches.clear();
-        }
-
-        static void recordIfPop(Object[] args) {
-            // DefaultScriptExecutor 先 evalSha(String sha, ...)；脚本已缓存时不会落到 eval(byte[]).
-            // POP Lua：1 个 KEY + cutoff + batch，用参数个数识别，不依赖脚本正文。
-            if (!armed.get() || args == null || args.length < 4) {
-                return;
-            }
-            if (!(args[2] instanceof Integer numKeys) || numKeys != 1) {
-                return;
-            }
-            if (!(args[3] instanceof byte[][] keysAndArgs) || keysAndArgs.length != 3) {
-                return;
-            }
-            batches.add(Integer.parseInt(new String(keysAndArgs[2], StandardCharsets.UTF_8)));
-        }
     }
 
     static final class ListenerGate {
@@ -410,42 +383,6 @@ class PostgresW01R02RedisCandidateCapContainerTest {
             releaseFirst = new CountDownLatch(1);
             releaseRest = new CountDownLatch(1);
         }
-    }
-
-    static RedisConnection probeConnection(RedisConnection conn) {
-        return (RedisConnection) Proxy.newProxyInstance(
-                RedisConnection.class.getClassLoader(),
-                new Class<?>[] {RedisConnection.class},
-                (proxy, method, args) -> {
-                    try {
-                        if ("eval".equals(method.getName()) || "evalSha".equals(method.getName())) {
-                            LuaPopProbe.recordIfPop(args);
-                        }
-                        Object result = method.invoke(conn, args);
-                        if ("scriptingCommands".equals(method.getName()) && result != null) {
-                            return probeScripting(result);
-                        }
-                        return result;
-                    } catch (InvocationTargetException ex) {
-                        throw ex.getCause();
-                    }
-                });
-    }
-
-    static RedisScriptingCommands probeScripting(Object commands) {
-        return (RedisScriptingCommands) Proxy.newProxyInstance(
-                RedisScriptingCommands.class.getClassLoader(),
-                new Class<?>[] {RedisScriptingCommands.class},
-                (proxy, method, args) -> {
-                    try {
-                        if ("eval".equals(method.getName()) || "evalSha".equals(method.getName())) {
-                            LuaPopProbe.recordIfPop(args);
-                        }
-                        return method.invoke(commands, args);
-                    } catch (InvocationTargetException ex) {
-                        throw ex.getCause();
-                    }
-                });
     }
 
     @DeferXType("ORDER_TIMEOUT")
@@ -494,20 +431,7 @@ class PostgresW01R02RedisCandidateCapContainerTest {
                     RedisHolder.host, RedisHolder.port);
             LettuceConnectionFactory raw = new LettuceConnectionFactory(cfg);
             raw.afterPropertiesSet();
-            return (RedisConnectionFactory) Proxy.newProxyInstance(
-                    RedisConnectionFactory.class.getClassLoader(),
-                    new Class<?>[] {RedisConnectionFactory.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("getConnection".equals(method.getName())
-                                    && (args == null || args.length == 0)) {
-                                return probeConnection(raw.getConnection());
-                            }
-                            return method.invoke(raw, args);
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
+            return LUA_POP_PROBE.wrap(raw);
         }
 
         @Bean

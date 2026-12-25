@@ -6,9 +6,11 @@ import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import io.github.codingox.deferx.probe.DualReplicaTestHarness;
+import io.github.codingox.deferx.scheduler.support.W01R0xProbeSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +31,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisScriptingCommands;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -43,9 +44,6 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import javax.sql.DataSource;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -54,21 +52,16 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.Properties;
-import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * W-01 / R-02 第二案：MySQL 5.7.44 + Redis 6.2.24。并发 33、预置 40 条到期任务；
- * 首轮 Lua {@code batch=32}，不放行任何已开始的监听；下一轮 {@code batch=1} 由循环补位，
- * 33 个监听进入后独立连接 33 条 PROCESSING / 7 条 PENDING，ZSET 剩 7。
+ * 严格 2 次 Lua POP：首轮 batch=32 且实取 32，下一轮 batch=1 且实取 1，满载不发新弹出。
  *
  * @author CodingOX
  * @since 2026-12-24
@@ -100,6 +93,8 @@ class MySqlW01R02RedisInternalCapContainerTest {
     private static ConfigurableApplicationContext replica;
     private static DeferXScheduler scheduler;
     private static DeferXWorker worker;
+    private static final W01R0xProbeSupport.LuaPopProbe LUA_POP_PROBE = new W01R0xProbeSupport.LuaPopProbe();
+    private static final W01R0xProbeSupport.DiscoveryRecorder RECORDER = new W01R0xProbeSupport.DiscoveryRecorder();
 
     @BeforeAll
     @Timeout(240)
@@ -114,9 +109,7 @@ class MySqlW01R02RedisInternalCapContainerTest {
 
         var info = redis.execInContainer("redis-cli", "INFO", "server");
         System.out.println(info.getStdout());
-        assertThat(info.getStdout())
-                .as("验收 Redis 6.2.x")
-                .contains("redis_version:6.2");
+        assertThat(info.getStdout()).contains("redis_version:6.2");
 
         dataSource = newReplicaDataSource();
         try (Connection conn = dataSource.getConnection()) {
@@ -141,9 +134,7 @@ class MySqlW01R02RedisInternalCapContainerTest {
         try (RedisConnection connection = observerFactory.getConnection()) {
             Properties server = connection.serverCommands().info("server");
             System.out.println("observer INFO server: " + server);
-            assertThat(String.valueOf(server.get("redis_version")))
-                    .as("独立观测连接 redis_version")
-                    .startsWith("6.2");
+            assertThat(String.valueOf(server.get("redis_version"))).startsWith("6.2");
         }
 
         ReplicaDbHolder.dataSource = dataSource;
@@ -152,6 +143,7 @@ class MySqlW01R02RedisInternalCapContainerTest {
         replica = startReplica();
         scheduler = replica.getBean(DeferXScheduler.class);
         worker = replica.getBean(DeferXWorker.class);
+        worker.setDiagnosticObserver(RECORDER);
     }
 
     @AfterAll
@@ -174,7 +166,8 @@ class MySqlW01R02RedisInternalCapContainerTest {
     @BeforeEach
     void cleanTables() throws SQLException {
         worker.stop();
-        LuaPopProbe.reset();
+        LUA_POP_PROBE.reset();
+        RECORDER.reset();
         ListenerGate.reset();
         try (Connection conn = openIndependentConnection(); Statement stmt = conn.createStatement()) {
             stmt.execute("TRUNCATE TABLE deferx_task");
@@ -203,7 +196,9 @@ class MySqlW01R02RedisInternalCapContainerTest {
         awaitQueueCard(TASK_COUNT, REDIS_WAIT);
 
         int popsBefore = worker.redisPopCount();
-        LuaPopProbe.armed.set(true);
+        int skipsBefore = worker.fullLoadSkipCount();
+        LUA_POP_PROBE.armed.set(true);
+        RECORDER.arm();
         long startedAt = System.nanoTime();
         worker.start();
 
@@ -211,45 +206,57 @@ class MySqlW01R02RedisInternalCapContainerTest {
         long thirtyTwoAt = System.nanoTime();
         DualReplicaTestHarness.awaitLatch(ListenerGate.thirtyThreeEntered, WAIT, "剩余 1 槽须在扫描周期前补位第 33 条");
         long thirtyThreeAt = System.nanoTime();
+        awaitFullLoadSkips(skipsBefore + 1, WAIT);
         assertThat(TimeUnit.NANOSECONDS.toMillis(thirtyThreeAt - thirtyTwoAt))
-                .as("第 33 条须由循环补位，不得等 %s 扫描定时器".formatted(SCAN_INTERVAL))
                 .isLessThan(SCAN_INTERVAL.toMillis() / 2);
         assertThat(TimeUnit.NANOSECONDS.toMillis(thirtyThreeAt - startedAt))
-                .as("补位必须发生在首轮扫描周期内")
                 .isLessThan(SCAN_INTERVAL.toMillis());
-        assertThat(ListenerGate.entered.get())
-                .as("不放行任何已开始监听时，进入数必须停在 33")
-                .isEqualTo(CONCURRENCY);
+        assertThat(ListenerGate.entered.get()).isEqualTo(CONCURRENCY);
 
         Snapshot second;
         try (Connection dbObserver = openIndependentConnection()) {
             second = snapshot(dbObserver);
         }
-        assertThat(second.success()).as("不放行监听时不得有 SUCCESS").isEqualTo(0);
-        assertThat(second.processing()).as("33 条处理中").isEqualTo(CONCURRENCY);
-        assertThat(second.pending()).as("剩余未领取").isEqualTo(TASK_COUNT - CONCURRENCY);
-        assertThat(second.pendingWithAttempts()).as("未领取行 attempts 仍为 0").isEqualTo(0);
-        assertThat(observer.opsForZSet().zCard(QUEUE_KEY))
-                .as("补位弹出后 Redis 组剩余 7 个成员")
-                .isEqualTo((long) (TASK_COUNT - CONCURRENCY));
-        assertThat(worker.redisPopCount() - popsBefore)
-                .as("须有实际 Lua 弹出 33 条；不能把启动空扫的 DB 兜底当成 Redis 路径")
-                .isEqualTo(CONCURRENCY);
-        assertThat(LuaPopProbe.batches.size())
-                .as("必须分两轮弹出：内部上限 32 后再补 1，不能一次 batch=33")
-                .isGreaterThanOrEqualTo(2);
-        assertThat(LuaPopProbe.batches.get(0))
-                .as("首轮 Lua 请求上限必须为内部上限 32")
-                .isEqualTo(INTERNAL_CAP);
-        assertThat(LuaPopProbe.batches.get(1))
-                .as("下一轮 Lua 请求上限必须为 1")
-                .isEqualTo(1);
-        System.out.println("[W01-R02-MySQL-Redis-Cap32] batches=" + LuaPopProbe.batches
+        assertThat(second.success()).isEqualTo(0);
+        assertThat(second.processing()).isEqualTo(CONCURRENCY);
+        assertThat(second.pending()).isEqualTo(TASK_COUNT - CONCURRENCY);
+        assertThat(second.pendingWithAttempts()).isEqualTo(0);
+        assertThat(observer.opsForZSet().zCard(QUEUE_KEY)).isEqualTo((long) (TASK_COUNT - CONCURRENCY));
+        assertThat(worker.redisPopCount() - popsBefore).isEqualTo(CONCURRENCY);
+        assertThat(LUA_POP_PROBE.calls)
+                .as("内部上限 32 后补 1 即满载，总 Lua POP 必须严格为 2")
+                .hasSize(2);
+        assertThat(LUA_POP_PROBE.calls.get(0).limit()).isEqualTo(INTERNAL_CAP);
+        assertThat(LUA_POP_PROBE.calls.get(0).returnedCount()).isEqualTo(INTERNAL_CAP);
+        assertThat(LUA_POP_PROBE.calls.get(1).limit()).isEqualTo(1);
+        assertThat(LUA_POP_PROBE.calls.get(1).returnedCount()).isEqualTo(1);
+        for (WorkerDiagnostics.DiscoveryEvent event : RECORDER.snapshotDiscoveries()) {
+            W01R0xProbeSupport.assertDiscoveryInvariant(event, CONCURRENCY);
+        }
+        System.out.println("[W01-R02-MySQL-Redis-Cap32] calls=" + LUA_POP_PROBE.calls
                 + " popsDelta=" + (worker.redisPopCount() - popsBefore)
                 + " snapshot=" + second
+                + " fullLoadSkips=" + (worker.fullLoadSkipCount() - skipsBefore)
                 + " refillMs=" + TimeUnit.NANOSECONDS.toMillis(thirtyThreeAt - thirtyTwoAt));
 
         ListenerGate.releaseAll.countDown();
+    }
+
+    private static void awaitFullLoadSkips(int minTotal, Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (worker.fullLoadSkipCount() >= minTotal) {
+                return;
+            }
+            CountDownLatch tick = new CountDownLatch(1);
+            try {
+                tick.await(20, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待满载跳过被中断", ex);
+            }
+        }
+        throw new AssertionError("超时未等到 fullLoadSkipCount >= " + minTotal + "，实际=" + worker.fullLoadSkipCount());
     }
 
     private static Snapshot snapshot(Connection conn) throws SQLException {
@@ -293,8 +300,7 @@ class MySqlW01R02RedisInternalCapContainerTest {
                 throw new AssertionError("等待 ZSET 成员被中断", ex);
             }
         }
-        throw new AssertionError("独立 Redis 未观测到 " + expected + " 个 ZSET 成员 key="
-                + QUEUE_KEY + " lastCard=" + last);
+        throw new AssertionError("独立 Redis 未观测到 " + expected + " 个 ZSET 成员 lastCard=" + last);
     }
 
     private static ConfigurableApplicationContext startReplica() {
@@ -343,31 +349,6 @@ class MySqlW01R02RedisInternalCapContainerTest {
         static int port;
     }
 
-    static final class LuaPopProbe {
-        static final AtomicBoolean armed = new AtomicBoolean();
-        static final List<Integer> batches = new CopyOnWriteArrayList<>();
-
-        static void reset() {
-            armed.set(false);
-            batches.clear();
-        }
-
-        static void recordIfPop(Object[] args) {
-            // DefaultScriptExecutor 先 evalSha(String sha, ...)；脚本已缓存时不会落到 eval(byte[]).
-            // POP Lua：1 个 KEY + cutoff + batch，用参数个数识别，不依赖脚本正文。
-            if (!armed.get() || args == null || args.length < 4) {
-                return;
-            }
-            if (!(args[2] instanceof Integer numKeys) || numKeys != 1) {
-                return;
-            }
-            if (!(args[3] instanceof byte[][] keysAndArgs) || keysAndArgs.length != 3) {
-                return;
-            }
-            batches.add(Integer.parseInt(new String(keysAndArgs[2], StandardCharsets.UTF_8)));
-        }
-    }
-
     static final class ListenerGate {
         static final AtomicInteger entered = new AtomicInteger();
         static volatile CountDownLatch thirtyTwoEntered = new CountDownLatch(INTERNAL_CAP);
@@ -380,42 +361,6 @@ class MySqlW01R02RedisInternalCapContainerTest {
             thirtyThreeEntered = new CountDownLatch(1);
             releaseAll = new CountDownLatch(1);
         }
-    }
-
-    static RedisConnection probeConnection(RedisConnection conn) {
-        return (RedisConnection) Proxy.newProxyInstance(
-                RedisConnection.class.getClassLoader(),
-                new Class<?>[] {RedisConnection.class},
-                (proxy, method, args) -> {
-                    try {
-                        if ("eval".equals(method.getName()) || "evalSha".equals(method.getName())) {
-                            LuaPopProbe.recordIfPop(args);
-                        }
-                        Object result = method.invoke(conn, args);
-                        if ("scriptingCommands".equals(method.getName()) && result != null) {
-                            return probeScripting(result);
-                        }
-                        return result;
-                    } catch (InvocationTargetException ex) {
-                        throw ex.getCause();
-                    }
-                });
-    }
-
-    static RedisScriptingCommands probeScripting(Object commands) {
-        return (RedisScriptingCommands) Proxy.newProxyInstance(
-                RedisScriptingCommands.class.getClassLoader(),
-                new Class<?>[] {RedisScriptingCommands.class},
-                (proxy, method, args) -> {
-                    try {
-                        if ("eval".equals(method.getName()) || "evalSha".equals(method.getName())) {
-                            LuaPopProbe.recordIfPop(args);
-                        }
-                        return method.invoke(commands, args);
-                    } catch (InvocationTargetException ex) {
-                        throw ex.getCause();
-                    }
-                });
     }
 
     @DeferXType("ORDER_TIMEOUT")
@@ -460,20 +405,7 @@ class MySqlW01R02RedisInternalCapContainerTest {
                     RedisHolder.host, RedisHolder.port);
             LettuceConnectionFactory raw = new LettuceConnectionFactory(cfg);
             raw.afterPropertiesSet();
-            return (RedisConnectionFactory) Proxy.newProxyInstance(
-                    RedisConnectionFactory.class.getClassLoader(),
-                    new Class<?>[] {RedisConnectionFactory.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("getConnection".equals(method.getName())
-                                    && (args == null || args.length == 0)) {
-                                return probeConnection(raw.getConnection());
-                            }
-                            return method.invoke(raw, args);
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
+            return LUA_POP_PROBE.wrap(raw);
         }
 
         @Bean

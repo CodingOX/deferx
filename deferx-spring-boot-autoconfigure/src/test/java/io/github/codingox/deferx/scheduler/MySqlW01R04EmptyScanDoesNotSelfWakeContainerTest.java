@@ -6,9 +6,11 @@ import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
 import io.github.codingox.deferx.probe.BaselineDatabaseContainers;
 import io.github.codingox.deferx.probe.DualReplicaTestHarness;
+import io.github.codingox.deferx.scheduler.support.W01R0xProbeSupport;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +30,6 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DelegatingDataSource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
@@ -36,8 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.testcontainers.containers.MySQLContainer;
 
 import javax.sql.DataSource;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -46,42 +45,35 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
-import java.util.Locale;
-import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * W-01 / R-04：MySQL 5.7.44 纯 DB。并发 4、预置 20 条到期任务排空后，
- * 捕获一次真实空候选查询；还槽后到下次扫描前不得再请求候选。
+ * W-01 / R-04：MySQL 5.7.44 纯 DB。覆盖两案（并发 4 / 20 条、并发 33 / 40 条）；
+ * 排空且全部执行槽归还后捕获真实空候选查询，以空闲等待进入为起点、定时扫描到点为终点，
+ * 断言窗口内候选请求增量为 0 且唤醒原因为 SCAN_TIMEOUT（零固定 sleep）。
  *
  * @author CodingOX
  * @since 2026-12-24
  */
 @Tag("container")
-@Timeout(60)
+@Timeout(90)
 class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
 
     private static final short STATUS_PENDING = 0;
     private static final short STATUS_PROCESSING = 1;
     private static final short STATUS_SUCCESS = 2;
-    private static final int CONCURRENCY = 4;
-    private static final int TASK_COUNT = 20;
+    private static final int INTERNAL_CAP = 32;
     private static final long ORDER_BASE = 15901L;
-    private static final Duration WAIT = Duration.ofSeconds(15);
-    private static final Duration SCAN_INTERVAL = Duration.ofSeconds(30);
-    private static final Duration QUIET = Duration.ofSeconds(2);
+    private static final Duration WAIT = Duration.ofSeconds(20);
+    private static final Duration SCAN_INTERVAL = Duration.ofSeconds(2);
 
     private static MySQLContainer<?> container;
-    private static ConfigurableApplicationContext replica;
-    private static DeferXScheduler scheduler;
-    private static DeferXWorker worker;
+    private static final W01R0xProbeSupport.ListDueProbe LIST_DUE_PROBE = new W01R0xProbeSupport.ListDueProbe();
+    private static final W01R0xProbeSupport.DiscoveryRecorder RECORDER = new W01R0xProbeSupport.DiscoveryRecorder();
 
     @BeforeAll
     @Timeout(240)
@@ -105,29 +97,22 @@ class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
                         """);
             }
         }
-
         ReplicaDbHolder.dataSource = newReplicaDataSource();
-        replica = startReplica();
-        scheduler = replica.getBean(DeferXScheduler.class);
-        worker = replica.getBean(DeferXWorker.class);
     }
 
     @AfterAll
     static void tearDown() {
         ListenerGate.releaseAll.countDown();
-        if (replica != null) {
-            replica.close();
-        }
         if (container != null) {
             container.stop();
         }
     }
 
     @BeforeEach
-    void cleanTables() throws SQLException {
-        worker.stop();
-        ListDueProbe.reset();
-        ListenerGate.reset();
+    void resetState() throws SQLException {
+        LIST_DUE_PROBE.reset();
+        RECORDER.reset();
+        ListenerGate.reset(4);
         try (Connection conn = openIndependentConnection(); Statement stmt = conn.createStatement()) {
             stmt.execute("TRUNCATE TABLE deferx_task");
             stmt.execute("TRUNCATE TABLE demo_orders");
@@ -135,105 +120,121 @@ class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
     }
 
     @Test
-    void shouldNotRequestCandidatesAgainAfterEmptyScanOnMysql57PureDb()
-            throws SQLException, InterruptedException {
-        try (Connection arrange = openIndependentConnection();
-             PreparedStatement insert = arrange.prepareStatement(
-                     "INSERT INTO demo_orders (order_id, closed) VALUES (?, 0)")) {
-            for (int i = 0; i < TASK_COUNT; i++) {
-                insert.setLong(1, ORDER_BASE + i);
-                insert.executeUpdate();
-            }
-        }
-
-        UUID[] taskIds = new UUID[TASK_COUNT];
-        Instant due = Instant.parse("2020-01-01T00:00:00Z");
-        for (int i = 0; i < TASK_COUNT; i++) {
-            ScheduleResult created = scheduler.schedule(new OrderTimeoutEvent(ORDER_BASE + i), due);
-            assertThat(created).isInstanceOf(ScheduleResult.Created.class);
-            taskIds[i] = ((ScheduleResult.Created) created).taskId();
-        }
-
-        ListDueProbe.armed.set(true);
-        long startedAt = System.nanoTime();
-        worker.start();
-
-        DualReplicaTestHarness.awaitLatch(ListenerGate.fourEntered, WAIT, "首轮四个监听必须进入");
-        long fourEnteredAt = System.nanoTime();
-        assertThat(ListenerGate.entered.get())
-                .as("挡住首轮四条时不得再交接更多监听")
-                .isEqualTo(CONCURRENCY);
-
-        Snapshot first;
-        try (Connection observer = openIndependentConnection()) {
-            first = snapshot(observer);
-        }
-        assertThat(first.processing()).as("首轮独立连接 PROCESSING").isEqualTo(CONCURRENCY);
-        assertThat(first.pending()).as("首轮独立连接 PENDING").isEqualTo(TASK_COUNT - CONCURRENCY);
-        assertThat(first.success()).as("首轮尚无成功").isEqualTo(0);
-        assertThat(first.pendingWithAttempts()).as("未领取行 attempts 必须为 0").isEqualTo(0);
-        assertThat(ListDueProbe.limits)
-                .as("首轮必须发出 listDue，且 LIMIT 绑定空槽")
-                .isNotEmpty();
-        int firstLimit = ListDueProbe.limits.get(0);
-        assertThat(firstLimit)
-                .as("首轮请求上限不得超过并发 4；超限即使终态正确也失败")
-                .isEqualTo(CONCURRENCY);
-        assertThat(first.processing())
-                .as("返回数 ≤ 请求上限 ≤ 实际预留 ≤ min(空槽, 32)")
-                .isLessThanOrEqualTo(firstLimit);
-
-        int limitsAfterFirst = ListDueProbe.limits.size();
-        ListenerGate.releaseAll.countDown();
-        Snapshot drained = awaitSnapshot(TASK_COUNT, 0, 0, WAIT);
-        long drainedAt = System.nanoTime();
-        assertThat(TimeUnit.NANOSECONDS.toMillis(drainedAt - fourEnteredAt))
-                .as("积压须由还槽/循环持续补位排空，不得等 %s 扫描定时器".formatted(SCAN_INTERVAL))
-                .isLessThan(SCAN_INTERVAL.toMillis() / 2);
-        assertThat(TimeUnit.NANOSECONDS.toMillis(drainedAt - startedAt))
-                .as("全部完成必须发生在首轮扫描周期内")
-                .isLessThan(SCAN_INTERVAL.toMillis());
-        assertThat(drained.success()).as("全部任务 SUCCESS").isEqualTo(TASK_COUNT);
-        assertThat(drained.processing()).as("排空后不得残留 PROCESSING").isEqualTo(0);
-        assertThat(drained.pending()).as("排空后不得残留 PENDING").isEqualTo(0);
-        assertThat(ListDueProbe.limits.size())
-                .as("放行后只要还有积压就必须继续 listDue，不得停在首轮")
-                .isGreaterThan(limitsAfterFirst);
-        int queriesAtDrain = ListDueProbe.limits.size();
-        awaitQuiet(QUIET);
-        int queriesAfterEmpty = ListDueProbe.limits.size();
-        assertThat(queriesAfterEmpty - queriesAtDrain)
-                .as("排空后至多再捕获一次空候选查询，多出来就是还槽自唤醒")
-                .isLessThanOrEqualTo(1);
-        assertThat(ListDueProbe.emptyLimits)
-                .as("必须捕获至少一次真实空候选查询")
-                .isNotEmpty();
-        awaitQuiet(QUIET);
-        assertThat(ListDueProbe.limits.size())
-                .as("空查还槽后到下次扫描前不得再请求候选；即使短暂进入等待后自唤醒也失败")
-                .isEqualTo(queriesAfterEmpty);
-        assertThat(QUIET.toMillis())
-                .as("静默窗口必须短于扫描周期，终点事件触发的正常请求不计入")
-                .isLessThan(SCAN_INTERVAL.toMillis() / 2);
-        System.out.println("[W01-R04-MySQL] limits=" + ListDueProbe.limits
-                + " emptyLimits=" + ListDueProbe.emptyLimits
-                + " first=" + first
-                + " drained=" + drained
-                + " drainMs=" + TimeUnit.NANOSECONDS.toMillis(drainedAt - fourEnteredAt)
-                + " queriesAtDrain=" + queriesAtDrain
-                + " queriesAfterEmpty=" + queriesAfterEmpty);
+    void shouldNotRequestCandidatesAgainAfterEmptyScanOnMysql57PureDb() throws SQLException {
+        runEmptyScanCase(4, 20, ORDER_BASE);
     }
 
-    private static void awaitQuiet(Duration quiet) {
-        CountDownLatch tick = new CountDownLatch(1);
-        try {
-            if (!tick.await(quiet.toMillis(), TimeUnit.MILLISECONDS)) {
+    @Test
+    void shouldNotRequestCandidatesAgainAfterEmptyScanForConcurrency33OnMysql57PureDb() throws SQLException {
+        runEmptyScanCase(33, 40, ORDER_BASE + 100);
+    }
+
+    private void runEmptyScanCase(int concurrency, int taskCount, long orderBase) throws SQLException {
+        ListenerGate.reset(concurrency);
+        try (ConfigurableApplicationContext replica = startReplica(concurrency)) {
+            DeferXScheduler scheduler = replica.getBean(DeferXScheduler.class);
+            DeferXWorker worker = replica.getBean(DeferXWorker.class);
+            worker.stop();
+            worker.setDiagnosticObserver(RECORDER);
+
+            try (Connection arrange = openIndependentConnection();
+                 PreparedStatement insert = arrange.prepareStatement(
+                         "INSERT INTO demo_orders (order_id, closed) VALUES (?, 0)")) {
+                for (int i = 0; i < taskCount; i++) {
+                    insert.setLong(1, orderBase + i);
+                    insert.executeUpdate();
+                }
+            }
+            Instant due = Instant.parse("2020-01-01T00:00:00Z");
+            for (int i = 0; i < taskCount; i++) {
+                ScheduleResult created = scheduler.schedule(new OrderTimeoutEvent(orderBase + i), due);
+                assertThat(created).isInstanceOf(ScheduleResult.Created.class);
+            }
+
+            LIST_DUE_PROBE.armed.set(true);
+            RECORDER.arm();
+            worker.start();
+
+            DualReplicaTestHarness.awaitLatch(
+                    ListenerGate.allSlotsEntered, WAIT, "首轮 " + concurrency + " 个监听必须进入");
+            long filledAt = System.nanoTime();
+            Snapshot first;
+            try (Connection observer = openIndependentConnection()) {
+                first = snapshot(observer);
+            }
+            assertThat(first.processing()).isEqualTo(concurrency);
+            assertThat(first.pending()).isEqualTo(taskCount - concurrency);
+            assertThat(LIST_DUE_PROBE.calls.get(0).limit()).isEqualTo(Math.min(concurrency, INTERNAL_CAP));
+
+            AtomicInteger listDueAtEnter = new AtomicInteger(-1);
+            AtomicInteger listDueAtExit = new AtomicInteger(-1);
+            AtomicInteger idleIdx = new AtomicInteger(-1);
+            RECORDER.watchIdleWindow(
+                    concurrency,
+                    () -> !LIST_DUE_PROBE.emptyLimits.isEmpty(),
+                    () -> {
+                        listDueAtEnter.set(LIST_DUE_PROBE.calls.size());
+                        idleIdx.set(RECORDER.idleWaits.size());
+                    },
+                    () -> listDueAtExit.set(LIST_DUE_PROBE.calls.size())
+            );
+
+            ListenerGate.releaseAll.countDown();
+            Snapshot drained = awaitSnapshot(taskCount, 0, 0, WAIT);
+            long drainMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - filledAt);
+            assertThat(drained.success()).isEqualTo(taskCount);
+            assertThat(drainMs).isLessThan(SCAN_INTERVAL.toMillis());
+
+            DualReplicaTestHarness.awaitLatch(
+                    RECORDER.idleEnteredLatch(), WAIT, "排空且全槽归还后必须捕获空查并进入空闲等待");
+            DualReplicaTestHarness.awaitLatch(
+                    RECORDER.idleExitedLatch(), Duration.ofSeconds(10), "空闲等待必须由定时扫描到点唤醒");
+
+            W01R0xProbeSupport.IdleWaitRecord record = RECORDER.idleWaits.get(idleIdx.get());
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(record.elapsedNanos());
+            assertThat(record.availableSlots()).isEqualTo(concurrency);
+            assertThat(LIST_DUE_PROBE.emptyLimits).isNotEmpty();
+            assertThat(record.wakeReason())
+                    .as("空闲等待不得因还槽自唤醒，实际=%s", record)
+                    .isEqualTo("SCAN_TIMEOUT");
+            assertThat(elapsedMs)
+                    .as("应完整等待扫描周期，不得短暂等待后自唤醒")
+                    .isGreaterThanOrEqualTo(record.waitMillis() - 150L);
+            assertThat(listDueAtExit.get() - listDueAtEnter.get())
+                    .as("空查还槽起点至扫描到点终点间不得发出额外候选查询")
+                    .isZero();
+
+            // 确认终点唤醒后真实触发了下一轮合法扫描
+            awaitCallsGreaterThan(listDueAtExit.get(), Duration.ofSeconds(5));
+            for (WorkerDiagnostics.DiscoveryEvent event : RECORDER.snapshotDiscoveries()) {
+                W01R0xProbeSupport.assertDiscoveryInvariant(event, concurrency);
+            }
+            System.out.println("[W01-R04-MySQL c=" + concurrency + "] emptyLimits=" + LIST_DUE_PROBE.emptyLimits
+                    + " idleRecord=" + record
+                    + " windowDelta=" + (listDueAtExit.get() - listDueAtEnter.get())
+                    + " totalCallsAfterWake=" + LIST_DUE_PROBE.calls.size()
+                    + " drainMs=" + drainMs);
+            worker.stop();
+        } finally {
+            ListenerGate.releaseAll.countDown();
+        }
+    }
+
+    private static void awaitCallsGreaterThan(int baseline, Duration timeout) {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (LIST_DUE_PROBE.calls.size() > baseline) {
                 return;
             }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError("静默窗口被中断", ex);
+            CountDownLatch tick = new CountDownLatch(1);
+            try {
+                tick.await(20, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("等待终点合法扫描被中断", ex);
+            }
         }
+        throw new AssertionError("扫描到点唤醒后未观测到下一轮合法 listDue，baseline=" + baseline);
     }
 
     private static Snapshot awaitSnapshot(int success, int processing, int pending, Duration timeout)
@@ -288,13 +289,13 @@ class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
         return DriverManager.getConnection(container.getJdbcUrl(), container.getUsername(), container.getPassword());
     }
 
-    private static ConfigurableApplicationContext startReplica() {
+    private static ConfigurableApplicationContext startReplica(int concurrency) {
         SpringApplication app = new SpringApplication(ReplicaApp.class);
         app.setWebApplicationType(WebApplicationType.NONE);
         return app.run(
                 "--deferx.redis.enabled=false",
-                "--deferx.worker.concurrency=" + CONCURRENCY,
-                "--deferx.worker.scan-interval=30s",
+                "--deferx.worker.concurrency=" + concurrency,
+                "--deferx.worker.scan-interval=2s",
                 "--deferx.worker.recovery-interval=1h",
                 "--deferx.worker.shutdown-timeout=8s",
                 "--deferx.execution.lease-duration=30s",
@@ -316,121 +317,17 @@ class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
         static DataSource dataSource;
     }
 
-    static final class ListDueProbe {
-        static final AtomicBoolean armed = new AtomicBoolean();
-        static final List<Integer> limits = new CopyOnWriteArrayList<>();
-        static final List<Integer> emptyLimits = new CopyOnWriteArrayList<>();
-
-        static void reset() {
-            armed.set(false);
-            limits.clear();
-            emptyLimits.clear();
-        }
-    }
-
     static final class ListenerGate {
         static final AtomicInteger entered = new AtomicInteger();
-        static volatile CountDownLatch fourEntered = new CountDownLatch(CONCURRENCY);
+        static volatile int targetSlots = 4;
+        static volatile CountDownLatch allSlotsEntered = new CountDownLatch(4);
         static volatile CountDownLatch releaseAll = new CountDownLatch(1);
 
-        static void reset() {
+        static void reset(int concurrency) {
             entered.set(0);
-            fourEntered = new CountDownLatch(CONCURRENCY);
+            targetSlots = concurrency;
+            allSlotsEntered = new CountDownLatch(concurrency);
             releaseAll = new CountDownLatch(1);
-        }
-    }
-
-    static final class ProbingDataSource extends DelegatingDataSource {
-        ProbingDataSource(DataSource target) {
-            super(target);
-        }
-
-        @Override
-        public Connection getConnection() throws SQLException {
-            return probeConnection(super.getConnection());
-        }
-
-        @Override
-        public Connection getConnection(String username, String password) throws SQLException {
-            return probeConnection(super.getConnection(username, password));
-        }
-
-        private static Connection probeConnection(Connection conn) {
-            return (Connection) Proxy.newProxyInstance(
-                    Connection.class.getClassLoader(),
-                    new Class<?>[] {Connection.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("prepareStatement".equals(method.getName())
-                                    && args != null && args.length >= 1 && args[0] instanceof String sql
-                                    && isListDueSql(sql)) {
-                                PreparedStatement ps = (PreparedStatement) method.invoke(conn, args);
-                                return probeListDue(ps);
-                            }
-                            if ("unwrap".equals(method.getName())) {
-                                return conn.unwrap((Class<?>) args[0]);
-                            }
-                            if ("isWrapperFor".equals(method.getName())) {
-                                return conn.isWrapperFor((Class<?>) args[0]);
-                            }
-                            return method.invoke(conn, args);
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
-        }
-
-        private static boolean isListDueSql(String sql) {
-            String normalized = sql.replace("`", "").toLowerCase(Locale.ROOT);
-            return normalized.contains("from deferx_task")
-                    && normalized.contains("limit ?")
-                    && normalized.contains("status = 0")
-                    && normalized.contains("execute_at")
-                    && !normalized.contains("lease_until");
-        }
-
-        private static PreparedStatement probeListDue(PreparedStatement ps) {
-            int[] bound = new int[8];
-            return (PreparedStatement) Proxy.newProxyInstance(
-                    PreparedStatement.class.getClassLoader(),
-                    new Class<?>[] {PreparedStatement.class},
-                    (proxy, method, args) -> {
-                        try {
-                            if ("setInt".equals(method.getName()) && args != null && args.length >= 2) {
-                                int index = (Integer) args[0];
-                                if (index >= 0 && index < bound.length) {
-                                    bound[index] = (Integer) args[1];
-                                }
-                            }
-                            Object result = method.invoke(ps, args);
-                            if ("executeQuery".equals(method.getName()) && ListDueProbe.armed.get()) {
-                                ListDueProbe.limits.add(bound[2]);
-                                return probeDueResultSet((ResultSet) result, bound[2]);
-                            }
-                            return result;
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
-        }
-
-        private static ResultSet probeDueResultSet(ResultSet rs, int limit) {
-            AtomicBoolean firstNext = new AtomicBoolean(true);
-            return (ResultSet) Proxy.newProxyInstance(
-                    ResultSet.class.getClassLoader(),
-                    new Class<?>[] {ResultSet.class},
-                    (proxy, method, args) -> {
-                        try {
-                            Object result = method.invoke(rs, args);
-                            if ("next".equals(method.getName()) && firstNext.compareAndSet(true, false)
-                                    && !Boolean.TRUE.equals(result)) {
-                                ListDueProbe.emptyLimits.add(limit);
-                            }
-                            return result;
-                        } catch (InvocationTargetException ex) {
-                            throw ex.getCause();
-                        }
-                    });
         }
     }
 
@@ -442,8 +339,8 @@ class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
         @Transactional
         public void onTimeout(OrderTimeoutEvent event) {
             int n = ListenerGate.entered.incrementAndGet();
-            if (n <= CONCURRENCY) {
-                ListenerGate.fourEntered.countDown();
+            if (n <= ListenerGate.targetSlots) {
+                ListenerGate.allSlotsEntered.countDown();
             }
             DualReplicaTestHarness.awaitLatch(ListenerGate.releaseAll, WAIT, "R-04 首轮快照后再放行全部监听");
         }
@@ -459,7 +356,7 @@ class MySqlW01R04EmptyScanDoesNotSelfWakeContainerTest {
     static class ReplicaApp {
         @Bean
         DataSource dataSource() {
-            return new ProbingDataSource(ReplicaDbHolder.dataSource);
+            return LIST_DUE_PROBE.wrap(ReplicaDbHolder.dataSource);
         }
 
         @Bean
