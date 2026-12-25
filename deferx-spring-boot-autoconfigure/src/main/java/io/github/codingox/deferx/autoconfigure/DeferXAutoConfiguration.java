@@ -29,7 +29,9 @@ import org.springframework.util.ClassUtils;
         "org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration",
         "org.springframework.boot.autoconfigure.jdbc.JdbcTemplateAutoConfiguration",
         "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration",
-        "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration"
+        "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.metrics.MetricsAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration"
 })
 @EnableConfigurationProperties(DeferXProperties.class)
 public class DeferXAutoConfiguration {
@@ -150,9 +152,41 @@ public class DeferXAutoConfiguration {
                     DeferXProperties properties,
                     io.github.codingox.deferx.internal.event.DeferXEventCodec eventCodec,
                     io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository taskRepository,
-                    org.springframework.beans.factory.ObjectProvider<io.github.codingox.deferx.internal.redis.DeferXRedisIndex> redisIndex) {
+                    org.springframework.beans.factory.ObjectProvider<io.github.codingox.deferx.internal.redis.DeferXRedisIndex> redisIndex,
+                    org.springframework.beans.factory.ObjectProvider<io.github.codingox.deferx.DeferXTerminalFailureNotifier> terminalFailureNotifiers,
+                    org.springframework.beans.factory.ObjectProvider<io.github.codingox.deferx.internal.worker.WorkerObservability.MetricsSink> metricsSink) {
                 return new io.github.codingox.deferx.internal.worker.DeferXWorker(
-                        resources, eventRegistry, properties, eventCodec, taskRepository, redisIndex.getIfAvailable());
+                        resources, eventRegistry, properties, eventCodec, taskRepository, redisIndex.getIfAvailable(),
+                        terminalFailureNotifiers.orderedStream().toList(),
+                        metricsSink.getIfAvailable(() -> io.github.codingox.deferx.internal.worker.WorkerObservability.MetricsSink.NO_OP));
+            }
+
+            /**
+             * 可选 Micrometer 指标桥接：仅在类路径存在 MeterRegistry 且容器存在唯一（含 {@code @Primary}）
+             * 注册表时启用；不存在或存在多注册表歧义时安全回退 {@code NO_OP}，不阻断启动（ADR-0019）。
+             */
+            @Configuration(proxyBeanMethods = false)
+            @ConditionalOnClass(name = "io.micrometer.core.instrument.MeterRegistry")
+            static class MicrometerMetricsConfiguration {
+
+                private static final org.apache.commons.logging.Log metricsLog =
+                        org.apache.commons.logging.LogFactory.getLog(MicrometerMetricsConfiguration.class);
+
+                @Bean
+                io.github.codingox.deferx.internal.worker.WorkerObservability.MetricsSink deferXMetricsSink(
+                        ListableBeanFactory beans) {
+                    var type = io.micrometer.core.instrument.MeterRegistry.class;
+                    var registry = beans.getBeanProvider(type).getIfUnique();
+                    if (registry != null) {
+                        return new io.github.codingox.deferx.internal.metrics.MicrometerDeferXMetricsBridge(registry);
+                    }
+                    String[] candidates = beans.getBeanNamesForType(type);
+                    if (candidates.length > 1) {
+                        metricsLog.warn("DeferX 检测到多个非 @Primary MeterRegistry Bean，已跳过自动指标桥接: "
+                                + java.util.Arrays.toString(candidates));
+                    }
+                    return io.github.codingox.deferx.internal.worker.WorkerObservability.MetricsSink.NO_OP;
+                }
             }
 
             /**

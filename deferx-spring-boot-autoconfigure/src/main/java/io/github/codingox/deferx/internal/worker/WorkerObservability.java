@@ -63,6 +63,41 @@ public final class WorkerObservability {
         public static final LatencyStats EMPTY = new LatencyStats(0L, 0L, 0L, 0L);
     }
 
+    /**
+     * 内部事件驱动指标桥接钩子（供可选 Micrometer 桥接实现，默认 {@link #NO_OP}）。
+     *
+     * <p>每次观测事件发生时增量调用，避免基于 {@link #snapshot()} 轮询造成计数翻倍或漏计。</p>
+     */
+    public interface MetricsSink {
+
+        MetricsSink NO_OP = new MetricsSink() {
+        };
+
+        default void recordDiscovery(DiscoverySource source) {
+        }
+
+        default void recordClaim(String eventType, DiscoverySource source, DbOutcomeKind outcome) {
+        }
+
+        default void recordHandoff(String eventType, HandoffOutcome outcome) {
+        }
+
+        default void recordListener(String eventType, ListenerOutcome outcome, long durationNanos) {
+        }
+
+        default void recordWriteback(String eventType, DbOperation operation, DbOutcomeKind outcome) {
+        }
+
+        default void recordTaskSuccess(String eventType, Long scheduledToFinishedMillis) {
+        }
+
+        default void recordTerminalFailure(
+                String eventType,
+                TerminalFailureCategory category,
+                TerminalFailureSubReason subReason) {
+        }
+    }
+
     public record Snapshot(
             Map<DiscoverySource, Long> discoveryCounts,
             Map<ClaimCounterKey, Long> claimCounts,
@@ -72,7 +107,8 @@ public final class WorkerObservability {
             Map<WritebackCounterKey, Long> writebackCounts,
             Map<String, Long> successCounts,
             LatencyStats scheduledToFinishedStats,
-            Map<TerminalFailureCounterKey, Long> terminalFailureCounts) {
+            Map<TerminalFailureCounterKey, Long> terminalFailureCounts,
+            Map<String, LatencyStats> scheduledToFinishedStatsByEventType) {
     }
 
     private final ConcurrentMap<DiscoverySource, LongAdder> discoveryCounts = new ConcurrentHashMap<>();
@@ -94,19 +130,33 @@ public final class WorkerObservability {
     private long successLatencyTotalMillis;
     private long successLatencyMinMillis = Long.MAX_VALUE;
     private long successLatencyMaxMillis = Long.MIN_VALUE;
+    private final ConcurrentMap<String, LatencyAccumulator> successLatencyByEventType = new ConcurrentHashMap<>();
 
     private volatile Consumer<String> terminalFailureLogSink = log::error;
+    private volatile MetricsSink metricsSink = MetricsSink.NO_OP;
 
     void setTerminalFailureLogSink(Consumer<String> sink) {
         this.terminalFailureLogSink = sink != null ? sink : log::error;
     }
 
+    /**
+     * 注册内部事件驱动指标桥接出口（传入 {@code null} 时回退为 {@link MetricsSink#NO_OP}）。
+     */
+    public void setMetricsSink(MetricsSink sink) {
+        this.metricsSink = sink != null ? sink : MetricsSink.NO_OP;
+    }
+
     void recordDiscovery(DiscoverySource source) {
+        DiscoverySource normalized = source != null ? source : DiscoverySource.UNKNOWN;
         try {
-            DiscoverySource normalized = source != null ? source : DiscoverySource.UNKNOWN;
             increment(discoveryCounts, normalized);
         } catch (RuntimeException ex) {
             warnIsolation("recordDiscovery", ex);
+        }
+        try {
+            metricsSink.recordDiscovery(normalized);
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordDiscovery", ex);
         }
     }
 
@@ -114,13 +164,18 @@ public final class WorkerObservability {
         if (event == null) {
             return;
         }
+        String eventType = safeEventType(event.eventType());
+        DiscoverySource source = event.discoverySource() != null
+                ? event.discoverySource() : DiscoverySource.UNKNOWN;
         try {
-            String eventType = safeEventType(event.eventType());
-            DiscoverySource source = event.discoverySource() != null
-                    ? event.discoverySource() : DiscoverySource.UNKNOWN;
             increment(claimCounts, new ClaimCounterKey(eventType, source, event.outcome()));
         } catch (RuntimeException ex) {
             warnIsolation("recordClaim", ex);
+        }
+        try {
+            metricsSink.recordClaim(eventType, source, event.outcome());
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordClaim", ex);
         }
     }
 
@@ -128,11 +183,16 @@ public final class WorkerObservability {
         if (event == null) {
             return;
         }
+        String eventType = safeEventType(event.eventType());
         try {
-            String eventType = safeEventType(event.eventType());
             increment(handoffCounts, new HandoffCounterKey(eventType, event.outcome()));
         } catch (RuntimeException ex) {
             warnIsolation("recordHandoff", ex);
+        }
+        try {
+            metricsSink.recordHandoff(eventType, event.outcome());
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordHandoff", ex);
         }
     }
 
@@ -140,10 +200,10 @@ public final class WorkerObservability {
         if (event == null) {
             return;
         }
+        String eventType = safeEventType(event.eventType());
+        long nanos = Math.max(0L, event.durationNanos());
         try {
-            String eventType = safeEventType(event.eventType());
             increment(listenerCounts, new ListenerCounterKey(eventType, event.outcome()));
-            long nanos = Math.max(0L, event.durationNanos());
             synchronized (listenerStatsLock) {
                 listenerCount++;
                 listenerTotalNanos += nanos;
@@ -157,17 +217,27 @@ public final class WorkerObservability {
         } catch (RuntimeException ex) {
             warnIsolation("recordListener", ex);
         }
+        try {
+            metricsSink.recordListener(eventType, event.outcome(), nanos);
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordListener", ex);
+        }
     }
 
     void recordWriteback(WritebackEvent event) {
         if (event == null) {
             return;
         }
+        String eventType = safeEventType(event.eventType());
         try {
-            String eventType = safeEventType(event.eventType());
             increment(writebackCounts, new WritebackCounterKey(eventType, event.operation(), event.outcome()));
         } catch (RuntimeException ex) {
             warnIsolation("recordWriteback", ex);
+        }
+        try {
+            metricsSink.recordWriteback(eventType, event.operation(), event.outcome());
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordWriteback", ex);
         }
     }
 
@@ -175,10 +245,10 @@ public final class WorkerObservability {
         if (event == null) {
             return;
         }
+        String eventType = safeEventType(event.eventType());
+        Long millis = event.scheduledToFinishedMillis();
         try {
-            String eventType = safeEventType(event.eventType());
             increment(successCounts, eventType);
-            Long millis = event.scheduledToFinishedMillis();
             if (millis != null) {
                 synchronized (successLatencyLock) {
                     successLatencyCount++;
@@ -190,9 +260,17 @@ public final class WorkerObservability {
                         successLatencyMaxMillis = millis;
                     }
                 }
+                successLatencyByEventType
+                        .computeIfAbsent(eventType, ignored -> new LatencyAccumulator())
+                        .record(millis);
             }
         } catch (RuntimeException ex) {
             warnIsolation("recordTaskSuccess", ex);
+        }
+        try {
+            metricsSink.recordTaskSuccess(eventType, millis);
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordTaskSuccess", ex);
         }
     }
 
@@ -200,8 +278,8 @@ public final class WorkerObservability {
         if (event == null) {
             return;
         }
+        String eventType = safeEventType(event.eventType());
         try {
-            String eventType = safeEventType(event.eventType());
             increment(terminalFailureCounts,
                     new TerminalFailureCounterKey(eventType, event.category(), event.subReason()));
         } catch (RuntimeException ex) {
@@ -213,6 +291,11 @@ public final class WorkerObservability {
         } catch (RuntimeException ex) {
             // 日志出口故障绝不向外抛出，不得影响任务终态或槽位释放
             warnIsolation("recordTerminalFailure.log", ex);
+        }
+        try {
+            metricsSink.recordTerminalFailure(eventType, event.category(), event.subReason());
+        } catch (RuntimeException ex) {
+            warnIsolation("metricsSink.recordTerminalFailure", ex);
         }
     }
 
@@ -248,6 +331,8 @@ public final class WorkerObservability {
                             successLatencyMinMillis,
                             successLatencyMaxMillis);
         }
+        Map<String, LatencyStats> latencyByEventType = new HashMap<>(successLatencyByEventType.size());
+        successLatencyByEventType.forEach((eventType, acc) -> latencyByEventType.put(eventType, acc.snapshot()));
         return new Snapshot(
                 copyCounts(discoveryCounts),
                 copyCounts(claimCounts),
@@ -257,7 +342,30 @@ public final class WorkerObservability {
                 copyCounts(writebackCounts),
                 copyCounts(successCounts),
                 latencyStats,
-                copyCounts(terminalFailureCounts));
+                copyCounts(terminalFailureCounts),
+                Map.copyOf(latencyByEventType));
+    }
+
+    private static final class LatencyAccumulator {
+        private long count;
+        private long totalMillis;
+        private long minMillis = Long.MAX_VALUE;
+        private long maxMillis = Long.MIN_VALUE;
+
+        synchronized void record(long millis) {
+            count++;
+            totalMillis += millis;
+            if (millis < minMillis) {
+                minMillis = millis;
+            }
+            if (millis > maxMillis) {
+                maxMillis = millis;
+            }
+        }
+
+        synchronized LatencyStats snapshot() {
+            return count == 0L ? LatencyStats.EMPTY : new LatencyStats(count, totalMillis, minMillis, maxMillis);
+        }
     }
 
     private static <K> void increment(ConcurrentMap<K, LongAdder> map, K key) {

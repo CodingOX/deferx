@@ -37,7 +37,7 @@
             <artifactId>uuid-creator</artifactId>
         </dependency>
 
-        <!-- JDBC 与 Redis 均为可选依赖，聚合 Starter 不强制引入（ADR-0009） -->
+        <!-- JDBC、Redis 与 Micrometer 均为可选依赖，聚合 Starter 不强制引入（ADR-0009/0019） -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-jdbc</artifactId>
@@ -46,6 +46,11 @@
         <dependency>
             <groupId>org.springframework.data</groupId>
             <artifactId>spring-data-redis</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
             <optional>true</optional>
         </dependency>
 

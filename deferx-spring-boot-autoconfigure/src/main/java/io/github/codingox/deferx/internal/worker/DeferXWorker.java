@@ -1,6 +1,8 @@
 package io.github.codingox.deferx.internal.worker;
 
 import io.github.codingox.deferx.DeferXContext;
+import io.github.codingox.deferx.DeferXTerminalFailureEvent;
+import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
 import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
@@ -111,6 +113,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final DeferXRedisIndex redisIndex;
     private final PlatformTransactionManager transactionManager;
     private volatile WorkerDiagnosticObserver diagnosticObserver = WorkerDiagnostics.NO_OP;
+    private volatile List<DeferXTerminalFailureNotifier> terminalFailureNotifiers = List.of();
     private final WorkerObservability observability = new WorkerObservability();
     private final Object monitor = new Object();
     private long redisWakeVersion;
@@ -161,6 +164,19 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             DeferXEventCodec eventCodec,
             DeferXTaskRepository taskRepository,
             DeferXRedisIndex redisIndex) {
+        this(resources, eventRegistry, properties, eventCodec, taskRepository, redisIndex,
+                List.of(), WorkerObservability.MetricsSink.NO_OP);
+    }
+
+    public DeferXWorker(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXProperties properties,
+            DeferXEventCodec eventCodec,
+            DeferXTaskRepository taskRepository,
+            DeferXRedisIndex redisIndex,
+            List<DeferXTerminalFailureNotifier> terminalFailureNotifiers,
+            WorkerObservability.MetricsSink metricsSink) {
         validateProperties(properties);
         this.enabled = properties.getWorker().isEnabled();
         this.concurrency = properties.getWorker().getConcurrency();
@@ -179,6 +195,23 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         this.eventCodec = eventCodec;
         this.redisIndex = redisIndex;
         this.transactionManager = resources.transactionManager();
+        this.terminalFailureNotifiers = terminalFailureNotifiers == null
+                ? List.of() : List.copyOf(terminalFailureNotifiers);
+        this.observability.setMetricsSink(metricsSink);
+    }
+
+    /**
+     * 注册公开「尽力而为」最终失败通知回调列表（传入 {@code null} 时视为空列表）。
+     */
+    public void setTerminalFailureNotifiers(List<DeferXTerminalFailureNotifier> notifiers) {
+        this.terminalFailureNotifiers = notifiers == null ? List.of() : List.copyOf(notifiers);
+    }
+
+    /**
+     * 注册内部事件驱动指标桥接出口（传入 {@code null} 时回退为 {@link WorkerObservability.MetricsSink#NO_OP}）。
+     */
+    public void setMetricsSink(WorkerObservability.MetricsSink sink) {
+        this.observability.setMetricsSink(sink);
     }
 
     /**
@@ -1624,6 +1657,63 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         } catch (RuntimeException ex) {
             log.warn("DeferX onTerminalFailure 回调异常", ex);
         }
+        // 仅在 DB 确认 COMMITTED 后于收尾线程同步触发公开回调；逐个隔离异常，绝不阻塞槽位释放或影响终态
+        List<DeferXTerminalFailureNotifier> notifiers = this.terminalFailureNotifiers;
+        if (event == null || notifiers.isEmpty()) {
+            return;
+        }
+        DeferXTerminalFailureEvent publicEvent = toPublicTerminalFailureEvent(event);
+        if (publicEvent == null) {
+            return;
+        }
+        for (DeferXTerminalFailureNotifier notifier : notifiers) {
+            if (notifier == null) {
+                continue;
+            }
+            try {
+                notifier.onTerminalFailure(publicEvent);
+            } catch (RuntimeException ex) {
+                log.warn("DeferX 最终失败通知回调异常（已隔离）: taskId=" + publicEvent.taskId()
+                        + ", eventType=" + publicEvent.eventType()
+                        + ", notifier=" + notifier.getClass().getName(), ex);
+            }
+        }
+    }
+
+    private static DeferXTerminalFailureEvent toPublicTerminalFailureEvent(TerminalFailureEvent event) {
+        if (event.taskId() == null || event.category() == null
+                || event.subReason() == null || event.finishedAt() == null) {
+            log.warn("DeferX 跳过公开最终失败通知：内部事件缺少必需字段, taskId=" + event.taskId());
+            return null;
+        }
+        String eventType = event.eventType() == null || event.eventType().isBlank()
+                ? "UNKNOWN" : event.eventType();
+        return new DeferXTerminalFailureEvent(
+                event.taskId(),
+                eventType,
+                event.attempts(),
+                event.maxAttempts(),
+                mapCategory(event.category()),
+                mapSubReason(event.subReason()),
+                event.sanitizedLastError(),
+                event.finishedAt());
+    }
+
+    private static io.github.codingox.deferx.TerminalFailureCategory mapCategory(TerminalFailureCategory category) {
+        return switch (category) {
+            case NON_RETRYABLE -> io.github.codingox.deferx.TerminalFailureCategory.NON_RETRYABLE;
+            case ATTEMPTS_EXHAUSTED -> io.github.codingox.deferx.TerminalFailureCategory.ATTEMPTS_EXHAUSTED;
+            case LEASE_EXPIRED_EXHAUSTED -> io.github.codingox.deferx.TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED;
+        };
+    }
+
+    private static io.github.codingox.deferx.TerminalFailureSubReason mapSubReason(TerminalFailureSubReason subReason) {
+        return switch (subReason) {
+            case LISTENER -> io.github.codingox.deferx.TerminalFailureSubReason.LISTENER;
+            case DECODE -> io.github.codingox.deferx.TerminalFailureSubReason.DECODE;
+            case ROUTE_MISSING -> io.github.codingox.deferx.TerminalFailureSubReason.ROUTE_MISSING;
+            case LEASE_EXPIRED -> io.github.codingox.deferx.TerminalFailureSubReason.LEASE_EXPIRED;
+        };
     }
 
     private void rollbackQuietly(TransactionStatus status) {
