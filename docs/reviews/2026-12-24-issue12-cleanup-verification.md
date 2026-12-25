@@ -34,5 +34,25 @@ L1：`DeferXWorkerAndRedisConfigTest` 8/8（含非法 `failed-retention` / 零�
 
 - `#9` C2 监听失败 / 额度耗尽写入 FAILED 后再清理（本轮用夹具 FAILED 行）
 - 清理对领取路径的锁等待 / 连接池影响（不承诺时延）
-- 独立评审
+- 独立评审（历史冻结点见 `#18`）
 - V1 整体验收
+
+## #18 独立评审整改复测（2026-12-25）
+
+对应 `#18` 评审发现 `C12-01～C12-07` 的修复与回归锁补齐：
+
+- **生产修复（`DeferXCleanup` / `DeferXAutoConfiguration`）**：
+  - `C12-02`：单轮工作量改按实际扫描候选数扣减（并发零行删除绝不突破 `256` 预算或死循环）；`stop()` 增加世代隔离与线程中断，循环每批检查活动世代。
+  - `C12-03`：跨启用的终态（`SUCCESS` / `CANCELLED` / `FAILED`）逐批轮转共享预算，防单一终态积压饿死其余终态；单终态异常隔离不阻断其余终态。
+  - `C12-04`：`interval` 与有限保留期统一要求 `>= 1ms`（含 `failed-retention` 亚毫秒拒绝）；`awaitInterval` 改用安全毫秒分片等待消除 `toNanos()` 溢出；`cutoff` 向下对齐整毫秒并保护 `1000-01-01` 下界防下溢。
+  - `C12-06`：`runLoop` 补齐 `finally` 状态复位，`runOnce` 改用局部列表快照消除并发污染，移除三参构造器未使用的 `DeferXJdbcResources` 参数。
+- **双库夹具与回归锁（`CleanupFixtureWriter` / 双库容器 / L1）**：
+  - `C12-01`（当前 `main` `markExpiredFailed` SQL 已含 `active_key = NULL`）：补齐带非空 `business_key`/`active_key` 的过期失败双库用例，核验写入 `FAILED` + `finished_at` + 释放 `active_key` + 保留 `business_key` + 同键可重新 `schedule`。
+  - `C12-05`：补齐跨终态/活跃行 `deleteFinished` 复核拒绝、有限 `failed-retention` 与三终态差异保留期、真实 `markExpiredRecoveredPending`（`finished_at IS NULL` 且 `active_key IS NOT NULL`）、40 行两批均请求 `LIMIT 32` 不缩水、混合 `40+230` 触发尾批 `LIMIT 24`、混合 `300+64` 防饿死、两个独立 `DeferXCleanup` 实例同步并发 80 行、`interval=100ms` 后台自动定时清理、`worker.enabled=true, cleanup.enabled=false` L1 校验。
+  - `C12-07`：统一双库 `CleanupFixtureWriter` 写 `PROCESSING` 行时的 `lease_until` / `execution_deadline`，去除 MySQL 手工 `UPDATE`。
+- **原件**：
+  - L1 RED：[artifacts/2026-12-25-issue18-cleanup-fix-red/](artifacts/2026-12-25-issue18-cleanup-fix-red/)（exit 1：`DeferXCleanupUnitTest` 8 测 6 fail 1 err、`DeferXWorkerAndRedisConfigTest` 11 测 1 fail）。
+  - L1 & 双库 GREEN：[artifacts/2026-12-25-issue18-cleanup-fix-green/](artifacts/2026-12-25-issue18-cleanup-fix-green/)（exit 0：`DeferXCleanupUnitTest` 8/8、`DeferXWorkerAndRedisConfigTest` 11/11、`MySqlIssue12CleanupContainerTest` 6/6、`PostgresIssue12CleanupContainerTest` 6/6）。
+- **EXPLAIN 扫描量（300 非过期 + 8 过期行，`ANALYZE` 后）**：
+  - MySQL 5.7.44：`type=range`, `key=idx_deferx_task_finished`, `key_len=10`, `rows=8`。
+  - PostgreSQL 15.20：`Bitmap Index Scan on idx_deferx_task_finished`, `actual rows=8`, `Execution Time: 0.042 ms`。
