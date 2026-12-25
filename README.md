@@ -30,7 +30,7 @@ Spring Boot 延迟任务调度 Starter。V1 以数据库为任务真相源，在
 ```text
 .
 ├── pom.xml                               # 多模块父工程（Java 17 / Spring Boot 3.0.13 / Testcontainers 1.21.4）
-├── deferx-core/                          # 核心模块（11 个公开 API 契约，零 Spring/Redis/Kotlin 运行时依赖）
+├── deferx-core/                          # 核心模块（15 个公开 API 契约：V1 原 11 个 + ADR-0019 最终失败通知 SPI 4 个，零 Spring/Micrometer/Redis/Kotlin 运行时依赖）
 ├── deferx-spring-boot-autoconfigure/     # 自动配置模块（19 项配置、禁用态、JDBC 匹配、监听注册、双库 schedule 与容器测试）
 ├── deferx-spring-boot-starter/           # 依赖聚合 Starter（无源码，不强制引入 Redis/JDBC/Kotlin）
 ├── examples/
@@ -69,7 +69,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 | [V1 需求与技术方向](./docs/reviews/2026-12-23-v1-scope-alignment.md) | 订单超时关单示范、跨版本规则与分阶段观测 |
 | [V1 整体规格](./docs/specs/2026-12-23-deferx-v1.md) · [父 Issue #1](https://github.com/CodingOX/deferx/issues/1) | Starter 的交付范围、验收矩阵和整体完成条件；未实测 |
 | [V1 Worker 规格](./docs/specs/2026-12-23-deferx-v1-worker.md) | Worker 调度与消费的可实现契约与验收边界 |
-| [ADR 目录](./docs/adr/) | 架构决策，含[业务标识与重试策略演进](./docs/adr/0018-event-key-and-retry-evolution.md) |
+| [ADR 目录](./docs/adr/) | 架构决策，含[业务标识与重试策略演进](./docs/adr/0018-event-key-and-retry-evolution.md)；[可选指标桥接与通知回调](./docs/adr/0019-observability-bridge-and-failure-notifier.md)（已确认并实测） |
 | [建表说明](./docs/sql/2026-12-23-deferx-schema.md) · [MySQL](./docs/sql/deferx-mysql.sql) · [PostgreSQL](./docs/sql/deferx-postgresql.sql) | 双库 DDL 与字段说明 |
 | [Java API 契约](./docs/reviews/2026-12-23-java-api.md) · [V1 配置](./docs/reviews/2026-12-23-v1-configuration.md) | 当前接口与配置契约；公开 API、配置绑定、禁用态、`schedule` 创建、`#4` 活跃唯一冲突 `AlreadyExists`、`#5` W-01、`#6` W-02、`#7` W-03 及 `#8` 改期/取消/查询已实现并实测；`#15` R-01～R-04 已实测（回归锁）；`#12` 终态分批清理已实测（双库夹具终态行）；`#11` C1 已实测（消费端 `business_key` 复核，双库纯 DB） |
 | [设计评审目录](./docs/reviews/) | 当前契约、历史评审与讨论稿同目录存放，以各文件的状态标记及规格引用为准 |
