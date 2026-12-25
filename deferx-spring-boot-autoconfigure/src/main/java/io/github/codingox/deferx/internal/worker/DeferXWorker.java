@@ -832,7 +832,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                         metadata.keyDescriptor(),
                         claimed.businessKey());
             } catch (RuntimeException ex) {
-                log.warn("DeferX 任务载荷解码失败: " + claimed.taskId(), ex);
+                // 仅输出脱敏分类与任务元信息，避免异常消息或堆栈泄露原始 business_key/载荷片段
+                log.warn("DeferX 任务载荷解码失败: taskId=" + claimed.taskId()
+                        + ", eventType=" + claimed.eventType()
+                        + ", reason=" + DeferXLastErrorSanitizer.decodeFailure(ex));
                 emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_DECODE_FAILED, null);
                 completeDecodeFailure(claimed, metadata, ex);
                 return;

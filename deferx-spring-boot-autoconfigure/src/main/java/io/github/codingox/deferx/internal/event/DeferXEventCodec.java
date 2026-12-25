@@ -46,7 +46,7 @@ public final class DeferXEventCodec {
             }
             return json;
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("事件 JSON 序列化失败: " + ex.getMessage(), ex);
+            throw new IllegalStateException("事件 JSON 序列化失败: " + ex.getClass().getSimpleName(), ex);
         }
     }
 
@@ -57,14 +57,18 @@ public final class DeferXEventCodec {
         try {
             return mapper.readValue(payload, eventClass);
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getMessage(), ex);
+            throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getClass().getSimpleName(), ex);
         }
     }
 
     /**
-     * 消费端解码：有业务标识时先确认 JSON 属性存在且非 null，还原后再与任务行 {@code business_key} 精确比较。
+     * 消费端解码：
+     * <ul>
+     *   <li>未声明 {@code @DeferXKey} 时仅允许任务行 {@code business_key} 为 {@code null}，防止删键版本静默消费存量有键任务；</li>
+     *   <li>声明 {@code @DeferXKey} 时先确认 JSON 属性存在、非 {@code null} 且标量类型匹配（禁隐式强转），再与任务行 {@code business_key} 精确比较。</li>
+     * </ul>
      *
-     * <p>无标识事件跳过本步。合法的整数 {@code 0} 与空串仍有效，不能只判断是否为 0。</p>
+     * <p>合法的整数 {@code 0} 与空串仍有效；报错信息严格脱敏，不输出原始键值或载荷。</p>
      */
     public Object decode(
             String payload,
@@ -72,6 +76,11 @@ public final class DeferXEventCodec {
             DeferXKeyDescriptor keyDescriptor,
             String persistedBusinessKey) {
         if (keyDescriptor == null) {
+            if (persistedBusinessKey != null) {
+                throw new IllegalStateException(
+                        "事件未声明 @DeferXKey，但任务行存在非空 business_key，禁止跨不兼容标识版本消费"
+                );
+            }
             return decode(payload, eventClass);
         }
         try {
@@ -82,7 +91,9 @@ public final class DeferXEventCodec {
                         "事件 JSON 缺少非空业务标识属性 [" + keyDescriptor.jsonPropertyName() + "]"
                 );
             }
-            Object event = mapper.readValue(payload, eventClass);
+            // 在反序列化前校验 JSON 原始标量类型，避免 Jackson 隐式强转掩盖声明类型变更
+            verifyKeyJsonNodeType(keyNode, keyDescriptor);
+            Object event = mapper.treeToValue(root, eventClass);
             Object rawKey = keyDescriptor.extract(event);
             if (rawKey == null) {
                 throw new IllegalStateException(
@@ -93,17 +104,36 @@ public final class DeferXEventCodec {
             try {
                 encoded = keyDescriptor.keyType().encode(rawKey);
             } catch (RuntimeException ex) {
-                throw new IllegalStateException("事件业务标识编码失败: " + ex.getMessage(), ex);
+                throw new IllegalStateException("事件业务标识编码失败: " + ex.getClass().getSimpleName(), ex);
             }
             if (persistedBusinessKey == null || !persistedBusinessKey.equals(encoded)) {
                 throw new IllegalStateException(
-                        "事件业务标识与任务行 business_key 不一致: persisted="
-                                + persistedBusinessKey + ", decoded=" + encoded
+                        "事件业务标识与任务行 business_key 不一致: property="
+                                + keyDescriptor.jsonPropertyName()
+                                + ", persistedPresent=" + (persistedBusinessKey != null)
                 );
             }
             return event;
         } catch (JsonProcessingException ex) {
-            throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getMessage(), ex);
+            throw new IllegalStateException("事件 JSON 反序列化失败: " + ex.getClass().getSimpleName(), ex);
+        }
+    }
+
+    /**
+     * 按声明的 {@link DeferXKeyType} 严格校验 JSON 节点标量类型，避免数字/字符串/浮点间隐式强转。
+     */
+    private static void verifyKeyJsonNodeType(JsonNode keyNode, DeferXKeyDescriptor keyDescriptor) {
+        DeferXKeyType expected = keyDescriptor.keyType();
+        boolean matched = switch (expected) {
+            case STRING, UUID -> keyNode.isTextual();
+            case INT, LONG -> keyNode.isIntegralNumber();
+        };
+        if (!matched) {
+            throw new IllegalStateException(
+                    "事件 JSON 业务标识属性 [" + keyDescriptor.jsonPropertyName()
+                            + "] 类型不匹配: expected=" + expected
+                            + ", actual=" + keyNode.getNodeType()
+            );
         }
     }
 }
