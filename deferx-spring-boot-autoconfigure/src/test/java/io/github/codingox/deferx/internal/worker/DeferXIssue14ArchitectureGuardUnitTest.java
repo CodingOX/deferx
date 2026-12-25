@@ -17,8 +17,9 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 工单 #14 切片 3 L1 架构护栏测试：
- * 确认未向 {@code deferx-core} 新增公开观测 SPI/回调/告警接口（严格保持既有 11 个契约），
+ * 工单 #14 切片 3 L1 架构护栏测试（按 ADR-0019 同步更新）：
+ * 确认 {@code deferx-core} 严格保持 V1 原 11 个 + ADR-0019 新增 4 个公开契约（共 15 个），
+ * 禁止未批准新增其他子包 SPI 或告警通道，
  * 且未向 {@code DeferXProperties} 新增任何公开配置项（严格保持 V1 19 项配置）。
  *
  * @author CodingOX
@@ -34,14 +35,18 @@ class DeferXIssue14ArchitectureGuardUnitTest {
             "DeferXListener",
             "DeferXScheduler",
             "DeferXSnapshot",
+            "DeferXTerminalFailureEvent",
+            "DeferXTerminalFailureNotifier",
             "DeferXType",
             "NonRetryableDeferXException",
             "RescheduleResult",
-            "ScheduleResult"
+            "ScheduleResult",
+            "TerminalFailureCategory",
+            "TerminalFailureSubReason"
     ));
 
     @Test
-    void shouldKeepDeferXCorePublicApiStrictlyLimitedToElevenContracts() throws Exception {
+    void shouldKeepDeferXCorePublicApiStrictlyLimitedToApprovedContracts() throws Exception {
         Path corePublicDir = Path.of("../deferx-core/src/main/java/io/github/codingox/deferx");
         assertThat(corePublicDir).exists().isDirectory();
         Set<String> allRelativeJavaFiles;
@@ -59,7 +64,7 @@ class DeferXIssue14ArchitectureGuardUnitTest {
         ));
         EXPECTED_CORE_PUBLIC_CONTRACTS.forEach(name -> expectedAll.add(name + ".java"));
         assertThat(allRelativeJavaFiles)
-                .as("deferx-core 递归源码集合必须严格限于既有 11 个公开契约与内部标记类，禁止新增子包 SPI 或告警接口")
+                .as("deferx-core 递归源码集合必须严格限于 V1 原 11 个 + ADR-0019 新增 4 个公开契约（共 15 个）与内部标记类，禁止未批准新增其他子包 SPI 或告警通道")
                 .isEqualTo(expectedAll);
     }
 

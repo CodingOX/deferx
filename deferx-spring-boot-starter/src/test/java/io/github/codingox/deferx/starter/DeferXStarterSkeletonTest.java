@@ -29,6 +29,7 @@ class DeferXStarterSkeletonTest {
                 "redis.clients.jedis.Jedis",
                 "org.redisson.api.RedissonClient",
                 "org.springframework.jdbc.core.JdbcTemplate",
+                "io.micrometer.core.instrument.MeterRegistry",
                 "kotlin.Unit"
         );
 
