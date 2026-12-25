@@ -872,6 +872,7 @@ class DeferXWorkerUnitTest {
     void shouldNotEnterListenerWhenDecodedKeyDoesNotMatchPersistedBusinessKey() throws Exception {
         UUID taskId = UUID.randomUUID();
         AtomicBoolean claimedOnce = new AtomicBoolean(false);
+        CountDownLatch claimed = new CountDownLatch(1);
         CountDownLatch listenerEntered = new CountDownLatch(1);
         DeferXEventCodec codec = new DeferXEventCodec();
         DeferXKeyDescriptor key = DeferXKeyDescriptor.forRecordComponent(
@@ -885,6 +886,7 @@ class DeferXWorkerUnitTest {
                         PAST_LITERAL, 0, 5, null, FUTURE_LITERAL, "10002"),
                 () -> {
                     claimedOnce.set(true);
+                    claimed.countDown();
                     return true;
                 }
         );
@@ -900,13 +902,57 @@ class DeferXWorkerUnitTest {
         DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
         worker.start();
         try {
+            assertThat(claimed.await(2, TimeUnit.SECONDS))
+                    .as("任务应已被领取，失败发生在交接而非发现")
+                    .isTrue();
             boolean entered = listenerEntered.await(400, TimeUnit.MILLISECONDS);
             assertThat(entered)
                     .as("JSON 键 10001 与任务行 business_key 不一致时不得进入监听")
                     .isFalse();
-            assertThat(claimedOnce.get())
-                    .as("任务应已被领取，失败发生在交接而非发现")
+        } finally {
+            worker.stop();
+        }
+    }
+
+    @Test
+    void shouldNotEnterListenerWhenKeylessEventClaimsRowWithPersistedBusinessKey() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        AtomicBoolean claimedOnce = new AtomicBoolean(false);
+        CountDownLatch claimed = new CountDownLatch(1);
+        CountDownLatch listenerEntered = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("v2"), null);
+
+        DataSource ds = newStubMySqlDataSource(
+                () -> claimedOnce.get() ? List.of() : List.of(taskId),
+                () -> new StubTaskRow(taskId, "TEST_UNIT", payload,
+                        claimedOnce.get() ? (short) 1 : (short) 0,
+                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL, "10001"),
+                () -> {
+                    claimedOnce.set(true);
+                    claimed.countDown();
+                    return true;
+                }
+        );
+
+        KeylessListener listener = new KeylessListener(listenerEntered);
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "keylessListener",
+                KeylessListener.class.getMethod("onEvent", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+
+        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));
+        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        worker.start();
+        try {
+            assertThat(claimed.await(2, TimeUnit.SECONDS))
+                    .as("任务应已被领取，失败发生在无键事件解码复核阶段")
                     .isTrue();
+            boolean entered = listenerEntered.await(400, TimeUnit.MILLISECONDS);
+            assertThat(entered)
+                    .as("事件未声明 @DeferXKey 但任务行存在非空 business_key 时不得进入监听")
+                    .isFalse();
         } finally {
             worker.stop();
         }
@@ -1280,6 +1326,18 @@ class DeferXWorkerUnitTest {
         }
 
         public void onEvent(KeyedEvent event) {
+            entered.countDown();
+        }
+    }
+
+    private static final class KeylessListener {
+        private final CountDownLatch entered;
+
+        private KeylessListener(CountDownLatch entered) {
+            this.entered = entered;
+        }
+
+        public void onEvent(TestEvent event) {
             entered.countDown();
         }
     }
