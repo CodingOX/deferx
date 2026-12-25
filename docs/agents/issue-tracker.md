@@ -7,9 +7,10 @@
 - **创建工单**：`gh issue create --title "..." --body "..."`。多行正文优先使用 `--body-file <file>` 或通过标准输入传给 `--body-file -`（POSIX shell 可用 heredoc；PowerShell 可用 here-string）。
 - **读取工单**：`gh issue view <number> --json number,title,body,labels,comments`。
 - **列出工单**：`gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'`，按需使用 `--label`、`--state` 筛选及 `--limit` 扩大查询范围。Windows CMD / PowerShell 5.1 如遇引号转义问题，直接输出 JSON 后用 `ConvertFrom-Json` 或 Python 解析。
-- **添加评论**：`gh issue comment <number> --body "..."`。
+- **添加评论**：`gh issue comment <number> --body-file - <<'EOF'`。正文含反引号、代码块或多行内容时**一律**使用单引号 heredoc（`<<'EOF'`），禁止在双引号 `--body "..."` 内直接嵌入反引号，避免 zsh 命令替换导致评论为空或报错。
 - **添加/移除标签**：`gh issue edit <number> --add-label "..."` / `--remove-label "..."`。
-- **关闭工单**：先通过 `gh issue comment <number> --body "..."` 说明原因，再执行 `gh issue close <number>`。已关闭的工单使用 `gh issue close --comment` 可能返回成功但不添加评论。
+- **关闭工单**：先通过 `gh issue comment <number> --body-file - <<'EOF'` 说明原因，再执行 `gh issue close <number>`。已关闭的工单使用 `gh issue close --comment` 可能返回成功但不添加评论。
+- **关票收尾核验**：关闭工单时同步 `--remove-label` 清理 `ready-for-agent` 及进行中过程标签，并回读确认所属父 Issue 的进度/勾选状态已同步；最终汇报固定附一行实时状态（当前分支 / `HEAD` / push 状态 / Issue 状态与标签 / 临时 worktree 清理结果）。
 
 ## 仓库与权限
 
