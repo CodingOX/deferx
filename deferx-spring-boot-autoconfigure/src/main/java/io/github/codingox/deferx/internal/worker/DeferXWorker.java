@@ -1779,14 +1779,32 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     redisPopsAtLastIdle = redisPops.get();
                     lastRedisHeadWait = plan.headWait();
                 }
+                notifyIdleWaitEnteredSafely(waitMillis, slots.availablePermits());
+                boolean interrupted = false;
                 try {
                     monitor.wait(waitMillis);
                 } catch (InterruptedException ex) {
+                    interrupted = true;
                     Thread.currentThread().interrupt();
                 }
+                long elapsedNanos = System.nanoTime() - waitStartNanos;
+                boolean noExternalWake = redisWakeVersion == wakeBefore && wakeSequence == plainWakeBefore;
+                String wakeReason;
+                if (interrupted) {
+                    wakeReason = "INTERRUPTED";
+                } else if (!running) {
+                    wakeReason = "STOPPED";
+                } else if (redisWakeVersion != wakeBefore) {
+                    wakeReason = "REDIS_WAKE";
+                } else if (wakeSequence != plainWakeBefore) {
+                    wakeReason = "SLOT_OR_INTERNAL_WAKE";
+                } else if (elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(waitMillis)) {
+                    wakeReason = "SCAN_TIMEOUT";
+                } else {
+                    wakeReason = "SPURIOUS";
+                }
+                notifyIdleWaitExitedSafely(wakeReason, elapsedNanos);
                 if (redisIndex != null) {
-                    long elapsedNanos = System.nanoTime() - waitStartNanos;
-                    boolean noExternalWake = redisWakeVersion == wakeBefore && wakeSequence == plainWakeBefore;
                     boolean waitCompleted = elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(waitMillis)
                             || (plan.headWait() != null && System.currentTimeMillis() >= plan.headWait().score());
                     if (!noExternalWake) {
@@ -1801,6 +1819,22 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             } else if (redisIndex != null && observedWake != redisWakeVersion) {
                 pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
             }
+        }
+    }
+
+    private void notifyIdleWaitEnteredSafely(long waitMillis, int availableSlots) {
+        try {
+            diagnosticObserver.onIdleWaitEntered(waitMillis, availableSlots);
+        } catch (RuntimeException ex) {
+            log.warn("DeferX 诊断观察者 onIdleWaitEntered 异常，已忽略", ex);
+        }
+    }
+
+    private void notifyIdleWaitExitedSafely(String wakeReason, long elapsedNanos) {
+        try {
+            diagnosticObserver.onIdleWaitExited(wakeReason, elapsedNanos);
+        } catch (RuntimeException ex) {
+            log.warn("DeferX 诊断观察者 onIdleWaitExited 异常，已忽略", ex);
         }
     }
 

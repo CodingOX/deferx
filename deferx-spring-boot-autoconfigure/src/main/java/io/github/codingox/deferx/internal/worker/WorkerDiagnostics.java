@@ -253,5 +253,17 @@ public final class WorkerDiagnostics {
 
         default void onTerminalFailure(TerminalFailureEvent event) {
         }
+
+        /**
+         * 空查归还未用预留槽后进入空闲等待时触发（默认空实现，仅供内部诊断与回归观测）。
+         */
+        default void onIdleWaitEntered(long waitMillis, int availableSlots) {
+        }
+
+        /**
+         * 退出空闲等待时触发，携带唤醒原因与单调时钟等待耗时（默认空实现）。
+         */
+        default void onIdleWaitExited(String wakeReason, long elapsedNanos) {
+        }
     }
 }
