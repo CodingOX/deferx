@@ -1,0 +1,508 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="10.134" tests="7" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="17"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/classes:/Users/alistar/.m2/repository/io/github/codingox/deferx-spring-boot-starter/0.1.0-SNAPSHOT/deferx-spring-boot-starter-0.1.0-SNAPSHOT.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/io/github/codingox/deferx-core/0.1.0-SNAPSHOT/deferx-core-0.1.0-SNAPSHOT.jar:/Users/alistar/.m2/repository/io/github/codingox/deferx-spring-boot-autoconfigure/0.1.0-SNAPSHOT/deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Mac OS X"/>
+    <property name="java.vm.specification.version" value="17"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home/lib"/>
+    <property name="sun.java.command" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/surefire/surefirebooter-20261225112801282_3.jar /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/surefire 2026-12-25T11-28-01_230-jvmRun1 surefire-20261225112801282_1tmp surefire_0-20261225112801282_2tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="surefire.test.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/classes:/Users/alistar/.m2/repository/io/github/codingox/deferx-spring-boot-starter/0.1.0-SNAPSHOT/deferx-spring-boot-starter-0.1.0-SNAPSHOT.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/io/github/codingox/deferx-core/0.1.0-SNAPSHOT/deferx-core-0.1.0-SNAPSHOT.jar:/Users/alistar/.m2/repository/io/github/codingox/deferx-spring-boot-autoconfigure/0.1.0-SNAPSHOT/deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/Users/alistar"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2025-04-15"/>
+    <property name="java.home" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo"/>
+    <property name="java.vm.compressedOopsMode" value="Non-zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="FILE_LOG_CHARSET" value="UTF-8"/>
+    <property name="java.awt.headless" value="true"/>
+    <property name="surefire.real.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/surefire/surefirebooter-20261225112801282_3.jar"/>
+    <property name="user.script" value="Hans"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="17.0.15+6"/>
+    <property name="user.name" value="alistar"/>
+    <property name="path.separator" value=":"/>
+    <property name="spring-boot.version" value="3.0.13"/>
+    <property name="os.version" value="15.8.1"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-17.0.15+6"/>
+    <property name="localRepository" value="/Users/alistar/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/var/folders/9d/9h82dpl54yd3zf71nvl8b9qm0000gn/T/"/>
+    <property name="com.zaxxer.hikari.pool_number" value="21"/>
+    <property name="java.version" value="17.0.15"/>
+    <property name="user.dir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="PID" value="48493"/>
+    <property name="CONSOLE_LOG_CHARSET" value="UTF-8"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/Users/alistar/Library/Java/Extensions:/Library/Java/Extensions:/Network/Library/Java/Extensions:/System/Library/Java/Extensions:/usr/lib/java:."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="17.0.15+6"/>
+    <property name="java.specification.maintenance.version" value="1"/>
+    <property name="deferx.repo.root" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeBig"/>
+    <property name="java.class.version" value="61.0"/>
+  </properties>
+  <testcase name="scenario1ShouldFailOnMissingTableWithoutAutoCreating" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="0.136">
+    <system-out><![CDATA[2026-12-25T11:28:37.583+08:00  INFO 48493 --- [           main] t.d.i...                                 : Creating container for image: docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
+2026-12-25T11:28:37.661+08:00  INFO 48493 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd is starting: 767d2cbb51efc2a01c7f10d966a9490bbd767f8c8eb15a25b6a16617fb58f8e8
+2026-12-25T11:28:38.944+08:00  INFO 48493 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd started in PT1.361029S
+2026-12-25T11:28:38.944+08:00  INFO 48493 --- [           main] t.d.i...                                 : Container is started (JDBC URL: jdbc:postgresql://localhost:34084/deferx_demo?loggerLevel=OFF)
+[PostgreSQL-15 元信息] java=17.0.15 | springBoot=3.0.13 | serverVersion=PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit | driver=PostgreSQL JDBC Driver 42.5.4 | image=docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd | repoDigests=[postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd] | platform=linux/arm64 | ddl=/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/docs/sql/deferx-postgresql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:39.011+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:39.011+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:39.037+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-15 - Starting...
+2026-12-25T11:28:39.049+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-15 - Added connection org.postgresql.jdbc.PgConnection@c7a1db6
+2026-12-25T11:28:39.049+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-15 - Start completed.
+2026-12-25T11:28:39.051+08:00  WARN 48493 --- [           main] s.c.a.AnnotationConfigApplicationContext : Exception encountered during context initialization - cancelling refresh attempt: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'orderService' defined in file [/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/classes/io/github/codingox/deferx/demo/OrderService.class]: Unsatisfied dependency expressed through constructor parameter 1: Error creating bean with name 'deferXScheduler' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Unsatisfied dependency expressed through method 'deferXScheduler' parameter 0: Error creating bean with name 'deferXJdbcResources' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Failed to instantiate [io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources]: Factory method 'deferXJdbcResources' threw exception with message: DeferX 校验任务表 deferx_task 失败 (方言: POSTGRESQL, DataSource Bean: dataSource)；Starter 不会自动建表，请先执行仓库权威 DDL 脚本 docs/sql/deferx-postgresql.sql。原因: ERROR: relation "deferx_task" does not exist
+  位置：257
+2026-12-25T11:28:39.051+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-15 - Shutdown initiated...
+2026-12-25T11:28:39.052+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-15 - Shutdown completed.
+2026-12-25T11:28:39.052+08:00  INFO 48493 --- [           main] .s.b.a.l.ConditionEvaluationReportLogger : 
+
+Error starting ApplicationContext. To display the condition evaluation report re-run your application with 'debug' enabled.
+2026-12-25T11:28:39.053+08:00 ERROR 48493 --- [           main] o.s.boot.SpringApplication               : Application run failed
+
+org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'orderService' defined in file [/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo/target/classes/io/github/codingox/deferx/demo/OrderService.class]: Unsatisfied dependency expressed through constructor parameter 1: Error creating bean with name 'deferXScheduler' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Unsatisfied dependency expressed through method 'deferXScheduler' parameter 0: Error creating bean with name 'deferXJdbcResources' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Failed to instantiate [io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources]: Factory method 'deferXJdbcResources' threw exception with message: DeferX 校验任务表 deferx_task 失败 (方言: POSTGRESQL, DataSource Bean: dataSource)；Starter 不会自动建表，请先执行仓库权威 DDL 脚本 docs/sql/deferx-postgresql.sql。原因: ERROR: relation "deferx_task" does not exist
+  位置：257
+	at org.springframework.beans.factory.support.ConstructorResolver.createArgumentArray(ConstructorResolver.java:801) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.autowireConstructor(ConstructorResolver.java:240) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.autowireConstructor(AbstractAutowireCapableBeanFactory.java:1352) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBeanInstance(AbstractAutowireCapableBeanFactory.java:1189) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.doCreateBean(AbstractAutowireCapableBeanFactory.java:560) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:520) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.lambda$doGetBean$0(AbstractBeanFactory.java:325) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultSingletonBeanRegistry.getSingleton(DefaultSingletonBeanRegistry.java:234) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.doGetBean(AbstractBeanFactory.java:323) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.getBean(AbstractBeanFactory.java:199) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultListableBeanFactory.preInstantiateSingletons(DefaultListableBeanFactory.java:973) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.context.support.AbstractApplicationContext.finishBeanFactoryInitialization(AbstractApplicationContext.java:950) ~[spring-context-6.0.14.jar:6.0.14]
+	at org.springframework.context.support.AbstractApplicationContext.refresh(AbstractApplicationContext.java:616) ~[spring-context-6.0.14.jar:6.0.14]
+	at org.springframework.boot.SpringApplication.refresh(SpringApplication.java:733) ~[spring-boot-3.0.13.jar:3.0.13]
+	at org.springframework.boot.SpringApplication.refreshContext(SpringApplication.java:435) ~[spring-boot-3.0.13.jar:3.0.13]
+	at org.springframework.boot.SpringApplication.run(SpringApplication.java:311) ~[spring-boot-3.0.13.jar:3.0.13]
+	at io.github.codingox.deferx.demo.AbstractOrderTimeoutDemoContainerTest.startDemoApp(AbstractOrderTimeoutDemoContainerTest.java:177) ~[test-classes/:na]
+	at io.github.codingox.deferx.demo.AbstractOrderTimeoutDemoContainerTest.scenario1ShouldFailOnMissingTableWithoutAutoCreating(AbstractOrderTimeoutDemoContainerTest.java:204) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:727) ~[junit-platform-commons-1.9.3.jar:1.9.3]
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:60) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:131) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.extension.SameThreadTimeoutInvocation.proceed(SameThreadTimeoutInvocation.java:45) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:156) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:147) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:86) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:103) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:93) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:106) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:64) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:45) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:37) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:92) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:86) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$7(TestMethodTestDescriptor.java:217) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:213) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:138) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:68) ~[junit-jupiter-engine-5.9.3.jar:5.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:151) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511) ~[na:na]
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:155) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1511) ~[na:na]
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:155) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:141) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:139) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:138) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:95) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:35) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:57) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:54) ~[junit-platform-engine-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:147) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:127) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:90) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:55) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:102) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:54) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:114) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:86) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.junit.platform.launcher.core.DefaultLauncherSession$DelegatingLauncher.execute(DefaultLauncherSession.java:86) ~[junit-platform-launcher-1.9.3.jar:1.9.3]
+	at org.apache.maven.surefire.junitplatform.LazyLauncher.execute(LazyLauncher.java:56) ~[surefire-junit-platform-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:184) ~[surefire-junit-platform-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:148) ~[surefire-junit-platform-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:122) ~[surefire-junit-platform-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:385) ~[surefire-booter-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:162) ~[surefire-booter-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:507) ~[surefire-booter-3.2.5.jar:3.2.5]
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:495) ~[surefire-booter-3.2.5.jar:3.2.5]
+Caused by: org.springframework.beans.factory.UnsatisfiedDependencyException: Error creating bean with name 'deferXScheduler' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Unsatisfied dependency expressed through method 'deferXScheduler' parameter 0: Error creating bean with name 'deferXJdbcResources' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Failed to instantiate [io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources]: Factory method 'deferXJdbcResources' threw exception with message: DeferX 校验任务表 deferx_task 失败 (方言: POSTGRESQL, DataSource Bean: dataSource)；Starter 不会自动建表，请先执行仓库权威 DDL 脚本 docs/sql/deferx-postgresql.sql。原因: ERROR: relation "deferx_task" does not exist
+  位置：257
+	at org.springframework.beans.factory.support.ConstructorResolver.createArgumentArray(ConstructorResolver.java:801) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.instantiateUsingFactoryMethod(ConstructorResolver.java:545) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.instantiateUsingFactoryMethod(AbstractAutowireCapableBeanFactory.java:1332) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBeanInstance(AbstractAutowireCapableBeanFactory.java:1162) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.doCreateBean(AbstractAutowireCapableBeanFactory.java:560) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:520) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.lambda$doGetBean$0(AbstractBeanFactory.java:325) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultSingletonBeanRegistry.getSingleton(DefaultSingletonBeanRegistry.java:234) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.doGetBean(AbstractBeanFactory.java:323) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.getBean(AbstractBeanFactory.java:199) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.config.DependencyDescriptor.resolveCandidate(DependencyDescriptor.java:254) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultListableBeanFactory.doResolveDependency(DefaultListableBeanFactory.java:1417) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultListableBeanFactory.resolveDependency(DefaultListableBeanFactory.java:1337) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.resolveAutowiredArgument(ConstructorResolver.java:910) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.createArgumentArray(ConstructorResolver.java:788) ~[spring-beans-6.0.14.jar:6.0.14]
+	... 89 common frames omitted
+Caused by: org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'deferXJdbcResources' defined in class path resource [io/github/codingox/deferx/autoconfigure/DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.class]: Failed to instantiate [io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources]: Factory method 'deferXJdbcResources' threw exception with message: DeferX 校验任务表 deferx_task 失败 (方言: POSTGRESQL, DataSource Bean: dataSource)；Starter 不会自动建表，请先执行仓库权威 DDL 脚本 docs/sql/deferx-postgresql.sql。原因: ERROR: relation "deferx_task" does not exist
+  位置：257
+	at org.springframework.beans.factory.support.ConstructorResolver.instantiate(ConstructorResolver.java:654) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.instantiateUsingFactoryMethod(ConstructorResolver.java:642) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.instantiateUsingFactoryMethod(AbstractAutowireCapableBeanFactory.java:1332) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBeanInstance(AbstractAutowireCapableBeanFactory.java:1162) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.doCreateBean(AbstractAutowireCapableBeanFactory.java:560) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractAutowireCapableBeanFactory.createBean(AbstractAutowireCapableBeanFactory.java:520) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.lambda$doGetBean$0(AbstractBeanFactory.java:325) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultSingletonBeanRegistry.getSingleton(DefaultSingletonBeanRegistry.java:234) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.doGetBean(AbstractBeanFactory.java:323) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.AbstractBeanFactory.getBean(AbstractBeanFactory.java:199) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.config.DependencyDescriptor.resolveCandidate(DependencyDescriptor.java:254) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultListableBeanFactory.doResolveDependency(DefaultListableBeanFactory.java:1417) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.DefaultListableBeanFactory.resolveDependency(DefaultListableBeanFactory.java:1337) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.resolveAutowiredArgument(ConstructorResolver.java:910) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.createArgumentArray(ConstructorResolver.java:788) ~[spring-beans-6.0.14.jar:6.0.14]
+	... 103 common frames omitted
+Caused by: org.springframework.beans.BeanInstantiationException: Failed to instantiate [io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources]: Factory method 'deferXJdbcResources' threw exception with message: DeferX 校验任务表 deferx_task 失败 (方言: POSTGRESQL, DataSource Bean: dataSource)；Starter 不会自动建表，请先执行仓库权威 DDL 脚本 docs/sql/deferx-postgresql.sql。原因: ERROR: relation "deferx_task" does not exist
+  位置：257
+	at org.springframework.beans.factory.support.SimpleInstantiationStrategy.instantiate(SimpleInstantiationStrategy.java:171) ~[spring-beans-6.0.14.jar:6.0.14]
+	at org.springframework.beans.factory.support.ConstructorResolver.instantiate(ConstructorResolver.java:650) ~[spring-beans-6.0.14.jar:6.0.14]
+	... 117 common frames omitted
+Caused by: java.lang.IllegalStateException: DeferX 校验任务表 deferx_task 失败 (方言: POSTGRESQL, DataSource Bean: dataSource)；Starter 不会自动建表，请先执行仓库权威 DDL 脚本 docs/sql/deferx-postgresql.sql。原因: ERROR: relation "deferx_task" does not exist
+  位置：257
+	at io.github.codingox.deferx.internal.jdbc.DeferXSchemaValidator.validateTableAndColumns(DeferXSchemaValidator.java:70) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.jdbc.DeferXSchemaValidator.detectDialectAndValidateSchema(DeferXSchemaValidator.java:38) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.jdbc.DeferXJdbcResourceResolver.resolve(DeferXJdbcResourceResolver.java:73) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.autoconfigure.DeferXAutoConfiguration$EnabledConfiguration$JdbcEnabledConfiguration.deferXJdbcResources(DeferXAutoConfiguration.java:107) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.beans.factory.support.SimpleInstantiationStrategy.instantiate(SimpleInstantiationStrategy.java:139) ~[spring-beans-6.0.14.jar:6.0.14]
+	... 118 common frames omitted
+Caused by: org.postgresql.util.PSQLException: ERROR: relation "deferx_task" does not exist
+  位置：257
+	at org.postgresql.core.v3.QueryExecutorImpl.receiveErrorResponse(QueryExecutorImpl.java:2676) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2366) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.core.v3.QueryExecutorImpl.execute(QueryExecutorImpl.java:356) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.jdbc.PgStatement.executeInternal(PgStatement.java:496) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.jdbc.PgStatement.execute(PgStatement.java:413) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.jdbc.PgStatement.executeWithFlags(PgStatement.java:333) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.jdbc.PgStatement.executeCachedSql(PgStatement.java:319) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.jdbc.PgStatement.executeWithFlags(PgStatement.java:295) ~[postgresql-42.5.4.jar:42.5.4]
+	at org.postgresql.jdbc.PgStatement.executeQuery(PgStatement.java:244) ~[postgresql-42.5.4.jar:42.5.4]
+	at com.zaxxer.hikari.pool.ProxyStatement.executeQuery(ProxyStatement.java:110) ~[HikariCP-5.0.1.jar:na]
+	at com.zaxxer.hikari.pool.HikariProxyStatement.executeQuery(HikariProxyStatement.java) ~[HikariCP-5.0.1.jar:na]
+	at io.github.codingox.deferx.internal.jdbc.DeferXSchemaValidator.validateTableAndColumns(DeferXSchemaValidator.java:67) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	... 126 common frames omitted
+
+[PostgreSQL-15 场景1] 缺表启动失败且未自动建表 通过
+]]></system-out>
+  </testcase>
+  <testcase name="scenario2CommitRollbackAndDuplicateConflict" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="0.174">
+    <system-out><![CDATA[
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:39.089+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:39.089+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:39.117+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-16 - Starting...
+2026-12-25T11:28:39.129+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-16 - Added connection org.postgresql.jdbc.PgConnection@2262bc86
+2026-12-25T11:28:39.129+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-16 - Start completed.
+2026-12-25T11:28:39.136+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.053 seconds (process running for 37.815)
+[PostgreSQL-15 场景2] 事务提交/回滚/同键冲突 通过 taskId=01a2ab3e-56ee-790e-aa64-4d25ee6a5ae3 audit=dup-AlreadyExists
+2026-12-25T11:28:39.240+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-16 - Shutdown initiated...
+2026-12-25T11:28:39.256+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-16 - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="scenario3ExtendShouldPreventEarlyExecution" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="4.631">
+    <system-out><![CDATA[
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:39.261+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:39.261+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:39.284+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-17 - Starting...
+2026-12-25T11:28:39.294+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-17 - Added connection org.postgresql.jdbc.PgConnection@22fe90df
+2026-12-25T11:28:39.295+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-17 - Start completed.
+2026-12-25T11:28:39.302+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.044 seconds (process running for 37.981)
+[PostgreSQL-15 场景3] 延期防提前执行 通过 taskId=01a2ab3e-5793-794f-8999-d658c9a184cc orig=2026-12-25T03:28:40.512Z new=2026-12-25T03:28:43.812Z observedDone=2026-12-25T03:28:43.867Z
+2026-12-25T11:28:43.888+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-17 - Shutdown initiated...
+2026-12-25T11:28:43.888+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-17 - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="scenario4PayCancelShouldSuppressListener" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="1.918">
+    <system-out><![CDATA[
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:43.893+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:43.893+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:43.916+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-18 - Starting...
+2026-12-25T11:28:43.926+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-18 - Added connection org.postgresql.jdbc.PgConnection@34c2e03d
+2026-12-25T11:28:43.926+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-18 - Start completed.
+2026-12-25T11:28:43.933+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.044 seconds (process running for 42.612)
+[PostgreSQL-15 场景4] 支付取消不触发关单 通过 taskId=01a2ab3e-69aa-7a51-bb6b-4497ebc8d402 status=3
+2026-12-25T11:28:45.807+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-18 - Shutdown initiated...
+2026-12-25T11:28:45.807+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-18 - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="scenario5DueRecheckThreeBranches" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="0.322">
+    <system-out><![CDATA[
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:45.813+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:45.813+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:45.840+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-19 - Starting...
+2026-12-25T11:28:45.851+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-19 - Added connection org.postgresql.jdbc.PgConnection@20a2930f
+2026-12-25T11:28:45.851+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-19 - Start completed.
+2026-12-25T11:28:45.861+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.052 seconds (process running for 44.54)
+2026-12-25T11:28:46.032+08:00  INFO 48493 --- [x-worker-exec-2] i.g.c.deferx.demo.OrderTimeoutListener   : 订单当前状态非未支付，跳过关单 orderNo=ORD-S5-PAID status=PAID
+2026-12-25T11:28:46.042+08:00  INFO 48493 --- [x-worker-exec-2] i.g.c.deferx.demo.OrderTimeoutListener   : 订单尚未到当前 DB 到期时间，跳过关单 orderNo=ORD-S5-EXTENDED reason=SKIPPED_EXTENDED dbExpireAtMs=1798169445876 dbNowMs=1798169326042 expectedExpireAtMs=1798169325676
+[PostgreSQL-15 场景5] 到期复核三分支 通过 (unpaid=CLOSED, paid=SKIPPED, extended=SKIPPED)
+2026-12-25T11:28:46.108+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-19 - Shutdown initiated...
+2026-12-25T11:28:46.129+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-19 - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="scenario6IdempotentRetryKeepsExecutionIdAndRotatesClaimToken" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="0.655">
+    <system-out><![CDATA[
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:46.134+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:46.134+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:46.156+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-20 - Starting...
+2026-12-25T11:28:46.167+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-20 - Added connection org.postgresql.jdbc.PgConnection@4193da4d
+2026-12-25T11:28:46.167+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-20 - Start completed.
+2026-12-25T11:28:46.175+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.044 seconds (process running for 44.854)
+2026-12-25T11:28:46.356+08:00  WARN 48493 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab3e-7275-7e66-91c7-77848297e58f
+
+java.lang.IllegalStateException: 模拟第1次关单瞬时故障触发回滚重试
+	at io.github.codingox.deferx.demo.AbstractOrderTimeoutDemoContainerTest.lambda$scenario6IdempotentRetryKeepsExecutionIdAndRotatesClaimToken$6(AbstractOrderTimeoutDemoContainerTest.java:449) ~[test-classes/:na]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener.onOrderTimeout(OrderTimeoutListener.java:118) ~[classes/:na]
+	at jdk.internal.reflect.GeneratedMethodAccessor17.invoke(Unknown Source) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener$$SpringCGLIB$$0.onOrderTimeout(<generated>) ~[classes/:na]
+	at jdk.internal.reflect.GeneratedMethodAccessor17.invoke(Unknown Source) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+[PostgreSQL-15 场景6] 幂等重试 通过 execId=01a2ab3e-7275-7e66-91c7-77848297e58f claim1=cbb79014-d8e9-4e5e-be6b-7c87042c908f claim2=9e1afec2-b5ba-48a2-a342-346fa6ae9e0c closeCount=1
+2026-12-25T11:28:46.785+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-20 - Shutdown initiated...
+2026-12-25T11:28:46.785+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-20 - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="scenario7FinalFailureNonRetryableAndExhausted" classname="io.github.codingox.deferx.demo.Postgres15OrderTimeoutDemoContainerTest" time="0.685">
+    <system-out><![CDATA[
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:28:46.790+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 48493 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/examples/order-timeout-demo)
+2026-12-25T11:28:46.790+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:28:46.815+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-21 - Starting...
+2026-12-25T11:28:46.825+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.pool.HikariPool        : HikariPool-21 - Added connection org.postgresql.jdbc.PgConnection@d0538b3
+2026-12-25T11:28:46.826+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-21 - Start completed.
+2026-12-25T11:28:46.834+08:00  INFO 48493 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.047 seconds (process running for 45.512)
+2026-12-25T11:28:47.010+08:00  WARN 48493 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab3e-7509-7933-b49a-22830452c757
+
+io.github.codingox.deferx.NonRetryableDeferXException: secret-nonretry-999
+	at io.github.codingox.deferx.demo.AbstractOrderTimeoutDemoContainerTest.lambda$scenario7FinalFailureNonRetryableAndExhausted$8(AbstractOrderTimeoutDemoContainerTest.java:499) ~[test-classes/:na]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener.onOrderTimeout(OrderTimeoutListener.java:75) ~[classes/:na]
+	at jdk.internal.reflect.GeneratedMethodAccessor17.invoke(Unknown Source) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener$$SpringCGLIB$$0.onOrderTimeout(<generated>) ~[classes/:na]
+	at jdk.internal.reflect.GeneratedMethodAccessor17.invoke(Unknown Source) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:28:47.022+08:00  WARN 48493 --- [x-worker-exec-2] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab3e-7517-7add-967f-be22adfc9edc
+
+java.lang.IllegalStateException: secret-exhaust-888
+	at io.github.codingox.deferx.demo.AbstractOrderTimeoutDemoContainerTest.lambda$scenario7FinalFailureNonRetryableAndExhausted$9(AbstractOrderTimeoutDemoContainerTest.java:515) ~[test-classes/:na]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener.onOrderExhaust(OrderTimeoutListener.java:137) ~[classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener$$SpringCGLIB$$0.onOrderExhaust(<generated>) ~[classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:28:47.022+08:00 ERROR 48493 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=01a2ab3e-7509-7933-b49a-22830452c757 eventType=demo.order.timeout attempts=1 maxAttempts=3 category=NON_RETRYABLE subReason=LISTENER lastError=LISTENER:NonRetryableDeferXException finishedAt=2026-12-25T03:28:47.019Z
+2026-12-25T11:28:47.347+08:00  WARN 48493 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab3e-7517-7add-967f-be22adfc9edc
+
+java.lang.IllegalStateException: secret-exhaust-888
+	at io.github.codingox.deferx.demo.AbstractOrderTimeoutDemoContainerTest.lambda$scenario7FinalFailureNonRetryableAndExhausted$9(AbstractOrderTimeoutDemoContainerTest.java:515) ~[test-classes/:na]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener.onOrderExhaust(OrderTimeoutListener.java:137) ~[classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.demo.OrderTimeoutListener$$SpringCGLIB$$0.onOrderExhaust(<generated>) ~[classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[deferx-spring-boot-autoconfigure-0.1.0-SNAPSHOT.jar:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:28:47.352+08:00 ERROR 48493 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=01a2ab3e-7517-7add-967f-be22adfc9edc eventType=demo.order.exhaust attempts=2 maxAttempts=2 category=ATTEMPTS_EXHAUSTED subReason=LISTENER lastError=LISTENER:IllegalStateException finishedAt=2026-12-25T03:28:47.350Z
+[PostgreSQL-15 场景7] 最终失败 通过 nonRetryErr=[LISTENER:NonRetryableDeferXException] exhaustErr=[LISTENER:IllegalStateException]
+2026-12-25T11:28:47.470+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-21 - Shutdown initiated...
+2026-12-25T11:28:47.471+08:00  INFO 48493 --- [           main] com.zaxxer.hikari.HikariDataSource       : HikariPool-21 - Shutdown completed.
+]]></system-out>
+  </testcase>
+</testsuite>

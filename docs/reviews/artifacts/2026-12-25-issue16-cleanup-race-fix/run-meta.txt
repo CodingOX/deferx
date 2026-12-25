@@ -1,0 +1,11 @@
+run=cleanup-race-fix-targeted
+execution_id=751abbf2-1829-4f64-bbd6-39b96ead7522
+ts=2026-12-25T03:50:41Z
+git_head=a366950e5de482fdb3cb7ee6276fe2936b83ce7a
+git_branch=feat/issue-16-order-demo-v1-acceptance
+java_home=/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home
+openjdk version "21.0.11" 2026-04-21
+OpenJDK Runtime Environment JBR-21.0.11+10-1163.116-jcef (build 21.0.11+10-b1163.116)
+OpenJDK 64-Bit Server VM JBR-21.0.11+10-1163.116-jcef (build 21.0.11+10-b1163.116, mixed mode, sharing)
+cmd=JAVA_HOME=/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home mvn -B test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=MySqlIssue12CleanupContainerTest,PostgresIssue12CleanupContainerTest
+exit_code=0

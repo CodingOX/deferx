@@ -1,0 +1,331 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="io.github.codingox.deferx.scheduler.MySqlIssue10RedisRecoveryContainerTest" time="66.067" tests="4" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="17"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Mac OS X"/>
+    <property name="java.vm.specification.version" value="17"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home/lib"/>
+    <property name="sun.java.command" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261225115117563_6.jar /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire 2026-12-25T11-51-17_221-jvmRun1 surefire-20261225115117563_4tmp surefire_1-20261225115117563_5tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="surefire.test.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/Users/alistar"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2025-04-15"/>
+    <property name="java.home" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure"/>
+    <property name="java.vm.compressedOopsMode" value="Non-zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="FILE_LOG_CHARSET" value="UTF-8"/>
+    <property name="java.awt.headless" value="true"/>
+    <property name="surefire.real.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261225115117563_6.jar"/>
+    <property name="user.script" value="Hans"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="17.0.15+6"/>
+    <property name="user.name" value="alistar"/>
+    <property name="path.separator" value=":"/>
+    <property name="os.version" value="15.8.1"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-17.0.15+6"/>
+    <property name="localRepository" value="/Users/alistar/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/var/folders/9d/9h82dpl54yd3zf71nvl8b9qm0000gn/T/"/>
+    <property name="java.version" value="17.0.15"/>
+    <property name="user.dir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="PID" value="7405"/>
+    <property name="CONSOLE_LOG_CHARSET" value="UTF-8"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/Users/alistar/Library/Java/Extensions:/Library/Java/Extensions:/Network/Library/Java/Extensions:/System/Library/Java/Extensions:/usr/lib/java:."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="17.0.15+6"/>
+    <property name="java.specification.maintenance.version" value="1"/>
+    <property name="deferx.repo.root" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeBig"/>
+    <property name="java.class.version" value="61.0"/>
+  </properties>
+  <testcase name="reconnectRechecksHeadWithoutNewPublication" classname="io.github.codingox.deferx.scheduler.MySqlIssue10RedisRecoveryContainerTest" time="22.77">
+    <system-out><![CDATA[2026-12-25T11:54:43.209+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-25T11:54:43.297+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 1c52a4502b0d7ef82ec2d42e007df2bc823e4ede5211138f7d9211fd624b02f3
+2026-12-25T11:54:43.359+08:00  WARN 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-25T11:54:43.359+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:34255/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-25T11:54:51.078+08:00  INFO 7405 --- [xecutorLoop-5-2] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34239
+2026-12-25T11:54:51.080+08:00  WARN 7405 --- [oEventLoop-7-20] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34239]: Connection refused: localhost/127.0.0.1:34239
+2026-12-25T11:54:51.084+08:00  INFO 7405 --- [xecutorLoop-8-2] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34239
+2026-12-25T11:54:51.085+08:00  WARN 7405 --- [EventLoop-10-20] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34239]: Connection refused: localhost/127.0.0.1:34239
+2026-12-25T11:54:53.007+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.79802S
+2026-12-25T11:54:53.007+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:34255/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+2026-12-25T11:54:53.007+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Creating container for image: docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231
+2026-12-25T11:54:53.075+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 is starting: c4ce0ad41a63739ba4f65c9635ba0e64088b8322adef0adb32f6094a944372a1
+2026-12-25T11:54:53.259+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 started in PT0.251342S
+[MySQL-Issue8 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:54:53.310+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 7405 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:54:53.310+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:54:53.340+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.036 seconds (process running for 215.752)
+2026-12-25T11:54:53.535+08:00  INFO 7405 --- [ecutorLoop-63-1] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/127.0.0.1:34257
+2026-12-25T11:54:53.535+08:00  INFO 7405 --- [ecutorLoop-63-2] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/127.0.0.1:34257
+2026-12-25T11:54:53.537+08:00  INFO 7405 --- [oEventLoop-65-4] i.l.core.protocol.ReconnectionHandler    : Reconnected to localhost/<unresolved>:34257
+2026-12-25T11:54:53.538+08:00  INFO 7405 --- [oEventLoop-65-3] i.l.core.protocol.ReconnectionHandler    : Reconnected to localhost/<unresolved>:34257
+]]></system-out>
+  </testcase>
+  <testcase name="redisCanBeOfflineAtStartupAndDuringDispatch" classname="io.github.codingox.deferx.scheduler.MySqlIssue10RedisRecoveryContainerTest" time="16.894">
+    <system-out><![CDATA[2026-12-25T11:55:05.979+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-25T11:55:06.037+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 079cb3227225f5331655d6825fec939f88c52e17d6a3dd5e20a88bb9b4dac9c7
+2026-12-25T11:55:06.102+08:00  WARN 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-25T11:55:06.103+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:34258/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-25T11:55:15.816+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.837101S
+2026-12-25T11:55:15.817+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:34258/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+2026-12-25T11:55:15.817+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Creating container for image: docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231
+2026-12-25T11:55:15.887+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 is starting: 32fcfe55e892ecbd476aef488aee9f48aa6ce94b185f96789a29cf548e1e64ed
+2026-12-25T11:55:15.987+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 started in PT0.169884S
+[MySQL-Issue8 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:55:16.046+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 7405 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:55:16.046+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:55:16.076+08:00  WARN 7405 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:55:16.076+08:00  WARN 7405 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:55:16.076+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.032 seconds (process running for 238.488)
+2026-12-25T11:55:16.077+08:00  WARN 7405 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX Redis 发现失败，回退 DB: org.springframework.data.redis.RedisConnectionFailureException: Unable to connect to Redis
+2026-12-25T11:55:16.110+08:00  WARN 7405 --- [           main] i.g.c.d.i.scheduler.JdbcDeferXScheduler  : DeferX Redis 索引同步失败，DB 任务已提交: 01a2ab56-b4ec-7d64-a181-66a6425c6c58
+
+org.springframework.data.redis.RedisConnectionFailureException: Unable to connect to Redis
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory$ExceptionTranslatingConnectionProvider.translateException(LettuceConnectionFactory.java:1604) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory$ExceptionTranslatingConnectionProvider.getConnection(LettuceConnectionFactory.java:1535) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory$SharedConnection.getNativeConnection(LettuceConnectionFactory.java:1360) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory$SharedConnection.getConnection(LettuceConnectionFactory.java:1343) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory.getSharedConnection(LettuceConnectionFactory.java:1061) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory.getConnection(LettuceConnectionFactory.java:400) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisConnectionUtils.fetchConnection(RedisConnectionUtils.java:195) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisConnectionUtils.doGetConnection(RedisConnectionUtils.java:144) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisConnectionUtils.getConnection(RedisConnectionUtils.java:105) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisTemplate.execute(RedisTemplate.java:393) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisTemplate.execute(RedisTemplate.java:373) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisTemplate.execute(RedisTemplate.java:360) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.script.DefaultScriptExecutor.execute(DefaultScriptExecutor.java:58) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.script.DefaultScriptExecutor.execute(DefaultScriptExecutor.java:52) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.core.RedisTemplate.execute(RedisTemplate.java:503) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex.lambda$enqueue$0(LuaDeferXRedisIndex.java:105) ~[classes/:na]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+Caused by: io.lettuce.core.RedisConnectionException: Unable to connect to localhost/<unresolved>:34260
+	at io.lettuce.core.RedisConnectionException.create(RedisConnectionException.java:78) ~[lettuce-core-6.2.7.RELEASE.jar:6.2.7.RELEASE]
+	at io.lettuce.core.RedisConnectionException.create(RedisConnectionException.java:56) ~[lettuce-core-6.2.7.RELEASE.jar:6.2.7.RELEASE]
+	at io.lettuce.core.AbstractRedisClient.getConnection(AbstractRedisClient.java:350) ~[lettuce-core-6.2.7.RELEASE.jar:6.2.7.RELEASE]
+	at io.lettuce.core.RedisClient.connect(RedisClient.java:216) ~[lettuce-core-6.2.7.RELEASE.jar:6.2.7.RELEASE]
+	at org.springframework.data.redis.connection.lettuce.StandaloneConnectionProvider.lambda$getConnection$1(StandaloneConnectionProvider.java:112) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at java.base/java.util.Optional.orElseGet(Optional.java:364) ~[na:na]
+	at org.springframework.data.redis.connection.lettuce.StandaloneConnectionProvider.getConnection(StandaloneConnectionProvider.java:112) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	at org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory$ExceptionTranslatingConnectionProvider.getConnection(LettuceConnectionFactory.java:1533) ~[spring-data-redis-3.0.12.jar:3.0.12]
+	... 18 common frames omitted
+Caused by: java.net.SocketException: Connection reset
+	at java.base/sun.nio.ch.SocketChannelImpl.throwConnectionReset(SocketChannelImpl.java:394) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.read(SocketChannelImpl.java:426) ~[na:na]
+	at io.netty.buffer.PooledByteBuf.setBytes(PooledByteBuf.java:254) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.buffer.AbstractByteBuf.writeBytes(AbstractByteBuf.java:1132) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel.doReadBytes(NioSocketChannel.java:357) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.AbstractNioByteChannel$NioByteUnsafe.read(AbstractNioByteChannel.java:151) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:788) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:724) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:650) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:997) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	... 1 common frames omitted
+
+2026-12-25T11:55:17.167+08:00  INFO 7405 --- [ecutorLoop-70-1] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/127.0.0.1:34260
+2026-12-25T11:55:17.167+08:00  INFO 7405 --- [ecutorLoop-70-2] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/127.0.0.1:34260
+2026-12-25T11:55:17.169+08:00  WARN 7405 --- [oEventLoop-72-7] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34260]: Connection reset
+
+java.net.SocketException: Connection reset
+	at java.base/sun.nio.ch.SocketChannelImpl.throwConnectionReset(SocketChannelImpl.java:394) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.read(SocketChannelImpl.java:426) ~[na:na]
+	at io.netty.buffer.PooledByteBuf.setBytes(PooledByteBuf.java:254) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.buffer.AbstractByteBuf.writeBytes(AbstractByteBuf.java:1132) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel.doReadBytes(NioSocketChannel.java:357) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.AbstractNioByteChannel$NioByteUnsafe.read(AbstractNioByteChannel.java:151) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:788) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:724) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:650) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:997) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:55:17.168+08:00  WARN 7405 --- [oEventLoop-72-6] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34260]: Connection reset
+
+java.net.SocketException: Connection reset
+	at java.base/sun.nio.ch.SocketChannelImpl.throwConnectionReset(SocketChannelImpl.java:394) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.read(SocketChannelImpl.java:426) ~[na:na]
+	at io.netty.buffer.PooledByteBuf.setBytes(PooledByteBuf.java:254) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.buffer.AbstractByteBuf.writeBytes(AbstractByteBuf.java:1132) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel.doReadBytes(NioSocketChannel.java:357) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.AbstractNioByteChannel$NioByteUnsafe.read(AbstractNioByteChannel.java:151) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:788) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:724) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:650) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:997) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:55:17.253+08:00  INFO 7405 --- [ecutorLoop-66-1] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/127.0.0.1:34260
+2026-12-25T11:55:17.255+08:00  WARN 7405 --- [oEventLoop-73-2] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34260]: Connection reset
+
+java.net.SocketException: Connection reset
+	at java.base/sun.nio.ch.SocketChannelImpl.throwConnectionReset(SocketChannelImpl.java:394) ~[na:na]
+	at java.base/sun.nio.ch.SocketChannelImpl.read(SocketChannelImpl.java:426) ~[na:na]
+	at io.netty.buffer.PooledByteBuf.setBytes(PooledByteBuf.java:254) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.buffer.AbstractByteBuf.writeBytes(AbstractByteBuf.java:1132) ~[netty-buffer-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.socket.nio.NioSocketChannel.doReadBytes(NioSocketChannel.java:357) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.AbstractNioByteChannel$NioByteUnsafe.read(AbstractNioByteChannel.java:151) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKey(NioEventLoop.java:788) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeysOptimized(NioEventLoop.java:724) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.processSelectedKeys(NioEventLoop.java:650) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.channel.nio.NioEventLoop.run(NioEventLoop.java:562) ~[netty-transport-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.SingleThreadEventExecutor$4.run(SingleThreadEventExecutor.java:997) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.internal.ThreadExecutorMap$2.run(ThreadExecutorMap.java:74) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at io.netty.util.concurrent.FastThreadLocalRunnable.run(FastThreadLocalRunnable.java:30) ~[netty-common-4.1.101.Final.jar:4.1.101.Final]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:55:17.644+08:00  WARN 7405 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX Redis 发现失败，回退 DB: org.springframework.data.redis.RedisSystemException: Redis exception
+2026-12-25T11:55:21.180+08:00  INFO 7405 --- [xecutorLoop-8-4] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34239
+2026-12-25T11:55:21.181+08:00  WARN 7405 --- [EventLoop-10-21] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34239]: Connection refused: localhost/127.0.0.1:34239
+2026-12-25T11:55:21.184+08:00  INFO 7405 --- [xecutorLoop-5-4] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34239
+2026-12-25T11:55:21.186+08:00  WARN 7405 --- [oEventLoop-7-21] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34239]: Connection refused: localhost/127.0.0.1:34239
+]]></system-out>
+  </testcase>
+  <testcase name="earlierRedisHeadWakesWorkerBeforeDbScan" classname="io.github.codingox.deferx.scheduler.MySqlIssue10RedisRecoveryContainerTest" time="13.117">
+    <system-out><![CDATA[2026-12-25T11:55:22.874+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-25T11:55:22.941+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 13ea8fbdb1e55d0f4d6c79f05948c739df2c1a493bced410ac7a30aeef0b9eb5
+2026-12-25T11:55:23.004+08:00  WARN 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-25T11:55:23.004+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:34261/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-25T11:55:32.674+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.799312S
+2026-12-25T11:55:32.674+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:34261/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+2026-12-25T11:55:32.674+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Creating container for image: docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231
+2026-12-25T11:55:32.741+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 is starting: 9d518704453433ae4dcbfd4369e98740c2b1683e20e6705689065ab0f963557e
+2026-12-25T11:55:32.916+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 started in PT0.242044S
+[MySQL-Issue8 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:55:32.995+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 7405 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:55:32.996+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:55:33.026+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.038 seconds (process running for 255.438)
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:55:33.032+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 7405 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:55:33.032+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:55:33.055+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.026 seconds (process running for 255.467)
+]]></system-out>
+  </testcase>
+  <testcase name="unresponsiveRedisDoesNotHoldTheDbWorker" classname="io.github.codingox.deferx.scheduler.MySqlIssue10RedisRecoveryContainerTest" time="13.283">
+    <system-out><![CDATA[2026-12-25T11:55:35.991+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-25T11:55:36.050+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 672a0d9f0dc90d0ae19d53c69d8a94dd0b29cb4526cd73fac0390174434d34d9
+2026-12-25T11:55:36.114+08:00  WARN 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-25T11:55:36.114+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:34263/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-25T11:55:45.660+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.668282S
+2026-12-25T11:55:45.660+08:00  INFO 7405 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:34263/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+2026-12-25T11:55:45.660+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Creating container for image: docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231
+2026-12-25T11:55:45.732+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 is starting: fba7d9ea7559d76050148dcd2c344225f22a087cd0bca2f52ed5fa90e6ca5e38
+2026-12-25T11:55:45.904+08:00  INFO 7405 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 started in PT0.244386S
+[MySQL-Issue8 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:55:45.958+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 7405 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:55:45.958+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:55:45.985+08:00  WARN 7405 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:55:45.986+08:00  WARN 7405 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:55:45.986+08:00  WARN 7405 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:55:45.986+08:00  INFO 7405 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.035 seconds (process running for 268.397)
+2026-12-25T11:55:46.398+08:00  WARN 7405 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX Redis 发现失败，回退 DB: java.lang.IllegalStateException: DeferX Redis 命令超过等待预算
+2026-12-25T11:55:48.636+08:00  WARN 7405 --- [pool-6-thread-1] i.g.c.d.i.scheduler.JdbcDeferXScheduler  : DeferX Redis 索引同步失败，DB 任务已提交: 01a2ab57-320f-7da1-9c82-15ea8c51ae76
+
+java.lang.IllegalStateException: DeferX Redis 命令超过等待预算
+	at io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex.execute(LuaDeferXRedisIndex.java:161) ~[classes/:na]
+	at io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex.enqueue(LuaDeferXRedisIndex.java:105) ~[classes/:na]
+	at io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler.syncRedisIndexToCurrentRow(JdbcDeferXScheduler.java:173) ~[classes/:na]
+	at io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler$1.lambda$afterCommit$0(JdbcDeferXScheduler.java:159) ~[classes/:na]
+	at org.springframework.transaction.support.TransactionOperations.lambda$executeWithoutResult$0(TransactionOperations.java:68) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.TransactionTemplate.execute(TransactionTemplate.java:140) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.TransactionOperations.executeWithoutResult(TransactionOperations.java:67) ~[spring-tx-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler$1.afterCommit(JdbcDeferXScheduler.java:159) ~[classes/:na]
+	at org.springframework.transaction.support.TransactionSynchronizationUtils.invokeAfterCommit(TransactionSynchronizationUtils.java:135) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.TransactionSynchronizationUtils.triggerAfterCommit(TransactionSynchronizationUtils.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.triggerAfterCommit(AbstractPlatformTransactionManager.java:936) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:782) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:711) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.TransactionTemplate.execute(TransactionTemplate.java:152) ~[spring-tx-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler.executeSchedule(JdbcDeferXScheduler.java:121) ~[classes/:na]
+	at io.github.codingox.deferx.internal.scheduler.JdbcDeferXScheduler.schedule(JdbcDeferXScheduler.java:94) ~[classes/:na]
+	at io.github.codingox.deferx.scheduler.support.Issue8ContainerHarness.scheduleOrder(Issue8ContainerHarness.java:276) ~[test-classes/:na]
+	at io.github.codingox.deferx.scheduler.MySqlIssue10RedisRecoveryContainerTest.lambda$unresponsiveRedisDoesNotHoldTheDbWorker$0(MySqlIssue10RedisRecoveryContainerTest.java:108) ~[test-classes/:na]
+	at java.base/java.util.concurrent.FutureTask.run(FutureTask.java:264) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+Caused by: java.util.concurrent.TimeoutException: null
+	at java.base/java.util.concurrent.FutureTask.get(FutureTask.java:204) ~[na:na]
+	at io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex.execute(LuaDeferXRedisIndex.java:156) ~[classes/:na]
+	... 21 common frames omitted
+
+]]></system-out>
+  </testcase>
+</testsuite>

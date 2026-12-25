@@ -1,0 +1,8 @@
+=== DeferXCoreMarker ===
+  Compiled from "DeferXCoreMarker.java"
+  minor version: 0
+  major version: 61
+=== DeferXAutoConfiguration ===
+  Compiled from "DeferXAutoConfiguration.java"
+  minor version: 0
+  major version: 61

@@ -1,0 +1,554 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest" time="86.75" tests="4" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="17"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Mac OS X"/>
+    <property name="java.vm.specification.version" value="17"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home/lib"/>
+    <property name="sun.java.command" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261225113015380_6.jar /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire 2026-12-25T11-30-15_010-jvmRun1 surefire-20261225113015380_4tmp surefire_1-20261225113015380_5tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="surefire.test.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/Users/alistar"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2025-04-15"/>
+    <property name="java.home" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure"/>
+    <property name="java.vm.compressedOopsMode" value="Non-zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="FILE_LOG_CHARSET" value="UTF-8"/>
+    <property name="java.awt.headless" value="true"/>
+    <property name="surefire.real.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261225113015380_6.jar"/>
+    <property name="user.script" value="Hans"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="17.0.15+6"/>
+    <property name="user.name" value="alistar"/>
+    <property name="path.separator" value=":"/>
+    <property name="os.version" value="15.8.1"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-17.0.15+6"/>
+    <property name="localRepository" value="/Users/alistar/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/var/folders/9d/9h82dpl54yd3zf71nvl8b9qm0000gn/T/"/>
+    <property name="java.version" value="17.0.15"/>
+    <property name="user.dir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="PID" value="55482"/>
+    <property name="CONSOLE_LOG_CHARSET" value="UTF-8"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/Users/alistar/Library/Java/Extensions:/Library/Java/Extensions:/Network/Library/Java/Extensions:/System/Library/Java/Extensions:/usr/lib/java:."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="17.0.15+6"/>
+    <property name="java.specification.maintenance.version" value="1"/>
+    <property name="deferx.repo.root" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeBig"/>
+    <property name="java.class.version" value="61.0"/>
+  </properties>
+  <testcase name="postgresShouldKeepCreationQuotaAcrossReplicas" classname="io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest" time="22.395">
+    <system-out><![CDATA[2026-12-25T11:34:59.061+08:00  INFO 55482 --- [           main] t.d.i...                                 : Creating container for image: docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
+2026-12-25T11:34:59.118+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd is starting: 29c78c686e504ffeddbe4893f40cedb84d58cdf599e72827e16c25ae6142ca13
+2026-12-25T11:35:00.416+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd started in PT1.354703S
+2026-12-25T11:35:00.416+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container is started (JDBC URL: jdbc:postgresql://localhost:34130/deferx_probe?loggerLevel=OFF)
+[Postgres-C2Retry 基线元信息] serverVersion=PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit | driver=PostgreSQL JDBC Driver 42.5.4 | image=docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd | repoDigests=[postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd] | platform=linux/arm64 | ddl=docs/sql/deferx-postgresql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:00.438+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:00.438+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:00.466+08:00  WARN 55482 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:35:00.466+08:00  WARN 55482 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:35:00.466+08:00  WARN 55482 --- [      Finalizer] i.l.c.resource.DefaultClientResources    : io.lettuce.core.resource.DefaultClientResources was not shut down properly, shutdown() was not called before it's garbage-collected. Call shutdown() or shutdown(long,long,TimeUnit) 
+2026-12-25T11:35:00.467+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.033 seconds (process running for 285.062)
+[C2-02] C2_ORDER_TIMEOUT 监听上限=1 退避秒=60
+[C2 反向创建] POSTGRES 01a2ab44-2874-789b-aeaf-61cd4251a0ce RawTask[status=0, attempts=0, maxAttempts=1, claimToken=null, updatedAt=2026-12-25T03:35:00.477Z, executeAt=2020-01-01T00:00:00Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=null, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:00.502+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:00.502+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:00.528+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.028 seconds (process running for 285.123)
+[C2-02] C2_ORDER_TIMEOUT 监听上限=5 退避秒=20
+2026-12-25T11:35:10.564+08:00 ERROR 55482 --- [-worker-recover] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=01a2ab44-2874-789b-aeaf-61cd4251a0ce eventType=C2_ORDER_TIMEOUT attempts=1 maxAttempts=1 category=LEASE_EXPIRED_EXHAUSTED subReason=LEASE_EXPIRED lastError=LEASE:expired finishedAt=2026-12-25T03:35:10.563Z
+[C2 1→5 过期] POSTGRES 01a2ab44-2874-789b-aeaf-61cd4251a0ce RawTask[status=4, attempts=1, maxAttempts=1, claimToken=null, updatedAt=2026-12-25T03:35:10.563Z, executeAt=2020-01-01T00:00:00Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=2026-12-25T03:35:10.563Z, lastError=LEASE:expired, activeKeyPresent=false]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:10.614+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:10.614+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:10.642+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.031 seconds (process running for 295.237)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=5 退避秒=60
+[C2-02] C2_ORDER_TIMEOUT 监听上限=1 退避秒=60
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:10.706+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:10.706+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:10.733+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.03 seconds (process running for 295.328)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+2026-12-25T11:35:10.768+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab44-5033-743d-b7c6-2c7487d8a058
+
+java.lang.RuntimeException: transient-close-failed
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2Cap1FailingListener.onTimeout(C2RetryContainerHarness.java:956) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2Cap1FailingListener$$SpringCGLIB$$0.onTimeout(<generated>) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+[C2-02 5→1] POSTGRES 01a2ab44-5033-743d-b7c6-2c7487d8a058 updatedAt=2026-12-25T03:35:10.778Z RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:10.778Z, executeAt=2026-12-25T03:35:30.778Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LISTENER:RuntimeException, activeKeyPresent=true]
+[C2-02 监听] executionId=01a2ab44-5033-743d-b7c6-2c7487d8a058 maxAttempts=5
+[C2-02 5→1] POSTGRES 01a2ab44-5040-7147-a6ba-17534383a319 updatedAt=2026-12-25T03:35:20.770Z RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:20.770Z, executeAt=2026-12-25T03:35:40.770Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LEASE:expired, activeKeyPresent=true]
+[C2-02 监听] executionId=01a2ab44-5033-743d-b7c6-2c7487d8a058 maxAttempts=5
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:20.834+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:20.834+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:20.862+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.032 seconds (process running for 305.457)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=5 退避秒=60
+[C2 已切回 60s] POSTGRES 01a2ab44-5033-743d-b7c6-2c7487d8a058 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:10.778Z, executeAt=2026-12-25T03:35:30.778Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LISTENER:RuntimeException, activeKeyPresent=true]
+[C2 已切回 60s] POSTGRES 01a2ab44-5040-7147-a6ba-17534383a319 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:20.770Z, executeAt=2026-12-25T03:35:40.770Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LEASE:expired, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:20.927+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:20.927+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:20.953+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.028 seconds (process running for 305.548)
+[C2-02] C2_ORDER_TIMEOUT 监听上限=5 退避秒=20
+2026-12-25T11:35:21.223+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab44-504c-7b60-bc47-daee2cca86b0
+
+java.lang.RuntimeException: transient-close-failed
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2FailingListener.onTimeout(C2RetryContainerHarness.java:939) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2FailingListener$$SpringCGLIB$$0.onTimeout(<generated>) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:35:21.236+08:00 ERROR 55482 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=01a2ab44-504c-7b60-bc47-daee2cca86b0 eventType=C2_ORDER_TIMEOUT attempts=1 maxAttempts=1 category=ATTEMPTS_EXHAUSTED subReason=LISTENER lastError=LISTENER:RuntimeException finishedAt=2026-12-25T03:35:21.235Z
+[C2-02 监听] executionId=01a2ab44-504c-7b60-bc47-daee2cca86b0 maxAttempts=1
+[C2-02 1→5] POSTGRES RawTask[status=4, attempts=1, maxAttempts=1, claimToken=null, updatedAt=2026-12-25T03:35:21.235Z, executeAt=2020-01-01T00:00:00Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=2026-12-25T03:35:21.235Z, lastError=LISTENER:RuntimeException, activeKeyPresent=false]
+]]></system-out>
+  </testcase>
+  <testcase name="postgresShouldUseCurrentGlobalBackoffAfterRouteRemoval" classname="io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest" time="13.12">
+    <system-out><![CDATA[2026-12-25T11:35:21.456+08:00  INFO 55482 --- [           main] t.d.i...                                 : Creating container for image: docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
+2026-12-25T11:35:21.497+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd is starting: f2743bb50b94e07387567a78bb0095be99a12fe30af46af3eadbab452df19b78
+2026-12-25T11:35:23.933+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd started in PT2.477186S
+2026-12-25T11:35:23.933+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container is started (JDBC URL: jdbc:postgresql://localhost:34131/deferx_probe?loggerLevel=OFF)
+[Postgres-C2Retry 基线元信息] serverVersion=PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit | driver=PostgreSQL JDBC Driver 42.5.4 | image=docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd | repoDigests=[postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd] | platform=linux/arm64 | ddl=docs/sql/deferx-postgresql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:23.959+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:23.959+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:23.989+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.034 seconds (process running for 308.584)
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+[C2 无路由过期预置] POSTGRES 01a2ab44-8455-797c-a8e1-902b852ac27b RawTask[status=1, attempts=1, maxAttempts=5, claimToken=ed747c9f-95d8-41d1-be25-dcf57546fc9c, updatedAt=2026-12-25T03:35:23.998Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2019-12-31T16:00:00Z, leaseUntil=2019-12-31T16:00:01Z, executionDeadline=2019-12-31T16:00:02Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:24.049+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:24.049+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:24.076+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.031 seconds (process running for 308.671)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+2026-12-25T11:35:25.671+08:00  INFO 55482 --- [xecutorLoop-5-8] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34104
+2026-12-25T11:35:25.672+08:00  WARN 55482 --- [oEventLoop-7-23] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34104]: Connection refused: localhost/127.0.0.1:34104
+2026-12-25T11:35:25.707+08:00  INFO 55482 --- [xecutorLoop-8-8] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34104
+2026-12-25T11:35:25.708+08:00  WARN 55482 --- [EventLoop-10-23] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34104]: Connection refused: localhost/127.0.0.1:34104
+[C2 无路由恢复] POSTGRES 01a2ab44-8455-797c-a8e1-902b852ac27b RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:34.106Z, executeAt=2026-12-25T03:35:44.106Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:34.151+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:34.151+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:34.177+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.03 seconds (process running for 318.772)
+[C2 已切回 60s] POSTGRES 01a2ab44-8455-797c-a8e1-902b852ac27b RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:34.106Z, executeAt=2026-12-25T03:35:44.106Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:34.230+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:34.230+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:34.254+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.027 seconds (process running for 318.849)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+2026-12-25T11:35:34.280+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 未找到事件类型路由，跳过监听执行: taskId=01a2ab44-ac3b-7dfb-97f1-aa701fb1810a, eventType=C2_UNKNOWN_ROUTE
+[C2 无路由已领取] POSTGRES 01a2ab44-ac3b-7dfb-97f1-aa701fb1810a RawTask[status=1, attempts=1, maxAttempts=5, claimToken=1b110bf5-69de-4248-a42c-05b919676af6, updatedAt=2026-12-25T03:35:34.272Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2026-12-25T03:35:34.272Z, leaseUntil=2026-12-25T03:36:04.272Z, executionDeadline=2026-12-25T03:40:34.272Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+[C2 无路由领取] POSTGRES 01a2ab44-ac3b-7dfb-97f1-aa701fb1810a RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:34.289Z, executeAt=2026-12-25T03:35:44.289Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:34.304+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:34.304+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:34.327+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.025 seconds (process running for 318.922)
+[C2 已切回 60s] POSTGRES 01a2ab44-ac3b-7dfb-97f1-aa701fb1810a RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:34.289Z, executeAt=2026-12-25T03:35:44.289Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+]]></system-out>
+  </testcase>
+  <testcase name="mysqlShouldUseCurrentGlobalBackoffAfterRouteRemoval" classname="io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest" time="20.356">
+    <system-out><![CDATA[2026-12-25T11:35:34.576+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-25T11:35:34.630+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 2cf0c96b4cfa639b40743350f5cfde64b69a2fa9cb58a86540804297e614fadd
+2026-12-25T11:35:34.704+08:00  WARN 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-25T11:35:34.704+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:34132/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-25T11:35:44.375+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.799064S
+2026-12-25T11:35:44.375+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:34132/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+[MySQL-C2Retry 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:44.432+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:44.433+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:44.458+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.034 seconds (process running for 329.053)
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+[C2 无路由过期预置] MYSQL 01a2ab44-d44b-7483-a472-c3e2dceacabd RawTask[status=1, attempts=1, maxAttempts=5, claimToken=51fd4f49-1f80-4db7-b3ba-3c25713dbad1, updatedAt=2026-12-25T03:35:44.461Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2020-01-01T00:00:00Z, leaseUntil=2020-01-01T00:00:01Z, executionDeadline=2020-01-01T00:00:02Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:44.500+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:44.500+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:44.520+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.023 seconds (process running for 329.115)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+[C2 无路由恢复] MYSQL 01a2ab44-d44b-7483-a472-c3e2dceacabd RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:54.546Z, executeAt=2026-12-25T03:36:04.546Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:54.583+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:54.583+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:54.609+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.033 seconds (process running for 339.204)
+[C2 已切回 60s] MYSQL 01a2ab44-d44b-7483-a472-c3e2dceacabd RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:54.546Z, executeAt=2026-12-25T03:36:04.546Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+[C2-02] C2_UNKNOWN_ROUTE 监听上限=5 退避秒=60
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:54.640+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:54.640+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:54.661+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.023 seconds (process running for 339.255)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+2026-12-25T11:35:54.674+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 未找到事件类型路由，跳过监听执行: taskId=01a2ab44-fc04-7ee9-9b62-0f32c54964b5, eventType=C2_UNKNOWN_ROUTE
+[C2 无路由已领取] MYSQL 01a2ab44-fc04-7ee9-9b62-0f32c54964b5 RawTask[status=1, attempts=1, maxAttempts=5, claimToken=eb077b81-d68c-43db-9460-93fa99cd0d0f, updatedAt=2026-12-25T03:35:54.667Z, executeAt=2020-01-01T00:00:00Z, claimedAt=2026-12-25T03:35:54.667Z, leaseUntil=2026-12-25T03:36:24.667Z, executionDeadline=2026-12-25T03:40:54.667Z, finishedAt=null, lastError=null, activeKeyPresent=true]
+[C2 无路由领取] MYSQL 01a2ab44-fc04-7ee9-9b62-0f32c54964b5 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:54.676Z, executeAt=2026-12-25T03:36:04.676Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:35:54.697+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:35:54.697+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:35:54.716+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.022 seconds (process running for 339.311)
+[C2 已切回 60s] MYSQL 01a2ab44-fc04-7ee9-9b62-0f32c54964b5 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:35:54.676Z, executeAt=2026-12-25T03:36:04.676Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=ROUTE:missing, activeKeyPresent=true]
+]]></system-out>
+  </testcase>
+  <testcase name="mysqlShouldKeepCreationQuotaAcrossReplicas" classname="io.github.codingox.deferx.scheduler.C2ReplicaSwitchContainerTest" time="30.879">
+    <system-out><![CDATA[2026-12-25T11:35:54.931+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Creating container for image: docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb
+2026-12-25T11:35:55.005+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb is starting: 46d8350f350afea23813f3136c56a3550ac05d0e1f342fd355a855d78758e6ba
+2026-12-25T11:35:55.064+08:00  WARN 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : The architecture 'amd64' for image 'docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb' (ID sha256:5107333e08a87b836d48ff7528b1e84b9c86781cc9f1748bbc1b8c42a870d933) does not match the Docker server architecture 'arm64'. This will cause the container to execute much more slowly due to emulation and may lead to timeout failures.
+2026-12-25T11:35:55.064+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Waiting for database connection to become available at jdbc:mysql://localhost:34133/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false using query 'SELECT 1'
+2026-12-25T11:35:55.772+08:00  INFO 55482 --- [ecutorLoop-5-10] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34104
+2026-12-25T11:35:55.774+08:00  WARN 55482 --- [oEventLoop-7-24] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34104]: Connection refused: localhost/127.0.0.1:34104
+2026-12-25T11:35:55.814+08:00  INFO 55482 --- [ecutorLoop-8-10] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34104
+2026-12-25T11:35:55.816+08:00  WARN 55482 --- [EventLoop-10-24] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34104]: Connection refused: localhost/127.0.0.1:34104
+2026-12-25T11:36:04.790+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb started in PT9.858727S
+2026-12-25T11:36:04.790+08:00  INFO 55482 --- [           main] t.d.i.7.44@sha256:4bc6bc...              : Container is started (JDBC URL: jdbc:mysql://localhost:34133/deferx_probe?useUnicode=true&characterEncoding=UTF-8&forceConnectionTimeZoneToSession=true&connectionTimeZone=UTC&useSSL=false)
+[MySQL-C2Retry 基线元信息] serverVersion=5.7.44 | driver=MySQL Connector/J mysql-connector-j-8.0.33 (Revision: 7d6b0800528b6b25c68b52dc10d6c1c8429c100c) | image=docker.io/library/mysql:5.7.44@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb | repoDigests=[mysql@sha256:4bc6bc963e6d8443453676cae56536f4b8156d78bae03c0145cbe47c2aad73bb] | platform=linux/amd64 | ddl=docs/sql/deferx-mysql.sql
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:36:04.846+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:36:04.846+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:36:04.870+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.03 seconds (process running for 349.465)
+[C2-02] C2_ORDER_TIMEOUT 监听上限=1 退避秒=60
+[C2 反向创建] MYSQL 01a2ab45-2407-78b4-98d0-49401a6a470e RawTask[status=0, attempts=0, maxAttempts=1, claimToken=null, updatedAt=2026-12-25T03:36:04.873Z, executeAt=2020-01-01T00:00:00Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=null, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:36:04.913+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:36:04.913+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:36:04.932+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.022 seconds (process running for 349.526)
+[C2-02] C2_ORDER_TIMEOUT 监听上限=5 退避秒=20
+2026-12-25T11:36:14.973+08:00 ERROR 55482 --- [-worker-recover] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=01a2ab45-2407-78b4-98d0-49401a6a470e eventType=C2_ORDER_TIMEOUT attempts=1 maxAttempts=1 category=LEASE_EXPIRED_EXHAUSTED subReason=LEASE_EXPIRED lastError=LEASE:expired finishedAt=2026-12-25T03:36:14.960Z
+[C2 1→5 过期] MYSQL 01a2ab45-2407-78b4-98d0-49401a6a470e RawTask[status=4, attempts=1, maxAttempts=1, claimToken=null, updatedAt=2026-12-25T03:36:14.960Z, executeAt=2020-01-01T00:00:00Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=2026-12-25T03:36:14.960Z, lastError=LEASE:expired, activeKeyPresent=false]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:36:15.057+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:36:15.057+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:36:15.084+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.035 seconds (process running for 359.679)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=5 退避秒=60
+[C2-02] C2_ORDER_TIMEOUT 监听上限=1 退避秒=60
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:36:15.125+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:36:15.125+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:36:15.145+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.024 seconds (process running for 359.739)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=1 退避秒=20
+2026-12-25T11:36:15.158+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab45-4bed-7a31-b439-3e7e4e8c77c0
+
+java.lang.RuntimeException: transient-close-failed
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2Cap1FailingListener.onTimeout(C2RetryContainerHarness.java:956) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2Cap1FailingListener$$SpringCGLIB$$0.onTimeout(<generated>) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+[C2-02 5→1] MYSQL 01a2ab45-4bed-7a31-b439-3e7e4e8c77c0 updatedAt=2026-12-25T03:36:15.161Z RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:36:15.161Z, executeAt=2026-12-25T03:36:35.161Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LISTENER:RuntimeException, activeKeyPresent=true]
+[C2-02 监听] executionId=01a2ab45-4bed-7a31-b439-3e7e4e8c77c0 maxAttempts=5
+[C2-02 5→1] MYSQL 01a2ab45-4bf5-754b-b146-d1f7ada650ec updatedAt=2026-12-25T03:36:25.171Z RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:36:25.171Z, executeAt=2026-12-25T03:36:45.171Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LEASE:expired, activeKeyPresent=true]
+[C2-02 监听] executionId=01a2ab45-4bed-7a31-b439-3e7e4e8c77c0 maxAttempts=5
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:36:25.201+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:36:25.201+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:36:25.227+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.028 seconds (process running for 369.821)
+[C2-02] C2_CAP1_TIMEOUT 监听上限=5 退避秒=60
+[C2 已切回 60s] MYSQL 01a2ab45-4bed-7a31-b439-3e7e4e8c77c0 RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:36:15.161Z, executeAt=2026-12-25T03:36:35.161Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LISTENER:RuntimeException, activeKeyPresent=true]
+[C2 已切回 60s] MYSQL 01a2ab45-4bf5-754b-b146-d1f7ada650ec RawTask[status=0, attempts=1, maxAttempts=5, claimToken=null, updatedAt=2026-12-25T03:36:25.171Z, executeAt=2026-12-25T03:36:45.171Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=null, lastError=LEASE:expired, activeKeyPresent=true]
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:36:25.251+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:36:25.251+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:36:25.271+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.022 seconds (process running for 369.865)
+[C2-02] C2_ORDER_TIMEOUT 监听上限=5 退避秒=20
+2026-12-25T11:36:25.505+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 监听执行失败: 01a2ab45-4bfc-7181-a76b-441103605a46
+
+java.lang.RuntimeException: transient-close-failed
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2FailingListener.onTimeout(C2RetryContainerHarness.java:939) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at org.springframework.aop.support.AopUtils.invokeJoinpointUsingReflection(AopUtils.java:343) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.invokeJoinpoint(ReflectiveMethodInvocation.java:196) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:163) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor$1.proceedWithInvocation(TransactionInterceptor.java:123) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionAspectSupport.invokeWithinTransaction(TransactionAspectSupport.java:391) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.interceptor.TransactionInterceptor.invoke(TransactionInterceptor.java:119) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.ReflectiveMethodInvocation.proceed(ReflectiveMethodInvocation.java:184) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$CglibMethodInvocation.proceed(CglibAopProxy.java:751) ~[spring-aop-6.0.14.jar:6.0.14]
+	at org.springframework.aop.framework.CglibAopProxy$DynamicAdvisedInterceptor.intercept(CglibAopProxy.java:703) ~[spring-aop-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.scheduler.support.C2RetryContainerHarness$C2FailingListener$$SpringCGLIB$$0.onTimeout(<generated>) ~[test-classes/:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method) ~[na:na]
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77) ~[na:na]
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43) ~[na:na]
+	at java.base/java.lang.reflect.Method.invoke(Method.java:569) ~[na:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.invokeListener(DeferXWorker.java:1108) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeClaimed(DeferXWorker.java:859) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$scanOnce$4(DeferXWorker.java:537) ~[classes/:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136) ~[na:na]
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:635) ~[na:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+
+2026-12-25T11:36:25.520+08:00 ERROR 55482 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=01a2ab45-4bfc-7181-a76b-441103605a46 eventType=C2_ORDER_TIMEOUT attempts=1 maxAttempts=1 category=ATTEMPTS_EXHAUSTED subReason=LISTENER lastError=LISTENER:RuntimeException finishedAt=2026-12-25T03:36:25.512Z
+[C2-02 监听] executionId=01a2ab45-4bfc-7181-a76b-441103605a46 maxAttempts=1
+[C2-02 1→5] MYSQL RawTask[status=4, attempts=1, maxAttempts=1, claimToken=null, updatedAt=2026-12-25T03:36:25.512Z, executeAt=2020-01-01T00:00:00Z, claimedAt=null, leaseUntil=null, executionDeadline=null, finishedAt=2026-12-25T03:36:25.512Z, lastError=LISTENER:RuntimeException, activeKeyPresent=false]
+]]></system-out>
+  </testcase>
+</testsuite>

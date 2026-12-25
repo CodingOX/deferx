@@ -1,0 +1,16 @@
+run=Run2b-demo-java17-boot30-r2
+execution_id=751abbf2-1829-4f64-bbd6-39b96ead7522
+ts=2026-12-25T05:50:19Z
+git_head=a366950e5de482fdb3cb7ee6276fe2936b83ce7a
+git_branch=feat/issue-16-order-demo-v1-acceptance
+java_home=/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home
+openjdk version "17.0.15" 2025-04-15
+OpenJDK Runtime Environment Temurin-17.0.15+6 (build 17.0.15+6)
+OpenJDK 64-Bit Server VM Temurin-17.0.15+6 (build 17.0.15+6, mixed mode, sharing)
+Apache Maven 3.10.2 (61b8bc355f4c4325463c22aa9afe4e7811a290f8)
+Maven home: /opt/homebrew/Cellar/maven/3.10.2/libexec
+Java version: 17.0.15, vendor: Eclipse Adoptium, runtime: /Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home
+Default locale: zh_CN_#Hans, platform encoding: UTF-8, time zone: Asia/Shanghai
+OS name: "mac os x", version: "15.8.1", arch: "aarch64", family: "mac"
+cmd=JAVA_HOME=/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home mvn -B -f examples/order-timeout-demo/pom.xml test -Dspring-boot.version=3.0.13 -Ddeferx.repo.root=/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance
+exit_code=0

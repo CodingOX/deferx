@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report-3.0.xsd" version="3.0" name="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="9.127" tests="8" errors="0" skipped="0" failures="0">
+  <properties>
+    <property name="java.specification.version" value="17"/>
+    <property name="sun.jnu.encoding" value="UTF-8"/>
+    <property name="java.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="java.vm.vendor" value="Eclipse Adoptium"/>
+    <property name="sun.arch.data.model" value="64"/>
+    <property name="java.vendor.url" value="https://adoptium.net/"/>
+    <property name="user.timezone" value="Asia/Shanghai"/>
+    <property name="os.name" value="Mac OS X"/>
+    <property name="java.vm.specification.version" value="17"/>
+    <property name="sun.java.launcher" value="SUN_STANDARD"/>
+    <property name="user.country" value="CN"/>
+    <property name="sun.boot.library.path" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home/lib"/>
+    <property name="sun.java.command" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261225113015380_6.jar /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire 2026-12-25T11-30-15_010-jvmRun1 surefire-20261225113015380_4tmp surefire_1-20261225113015380_5tmp"/>
+    <property name="jdk.debug" value="release"/>
+    <property name="surefire.test.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/test-classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/classes:/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-core/target/classes:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-autoconfigure/3.0.13/spring-boot-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot/3.0.13/spring-boot-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/spring-context/6.0.14/spring-context-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-expression/6.0.14/spring-expression-6.0.14.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-databind/2.14.3/jackson-databind-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-annotations/2.14.3/jackson-annotations-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/core/jackson-core/2.14.3/jackson-core-2.14.3.jar:/Users/alistar/.m2/repository/com/fasterxml/jackson/datatype/jackson-datatype-jsr310/2.14.3/jackson-datatype-jsr310-2.14.3.jar:/Users/alistar/.m2/repository/com/github/f4b6a3/uuid-creator/6.1.1/uuid-creator-6.1.1.jar:/Users/alistar/.m2/repository/org/springframework/spring-jdbc/6.0.14/spring-jdbc-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-beans/6.0.14/spring-beans-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-core/6.0.14/spring-core-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-jcl/6.0.14/spring-jcl-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-tx/6.0.14/spring-tx-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-redis/3.0.12/spring-data-redis-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-keyvalue/3.0.12/spring-data-keyvalue-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/data/spring-data-commons/3.0.12/spring-data-commons-3.0.12.jar:/Users/alistar/.m2/repository/org/springframework/spring-oxm/6.0.14/spring-oxm-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-aop/6.0.14/spring-aop-6.0.14.jar:/Users/alistar/.m2/repository/org/springframework/spring-context-support/6.0.14/spring-context-support-6.0.14.jar:/Users/alistar/.m2/repository/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-test/3.0.13/spring-boot-starter-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter/3.0.13/spring-boot-starter-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-logging/3.0.13/spring-boot-starter-logging-3.0.13.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-classic/1.4.11/logback-classic-1.4.11.jar:/Users/alistar/.m2/repository/ch/qos/logback/logback-core/1.4.11/logback-core-1.4.11.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-to-slf4j/2.19.0/log4j-to-slf4j-2.19.0.jar:/Users/alistar/.m2/repository/org/apache/logging/log4j/log4j-api/2.19.0/log4j-api-2.19.0.jar:/Users/alistar/.m2/repository/org/slf4j/jul-to-slf4j/2.0.9/jul-to-slf4j-2.0.9.jar:/Users/alistar/.m2/repository/jakarta/annotation/jakarta.annotation-api/2.1.1/jakarta.annotation-api-2.1.1.jar:/Users/alistar/.m2/repository/org/yaml/snakeyaml/1.33/snakeyaml-1.33.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test/3.0.13/spring-boot-test-3.0.13.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-test-autoconfigure/3.0.13/spring-boot-test-autoconfigure-3.0.13.jar:/Users/alistar/.m2/repository/com/jayway/jsonpath/json-path/2.7.0/json-path-2.7.0.jar:/Users/alistar/.m2/repository/net/minidev/json-smart/2.4.11/json-smart-2.4.11.jar:/Users/alistar/.m2/repository/net/minidev/accessors-smart/2.4.11/accessors-smart-2.4.11.jar:/Users/alistar/.m2/repository/org/ow2/asm/asm/9.3/asm-9.3.jar:/Users/alistar/.m2/repository/jakarta/xml/bind/jakarta.xml.bind-api/4.0.1/jakarta.xml.bind-api-4.0.1.jar:/Users/alistar/.m2/repository/jakarta/activation/jakarta.activation-api/2.1.2/jakarta.activation-api-2.1.2.jar:/Users/alistar/.m2/repository/org/assertj/assertj-core/3.23.1/assertj-core-3.23.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy/1.12.23/byte-buddy-1.12.23.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest/2.2/hamcrest-2.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter/5.9.3/junit-jupiter-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-api/5.9.3/junit-jupiter-api-5.9.3.jar:/Users/alistar/.m2/repository/org/opentest4j/opentest4j/1.2.0/opentest4j-1.2.0.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-commons/1.9.3/junit-platform-commons-1.9.3.jar:/Users/alistar/.m2/repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-params/5.9.3/junit-jupiter-params-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/jupiter/junit-jupiter-engine/5.9.3/junit-jupiter-engine-5.9.3.jar:/Users/alistar/.m2/repository/org/junit/platform/junit-platform-engine/1.9.3/junit-platform-engine-1.9.3.jar:/Users/alistar/.m2/repository/org/mockito/mockito-core/4.8.1/mockito-core-4.8.1.jar:/Users/alistar/.m2/repository/net/bytebuddy/byte-buddy-agent/1.12.23/byte-buddy-agent-1.12.23.jar:/Users/alistar/.m2/repository/org/objenesis/objenesis/3.2/objenesis-3.2.jar:/Users/alistar/.m2/repository/org/mockito/mockito-junit-jupiter/4.8.1/mockito-junit-jupiter-4.8.1.jar:/Users/alistar/.m2/repository/org/skyscreamer/jsonassert/1.5.1/jsonassert-1.5.1.jar:/Users/alistar/.m2/repository/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar:/Users/alistar/.m2/repository/org/springframework/spring-test/6.0.14/spring-test-6.0.14.jar:/Users/alistar/.m2/repository/org/xmlunit/xmlunit-core/2.9.1/xmlunit-core-2.9.1.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-jdbc/3.0.13/spring-boot-starter-jdbc-3.0.13.jar:/Users/alistar/.m2/repository/com/zaxxer/HikariCP/5.0.1/HikariCP-5.0.1.jar:/Users/alistar/.m2/repository/org/testcontainers/junit-jupiter/1.21.4/junit-jupiter-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/testcontainers/1.21.4/testcontainers-1.21.4.jar:/Users/alistar/.m2/repository/junit/junit/4.13.2/junit-4.13.2.jar:/Users/alistar/.m2/repository/org/hamcrest/hamcrest-core/2.2/hamcrest-core-2.2.jar:/Users/alistar/.m2/repository/org/apache/commons/commons-compress/1.24.0/commons-compress-1.24.0.jar:/Users/alistar/.m2/repository/org/rnorth/duct-tape/duct-tape/1.0.8/duct-tape-1.0.8.jar:/Users/alistar/.m2/repository/org/jetbrains/annotations/17.0.0/annotations-17.0.0.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-api/3.4.2/docker-java-api-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport-zerodep/3.4.2/docker-java-transport-zerodep-3.4.2.jar:/Users/alistar/.m2/repository/com/github/docker-java/docker-java-transport/3.4.2/docker-java-transport-3.4.2.jar:/Users/alistar/.m2/repository/net/java/dev/jna/jna/5.13.0/jna-5.13.0.jar:/Users/alistar/.m2/repository/org/testcontainers/mysql/1.21.4/mysql-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/jdbc/1.21.4/jdbc-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/database-commons/1.21.4/database-commons-1.21.4.jar:/Users/alistar/.m2/repository/org/testcontainers/postgresql/1.21.4/postgresql-1.21.4.jar:/Users/alistar/.m2/repository/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar:/Users/alistar/.m2/repository/org/postgresql/postgresql/42.5.4/postgresql-42.5.4.jar:/Users/alistar/.m2/repository/org/checkerframework/checker-qual/3.5.0/checker-qual-3.5.0.jar:/Users/alistar/.m2/repository/com/h2database/h2/2.1.214/h2-2.1.214.jar:/Users/alistar/.m2/repository/org/springframework/boot/spring-boot-starter-data-redis/3.0.13/spring-boot-starter-data-redis-3.0.13.jar:/Users/alistar/.m2/repository/io/lettuce/lettuce-core/6.2.7.RELEASE/lettuce-core-6.2.7.RELEASE.jar:/Users/alistar/.m2/repository/io/netty/netty-common/4.1.101.Final/netty-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-handler/4.1.101.Final/netty-handler-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-resolver/4.1.101.Final/netty-resolver-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-buffer/4.1.101.Final/netty-buffer-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport-native-unix-common/4.1.101.Final/netty-transport-native-unix-common-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-codec/4.1.101.Final/netty-codec-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/netty/netty-transport/4.1.101.Final/netty-transport-4.1.101.Final.jar:/Users/alistar/.m2/repository/io/projectreactor/reactor-core/3.5.12/reactor-core-3.5.12.jar:/Users/alistar/.m2/repository/org/reactivestreams/reactive-streams/1.0.4/reactive-streams-1.0.4.jar:"/>
+    <property name="sun.cpu.endian" value="little"/>
+    <property name="user.home" value="/Users/alistar"/>
+    <property name="user.language" value="zh"/>
+    <property name="java.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.version.date" value="2025-04-15"/>
+    <property name="java.home" value="/Users/alistar/Library/Java/JavaVirtualMachines/temurin-17.0.15/Contents/Home"/>
+    <property name="file.separator" value="/"/>
+    <property name="basedir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure"/>
+    <property name="java.vm.compressedOopsMode" value="Non-zero based"/>
+    <property name="line.separator" value="&#10;"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="java.specification.name" value="Java Platform API Specification"/>
+    <property name="FILE_LOG_CHARSET" value="UTF-8"/>
+    <property name="java.awt.headless" value="true"/>
+    <property name="surefire.real.class.path" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure/target/surefire/surefirebooter-20261225113015380_6.jar"/>
+    <property name="user.script" value="Hans"/>
+    <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
+    <property name="java.runtime.version" value="17.0.15+6"/>
+    <property name="user.name" value="alistar"/>
+    <property name="path.separator" value=":"/>
+    <property name="os.version" value="15.8.1"/>
+    <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
+    <property name="file.encoding" value="UTF-8"/>
+    <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
+    <property name="java.vendor.version" value="Temurin-17.0.15+6"/>
+    <property name="localRepository" value="/Users/alistar/.m2/repository"/>
+    <property name="java.vendor.url.bug" value="https://github.com/adoptium/adoptium-support/issues"/>
+    <property name="java.io.tmpdir" value="/var/folders/9d/9h82dpl54yd3zf71nvl8b9qm0000gn/T/"/>
+    <property name="java.version" value="17.0.15"/>
+    <property name="user.dir" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure"/>
+    <property name="os.arch" value="aarch64"/>
+    <property name="java.vm.specification.name" value="Java Virtual Machine Specification"/>
+    <property name="PID" value="55482"/>
+    <property name="CONSOLE_LOG_CHARSET" value="UTF-8"/>
+    <property name="native.encoding" value="UTF-8"/>
+    <property name="java.library.path" value="/Users/alistar/Library/Java/Extensions:/Library/Java/Extensions:/Network/Library/Java/Extensions:/System/Library/Java/Extensions:/usr/lib/java:."/>
+    <property name="java.vm.info" value="mixed mode, sharing"/>
+    <property name="java.vendor" value="Eclipse Adoptium"/>
+    <property name="java.vm.version" value="17.0.15+6"/>
+    <property name="java.specification.maintenance.version" value="1"/>
+    <property name="deferx.repo.root" value="/Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance"/>
+    <property name="sun.io.unicode.encoding" value="UnicodeBig"/>
+    <property name="java.class.version" value="61.0"/>
+  </properties>
+  <testcase name="shouldDistinguishRedisFallbackHeadDueAndWakeOrRecheckSources" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="1.113">
+    <system-out><![CDATA[2026-12-25T11:32:21.362+08:00  INFO 55482 --- [           main] t.d.i...                                 : Creating container for image: docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
+2026-12-25T11:32:21.610+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd is starting: d33ef500722a88ce43d2cd94b0919406bdb0e871f03b1f3e0d0819b1645a9448
+2026-12-25T11:32:23.064+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd started in PT1.701668S
+2026-12-25T11:32:23.064+08:00  INFO 55482 --- [           main] t.d.i...                                 : Container is started (JDBC URL: jdbc:postgresql://localhost:34107/deferx_probe?loggerLevel=OFF)
+2026-12-25T11:32:23.065+08:00  INFO 55482 --- [           main] t.d.i.2@sha256:c1198c...                 : Creating container for image: docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231
+2026-12-25T11:32:23.174+08:00  INFO 55482 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 is starting: 55a0c90cdf2534183d557e9b708882c37541505a90e46def99e2e9c5c1028bf0
+2026-12-25T11:32:23.269+08:00  INFO 55482 --- [           main] t.d.i.2@sha256:c1198c...                 : Container docker.io/library/redis:6.2@sha256:c1198c5ef10fbd0fefe26662bf27eec3fec17dbae77b025e1a45aeb6b9a4f231 started in PT0.20458S
+[PG-Issue14Slice1 基线元信息] serverVersion=PostgreSQL 15.20 (Debian 15.20-1.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit | driver=PostgreSQL JDBC Driver 42.5.4 | image=docker.io/library/postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd | repoDigests=[postgres@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd] | platform=linux/arm64 | ddl=docs/sql/deferx-postgresql.sql
+2026-12-25T11:32:23.303+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:23.313+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@620b0fad
+2026-12-25T11:32:23.313+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:23.318+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:23.318+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:23.348+08:00  INFO 55482 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-25T11:32:23.349+08:00  INFO 55482 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+2026-12-25T11:32:23.379+08:00  INFO 55482 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 25 ms. Found 0 Redis repository interfaceinterfaces.
+2026-12-25T11:32:23.429+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.115 seconds (process running for 128.027)
+[Issue14-Slice1 GREEN DiscoverySources] db=postgres-15.20 fallback=DB_FALLBACK wake=REDIS_WAKE_OR_RECHECK headDue=REDIS_HEAD_DUE counts={REDIS_HEAD_DUE=1, DB_FALLBACK=7, REDIS_WAKE_OR_RECHECK=1}
+2026-12-25T11:32:24.291+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:24.291+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldClassifyClaimContentionAndCommitUnknownWithoutCountingSuccess" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="0.382">
+    <system-out><![CDATA[2026-12-25T11:32:24.426+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:24.442+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@24411981
+2026-12-25T11:32:24.442+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:24.448+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:24.448+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:24.490+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.047 seconds (process running for 129.087)
+2026-12-25T11:32:24.678+08:00  WARN 55482 --- [  deferx-worker] i.g.c.d.internal.worker.DeferXWorker     : DeferX 领取任务失败: taskId=01a2ab41-c754-7922-80e1-9fb9450f20e2, outcome=COMMIT_UNKNOWN
+
+org.springframework.transaction.TransactionSystemException: JDBC commit failed
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.translateException(DataSourceTransactionManager.java:439) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.doCommit(DataSourceTransactionManager.java:340) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.processCommit(AbstractPlatformTransactionManager.java:743) ~[spring-tx-6.0.14.jar:6.0.14]
+	at org.springframework.transaction.support.AbstractPlatformTransactionManager.commit(AbstractPlatformTransactionManager.java:711) ~[spring-tx-6.0.14.jar:6.0.14]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.executeShortTx(DeferXWorker.java:1491) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.claim(DeferXWorker.java:735) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.scanOnce(DeferXWorker.java:511) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.runLoop(DeferXWorker.java:446) ~[classes/:na]
+	at io.github.codingox.deferx.internal.worker.DeferXWorker.lambda$start$0(DeferXWorker.java:282) ~[classes/:na]
+	at java.base/java.lang.Thread.run(Thread.java:840) ~[na:na]
+Caused by: java.sql.SQLNonTransientConnectionException: commit ack lost (CLAIM)
+	at io.github.codingox.deferx.scheduler.support.CommitFaultDataSource$FaultInjectingConnectionHandler.invoke(CommitFaultDataSource.java:209) ~[test-classes/:na]
+	at jdk.proxy2/jdk.proxy2.$Proxy106.commit(Unknown Source) ~[na:na]
+	at org.springframework.jdbc.datasource.DataSourceTransactionManager.doCommit(DataSourceTransactionManager.java:337) ~[spring-jdbc-6.0.14.jar:6.0.14]
+	... 8 common frames omitted
+
+2026-12-25T11:32:24.679+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:24.679+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldRecordSkippedHandoffsWithNullDurationAndNoListenerSampleWhileBlocked" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="0.639">
+    <system-out><![CDATA[2026-12-25T11:32:24.802+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:24.813+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@3483bb28
+2026-12-25T11:32:24.813+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:24.817+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:24.817+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:24.856+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.042 seconds (process running for 129.453)
+2026-12-25T11:32:24.995+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 任务载荷解码失败: taskId=d72c4d91-0799-44f7-b0b0-b71006e8acc9, eventType=C3_ORDER_TIMEOUT, reason=DECODE:IllegalStateException
+2026-12-25T11:32:25.001+08:00 ERROR 55482 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=d72c4d91-0799-44f7-b0b0-b71006e8acc9 eventType=C3_ORDER_TIMEOUT attempts=1 maxAttempts=1 category=ATTEMPTS_EXHAUSTED subReason=DECODE lastError=DECODE:IllegalStateException finishedAt=2026-12-25T03:32:25.006Z
+2026-12-25T11:32:25.069+08:00  INFO 55482 --- [ecutorLoop-5-15] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34104
+2026-12-25T11:32:25.070+08:00  WARN 55482 --- [oEventLoop-7-17] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34104]: Connection refused: localhost/127.0.0.1:34104
+2026-12-25T11:32:25.104+08:00  INFO 55482 --- [ecutorLoop-8-15] i.l.core.protocol.ConnectionWatchdog     : Reconnecting, last destination was localhost/<unresolved>:34104
+2026-12-25T11:32:25.105+08:00  WARN 55482 --- [EventLoop-10-17] i.l.core.protocol.ConnectionWatchdog     : Cannot reconnect to [localhost/<unresolved>:34104]: Connection refused: localhost/127.0.0.1:34104
+2026-12-25T11:32:25.134+08:00  WARN 55482 --- [x-worker-exec-1] i.g.c.d.internal.worker.DeferXWorker     : DeferX 未找到事件类型路由，跳过监听执行: taskId=9c79f2f6-57a8-4018-93b8-3e7d0692f5ec, eventType=NO_SUCH_C3_ROUTE
+2026-12-25T11:32:25.139+08:00 ERROR 55482 --- [x-worker-exec-1] i.g.c.d.i.worker.WorkerObservability     : event=deferx.task.terminal_failed taskId=9c79f2f6-57a8-4018-93b8-3e7d0692f5ec eventType=NO_SUCH_C3_ROUTE attempts=1 maxAttempts=1 category=ATTEMPTS_EXHAUSTED subReason=ROUTE_MISSING lastError=ROUTE:missing finishedAt=2026-12-25T03:32:25.144Z
+2026-12-25T11:32:25.314+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:25.314+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldAttributeRowLockWaitToClaimOnly" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="0.685">
+    <system-out><![CDATA[2026-12-25T11:32:25.450+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:25.467+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@7370c288
+2026-12-25T11:32:25.467+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:25.473+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:25.473+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:25.517+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.049 seconds (process running for 130.114)
+[Issue14-Slice1 GREEN LockWait] db=postgres-15.20 claimMs=428 handoffMs=1 listenerMs=0 dueToClaimDbDelayMs=220332745971
+2026-12-25T11:32:25.999+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:25.999+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldEmitTwoWritebacksAndSingleListenerOnWritebackRetry" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="0.521">
+    <system-out><![CDATA[2026-12-25T11:32:26.127+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:26.135+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@3534fbe8
+2026-12-25T11:32:26.135+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:26.139+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:26.139+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:26.179+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.044 seconds (process running for 130.776)
+2026-12-25T11:32:26.526+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:26.526+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldSeparateSlowListenerAndSlowWritebackDurations" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="1.078">
+    <system-out><![CDATA[2026-12-25T11:32:26.656+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:26.670+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@605e50be
+2026-12-25T11:32:26.671+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:26.674+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:26.674+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:26.709+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.038 seconds (process running for 131.306)
+[Issue14-Slice1 GREEN SlowListenerAndWriteback] db=postgres-15.20 claimMs=4 handoffMs=1 listenerMs=352 writebackMs=366
+2026-12-25T11:32:27.602+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:27.602+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldAttributeInjectedBeforeHandoffWaitOnlyToHandoff" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="0.715">
+    <system-out><![CDATA[2026-12-25T11:32:27.731+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:27.745+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@35653d6f
+2026-12-25T11:32:27.745+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:27.749+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:27.749+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:27.789+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.043 seconds (process running for 132.386)
+[Issue14-Slice1 GREEN HandoffWait] db=postgres-15.20 claimMs=7 handoffMs=355 listenerMs=0
+2026-12-25T11:32:28.316+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:28.317+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+  <testcase name="shouldNotLabelTruncatedHeadWaitAsRedisHeadDue" classname="io.github.codingox.deferx.scheduler.PostgresIssue14C3StagesContainerTest" time="1.752">
+    <system-out><![CDATA[2026-12-25T11:32:28.446+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Starting...
+2026-12-25T11:32:28.457+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.pool.HikariPool        : issue14-slice1-pool - Added connection org.postgresql.jdbc.PgConnection@7a78c7f7
+2026-12-25T11:32:28.457+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Start completed.
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+ :: Spring Boot ::               (v3.0.13)
+
+2026-12-25T11:32:28.461+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.2.5 using Java 17.0.15 with PID 55482 (started by alistar in /Users/alistar/.worktrees/deferx/feat-issue-16-order-demo-v1-acceptance/deferx-spring-boot-autoconfigure)
+2026-12-25T11:32:28.462+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-25T11:32:28.475+08:00  INFO 55482 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Multiple Spring Data modules found, entering strict repository configuration mode
+2026-12-25T11:32:28.475+08:00  INFO 55482 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Bootstrapping Spring Data Redis repositories in DEFAULT mode.
+2026-12-25T11:32:28.492+08:00  INFO 55482 --- [           main] .s.d.r.c.RepositoryConfigurationDelegate : Finished Spring Data repository scanning in 17 ms. Found 0 Redis repository interfaceinterfaces.
+2026-12-25T11:32:28.512+08:00  INFO 55482 --- [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.054 seconds (process running for 133.109)
+2026-12-25T11:32:30.068+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown initiated...
+2026-12-25T11:32:30.068+08:00  INFO 55482 --- [           main] com.zaxxer.hikari.HikariDataSource       : issue14-slice1-pool - Shutdown completed.
+]]></system-out>
+  </testcase>
+</testsuite>
