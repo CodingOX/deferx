@@ -164,10 +164,13 @@ class DeferXWorkerAndRedisConfigTest {
         String[][] invalidCases = {
                 {"--deferx.cleanup.interval=0s"},
                 {"--deferx.cleanup.interval=-1s"},
+                {"--deferx.cleanup.interval=PT0.0005S"},
                 {"--deferx.cleanup.success-retention=0s"},
+                {"--deferx.cleanup.success-retention=PT0.0005S"},
                 {"--deferx.cleanup.cancelled-retention=-1s"},
                 {"--deferx.cleanup.failed-retention=0s"},
                 {"--deferx.cleanup.failed-retention=-1s"},
+                {"--deferx.cleanup.failed-retention=PT0.0005S"},
                 {"--deferx.cleanup.failed-retention=bogus"}
         };
         for (String[] extraArgs : invalidCases) {
@@ -217,6 +220,24 @@ class DeferXWorkerAndRedisConfigTest {
                 "--deferx.worker.enabled=false",
                 "--deferx.cleanup.enabled=false")) {
             DeferXCleanup cleanup = ctx.getBean(DeferXCleanup.class);
+            assertThat(cleanup.isAutoStartup()).isFalse();
+            assertThat(cleanup.isRunning()).isFalse();
+        }
+    }
+
+    @Test
+    void shouldKeepWorkerRunningWhenOnlyCleanupIsDisabled() {
+        SpringApplication app = new SpringApplication(StubJdbcApp.class);
+        app.setWebApplicationType(WebApplicationType.NONE);
+        try (ConfigurableApplicationContext ctx = app.run(
+                "--deferx.redis.enabled=false",
+                "--deferx.cleanup.enabled=false")) {
+            DeferXWorker worker = ctx.getBean(DeferXWorker.class);
+            DeferXCleanup cleanup = ctx.getBean(DeferXCleanup.class);
+            assertThat(worker.isAutoStartup())
+                    .as("仅关闭清理时 Worker 默认应自动启动")
+                    .isTrue();
+            assertThat(worker.isRunning()).isTrue();
             assertThat(cleanup.isAutoStartup()).isFalse();
             assertThat(cleanup.isRunning()).isFalse();
         }

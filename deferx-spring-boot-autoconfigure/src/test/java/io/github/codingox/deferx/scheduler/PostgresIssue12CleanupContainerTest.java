@@ -4,6 +4,7 @@ import io.github.codingox.deferx.DeferXListener;
 import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
+import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.cleanup.DeferXCleanup;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
@@ -46,19 +47,20 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 工单 #12：PostgreSQL 15.20 按终态分批清理，不删除活跃任务。
+ * 工单 #12 / #18：PostgreSQL 15.20 按终态分批清理、预算公平、跨状态保护与带键终态释放。
  *
  * @author CodingOX
  * @since 2026-12-24
@@ -86,6 +88,10 @@ class PostgresIssue12CleanupContainerTest {
                 container.getJdbcUrl(), container.getUsername(), container.getPassword());
         dataSource.setDriverClassName(container.getDriverClassName());
         try (Connection conn = dataSource.getConnection()) {
+            BaselineDatabaseContainers.DatabaseMetadataSnapshot snap =
+                    BaselineDatabaseContainers.inspect(container, conn, "SELECT version()");
+            System.out.println(snap.formatForLog(
+                    "PG-Issue12Cleanup", AuthoritativeDdlLoader.POSTGRES_DDL_RELATIVE_PATH));
             AuthoritativeDdlLoader.execute(conn, AuthoritativeDdlLoader.resolvePostgresDdlPath());
         }
         DbHolder.dataSource = dataSource;
@@ -125,7 +131,7 @@ class PostgresIssue12CleanupContainerTest {
     }
 
     @Test
-    void shouldDeleteExpiredTerminalsKeepActiveNeverFailedEqualCutoffAndRetryPending() throws SQLException {
+    void shouldDeleteExpiredTerminalsKeepActiveNeverFailedEqualCutoffAndVerifyRecheck() throws SQLException {
         Instant now = taskRepository.queryDbNow();
         Instant cutoff = now.minus(Duration.ofHours(1));
         UUID expiredSuccess = UUID.randomUUID();
@@ -155,16 +161,35 @@ class PostgresIssue12CleanupContainerTest {
                     BASE_TIME, null, 2);
         }
 
-        // 等于 cutoff 只按同一截止时间核验，不走 runOnce 的新 DB 时钟
+        // 等于 cutoff、跨终态与活跃行删除复核均必须返回 0 且不误删
         assertThat(taskRepository.listFinishedIds(DeferXTaskRepository.STATUS_SUCCESS, cutoff, 32))
                 .containsExactly(expiredSuccess);
         assertThat(taskRepository.deleteFinished(List.of(equalSuccess), DeferXTaskRepository.STATUS_SUCCESS, cutoff))
                 .isZero();
+        assertThat(taskRepository.deleteFinished(List.of(expiredCancelled), DeferXTaskRepository.STATUS_SUCCESS, cutoff))
+                .as("跨终态复核不得删除 CANCELLED 行")
+                .isZero();
+        assertThat(taskRepository.deleteFinished(List.of(pending, processing), DeferXTaskRepository.STATUS_SUCCESS, cutoff))
+                .as("删除复核不得删除活跃行")
+                .isZero();
+        assertThat(exists(equalSuccess)).isTrue();
+        assertThat(exists(expiredCancelled)).isTrue();
+        assertThat(exists(pending)).isTrue();
+        assertThat(exists(processing)).isTrue();
+
+        // runOnce 会重新采样更新的 DB 当前时间（可能比上面的 cutoff 晚数毫秒），
+        // 清理 equalSuccess 边界行已在上一步固定 cutoff 严格核验，此处避免时间推进造成断言歧义。
+        try (Connection conn = openIndependent();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM deferx_task WHERE id = ?")) {
+            ps.setObject(1, equalSuccess);
+            assertThat(ps.executeUpdate()).isEqualTo(1);
+        }
 
         int deleted = cleanup.runOnce();
-        assertThat(deleted).isGreaterThanOrEqualTo(2);
+        assertThat(deleted).isEqualTo(2);
         assertThat(cleanup.lastQueriedStatuses())
-                .containsExactly(DeferXTaskRepository.STATUS_SUCCESS, DeferXTaskRepository.STATUS_CANCELLED);
+                .as("failed-retention=never 时不得查询 FAILED")
+                .doesNotContain(DeferXTaskRepository.STATUS_FAILED);
         assertThat(exists(expiredSuccess)).isFalse();
         assertThat(exists(expiredCancelled)).isFalse();
         assertThat(exists(recentSuccess)).isTrue();
@@ -176,7 +201,49 @@ class PostgresIssue12CleanupContainerTest {
     }
 
     @Test
-    void shouldCapListQueriesAtInternalBatchAndRoundLimits() throws SQLException {
+    void shouldDeleteExpiredFailedWithDistinctFiniteRetentions() throws SQLException {
+        DeferXProperties props = new DeferXProperties();
+        props.getCleanup().setEnabled(true);
+        props.getCleanup().setInterval(Duration.ofHours(1));
+        props.getCleanup().setSuccessRetention(Duration.ofHours(1));
+        props.getCleanup().setCancelledRetention(Duration.ofHours(2));
+        props.getCleanup().setFailedRetention("3h");
+        DeferXCleanup distinct = new DeferXCleanup(props, taskRepository);
+
+        Instant now = taskRepository.queryDbNow();
+        UUID successExpired = UUID.randomUUID();
+        UUID successKeep = UUID.randomUUID();
+        UUID cancelledExpired = UUID.randomUUID();
+        UUID cancelledKeep = UUID.randomUUID();
+        UUID failedExpired = UUID.randomUUID();
+        UUID failedKeep = UUID.randomUUID();
+        try (Connection conn = openIndependent()) {
+            CleanupFixtureWriter.insert(conn, DIALECT, successExpired, DeferXTaskRepository.STATUS_SUCCESS,
+                    BASE_TIME, now.minus(Duration.ofMinutes(70)), 1);
+            CleanupFixtureWriter.insert(conn, DIALECT, successKeep, DeferXTaskRepository.STATUS_SUCCESS,
+                    BASE_TIME, now.minus(Duration.ofMinutes(50)), 1);
+            CleanupFixtureWriter.insert(conn, DIALECT, cancelledExpired, DeferXTaskRepository.STATUS_CANCELLED,
+                    BASE_TIME, now.minus(Duration.ofMinutes(130)), 0);
+            CleanupFixtureWriter.insert(conn, DIALECT, cancelledKeep, DeferXTaskRepository.STATUS_CANCELLED,
+                    BASE_TIME, now.minus(Duration.ofMinutes(110)), 0);
+            CleanupFixtureWriter.insert(conn, DIALECT, failedExpired, DeferXTaskRepository.STATUS_FAILED,
+                    BASE_TIME, now.minus(Duration.ofMinutes(190)), 5);
+            CleanupFixtureWriter.insert(conn, DIALECT, failedKeep, DeferXTaskRepository.STATUS_FAILED,
+                    BASE_TIME, now.minus(Duration.ofMinutes(170)), 5);
+        }
+
+        int deleted = distinct.runOnce();
+        assertThat(deleted).isEqualTo(3);
+        assertThat(exists(successExpired)).isFalse();
+        assertThat(exists(successKeep)).isTrue();
+        assertThat(exists(cancelledExpired)).isFalse();
+        assertThat(exists(cancelledKeep)).isTrue();
+        assertThat(exists(failedExpired)).isFalse();
+        assertThat(exists(failedKeep)).isTrue();
+    }
+
+    @Test
+    void shouldCapBatchWithoutShrinkingTruncateTailAndAvoidStarvation() throws SQLException {
         Instant finishedAt = taskRepository.queryDbNow().minus(Duration.ofHours(2));
         try (Connection conn = openIndependent()) {
             for (int i = 0; i < 40; i++) {
@@ -185,36 +252,75 @@ class PostgresIssue12CleanupContainerTest {
             }
         }
         assertThat(cleanup.runOnce()).isEqualTo(40);
-        // 剩余不足一批时仍按内部上限请求 LIMIT 32，用返回行数 < want 停轮，不先 COUNT。
-        assertThat(cleanup.lastListLimits()).isNotEmpty();
-        assertThat(cleanup.lastListLimits().get(0)).isEqualTo(DeferXCleanup.INTERNAL_BATCH_LIMIT);
-        assertThat(cleanup.lastListLimits())
-                .allMatch(limit -> limit > 0 && limit <= DeferXCleanup.INTERNAL_BATCH_LIMIT);
+        // 剩余不足 32 条时仍请求 LIMIT 32，不先 COUNT
+        List<Integer> successLimits = new ArrayList<>();
+        List<Short> statuses = cleanup.lastQueriedStatuses();
+        List<Integer> limits = cleanup.lastListLimits();
+        for (int i = 0; i < statuses.size(); i++) {
+            if (statuses.get(i) == DeferXTaskRepository.STATUS_SUCCESS) {
+                successLimits.add(limits.get(i));
+            }
+        }
+        assertThat(successLimits)
+                .as("40 条 SUCCESS 应分两批请求，且第二批仍请求 LIMIT 32 不缩水")
+                .containsExactly(DeferXCleanup.INTERNAL_BATCH_LIMIT, DeferXCleanup.INTERNAL_BATCH_LIMIT);
         assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isZero();
 
+        // 混合 40 SUCCESS + 230 CANCELLED：触发尾批预算截断（剩余 24 < 32）
         try (Connection conn = openIndependent()) {
-            for (int i = 0; i < DeferXCleanup.INTERNAL_ROUND_LIMIT + 4; i++) {
+            for (int i = 0; i < 40; i++) {
                 CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
                         DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, finishedAt, 1);
             }
+            for (int i = 0; i < 230; i++) {
+                CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
+                        DeferXTaskRepository.STATUS_CANCELLED, BASE_TIME, finishedAt, 0);
+            }
         }
         assertThat(cleanup.runOnce()).isEqualTo(DeferXCleanup.INTERNAL_ROUND_LIMIT);
-        assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isEqualTo(4);
-        assertThat(cleanup.runOnce()).isEqualTo(4);
+        assertThat(cleanup.lastListLimits()).contains(24);
         assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isZero();
+        assertThat(countStatus(DeferXTaskRepository.STATUS_CANCELLED)).isEqualTo(14);
+        assertThat(cleanup.runOnce()).isEqualTo(14);
+
+        // 混合 300 SUCCESS + 64 CANCELLED：SUCCESS 积压不得饿死 CANCELLED
+        try (Connection conn = openIndependent()) {
+            for (int i = 0; i < 300; i++) {
+                CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
+                        DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, finishedAt, 1);
+            }
+            for (int i = 0; i < 64; i++) {
+                CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
+                        DeferXTaskRepository.STATUS_CANCELLED, BASE_TIME, finishedAt, 0);
+            }
+        }
+        assertThat(cleanup.runOnce()).isEqualTo(DeferXCleanup.INTERNAL_ROUND_LIMIT);
+        assertThat(countStatus(DeferXTaskRepository.STATUS_CANCELLED))
+                .as("SUCCESS 大量积压时单轮仍应推进 CANCELLED 清理")
+                .isZero();
+        assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isEqualTo(108);
     }
 
     @Test
-    void shouldUseFinishedIndexAndAllowConcurrentDeleteToAffectZeroRows() throws SQLException {
+    void shouldUseFinishedIndexAndAllowIndependentCleanupsToRaceAcrossBatches() throws SQLException {
         Instant finishedAt = taskRepository.queryDbNow().minus(Duration.ofHours(2));
         Instant cutoff = taskRepository.queryDbNow().minus(Duration.ofHours(1));
         List<UUID> ids = new ArrayList<>();
+        Instant recentFinishedAt = taskRepository.queryDbNow().minusSeconds(30);
         try (Connection conn = openIndependent()) {
             for (int i = 0; i < 8; i++) {
                 UUID id = UUID.randomUUID();
                 ids.add(id);
                 CleanupFixtureWriter.insert(conn, DIALECT, id,
                         DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, finishedAt, 1);
+            }
+            // 写入非过期背景行以体现索引选择性
+            for (int i = 0; i < 300; i++) {
+                CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
+                        DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, recentFinishedAt, 1);
+            }
+            try (Statement stmt = conn.createStatement()) {
+                stmt.execute("ANALYZE deferx_task");
             }
         }
         String plan = explainCleanupSelect(cutoff);
@@ -227,18 +333,35 @@ class PostgresIssue12CleanupContainerTest {
         assertThat(second).isZero();
 
         try (Connection conn = openIndependent()) {
-            for (int i = 0; i < 10; i++) {
+            for (int i = 0; i < 80; i++) {
                 CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
                         DeferXTaskRepository.STATUS_CANCELLED, BASE_TIME, finishedAt, 0);
             }
         }
+        DeferXProperties props = new DeferXProperties();
+        props.getCleanup().setEnabled(true);
+        props.getCleanup().setInterval(Duration.ofHours(1));
+        props.getCleanup().setSuccessRetention(Duration.ofHours(1));
+        props.getCleanup().setCancelledRetention(Duration.ofHours(1));
+        props.getCleanup().setFailedRetention("never");
+        DeferXCleanup peerA = new DeferXCleanup(props, taskRepository);
+        DeferXCleanup peerB = new DeferXCleanup(props, taskRepository);
+        CountDownLatch gate = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
-            Callable<Integer> task = () -> cleanup.runOnce();
-            Future<Integer> a = pool.submit(task);
-            Future<Integer> b = pool.submit(task);
+            Callable<Integer> taskA = () -> {
+                gate.await();
+                return peerA.runOnce();
+            };
+            Callable<Integer> taskB = () -> {
+                gate.await();
+                return peerB.runOnce();
+            };
+            Future<Integer> a = pool.submit(taskA);
+            Future<Integer> b = pool.submit(taskB);
+            gate.countDown();
             int total = a.get() + b.get();
-            assertThat(total).isEqualTo(10);
+            assertThat(total).isEqualTo(80);
             assertThat(countStatus(DeferXTaskRepository.STATUS_CANCELLED)).isZero();
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
@@ -248,29 +371,62 @@ class PostgresIssue12CleanupContainerTest {
     }
 
     @Test
-    void shouldWriteFinishedAtAtomicallyAndLeaveRetryPendingWithoutFinishedAt() throws SQLException {
+    void shouldAutoRunCleanupLoopOnShortInterval() throws Exception {
+        Instant finishedAt = taskRepository.queryDbNow().minus(Duration.ofHours(2));
+        UUID id = UUID.randomUUID();
+        try (Connection conn = openIndependent()) {
+            CleanupFixtureWriter.insert(conn, DIALECT, id,
+                    DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, finishedAt, 1);
+        }
+        DeferXProperties props = new DeferXProperties();
+        props.getCleanup().setEnabled(true);
+        props.getCleanup().setInterval(Duration.ofMillis(100));
+        props.getCleanup().setSuccessRetention(Duration.ofHours(1));
+        props.getCleanup().setCancelledRetention(Duration.ofHours(1));
+        props.getCleanup().setFailedRetention("never");
+        DeferXCleanup scheduled = new DeferXCleanup(props, taskRepository);
+        scheduled.start();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline && exists(id)) {
+                Thread.sleep(25);
+            }
+            assertThat(exists(id)).as("后台 runLoop 应在短间隔内自动删除过期行").isFalse();
+        } finally {
+            scheduled.stop();
+        }
+        assertThat(scheduled.isRunning()).isFalse();
+    }
+
+    @Test
+    void shouldWriteFinishedAtAtomicallyReleaseActiveKeyAndKeepRetryPendingWithoutFinishedAt() throws SQLException {
         UUID successId = UUID.randomUUID();
         UUID successToken = UUID.randomUUID();
         UUID rollbackId = UUID.randomUUID();
         UUID rollbackToken = UUID.randomUUID();
         UUID failedId = UUID.randomUUID();
         UUID failedToken = UUID.randomUUID();
+        UUID retryId = UUID.randomUUID();
+        UUID retryToken = UUID.randomUUID();
+        String failedKey = "expired-failed-key";
+        String retryKey = "expired-retry-key";
         Instant now = BASE_TIME;
         try (Connection conn = openIndependent()) {
             CleanupFixtureWriter.insert(conn, DIALECT, successId, DeferXTaskRepository.STATUS_PROCESSING,
                     now, null, 1, successToken);
             CleanupFixtureWriter.insert(conn, DIALECT, rollbackId, DeferXTaskRepository.STATUS_PROCESSING,
                     now, null, 1, rollbackToken);
-            CleanupFixtureWriter.insert(conn, DIALECT, failedId, DeferXTaskRepository.STATUS_PROCESSING,
-                    now, null, 5, failedToken);
+            // 夹具 PROCESSING 租约落在 2020-01-01T00:00:30Z，相对当前 DB 时间已过期
+            CleanupFixtureWriter.insert(conn, DIALECT, failedId, "CLEANUP_PROBE_EVENT", failedKey,
+                    DeferXTaskRepository.STATUS_PROCESSING, now, null, 5, failedToken);
+            CleanupFixtureWriter.insert(conn, DIALECT, retryId, "CLEANUP_PROBE_EVENT", retryKey,
+                    DeferXTaskRepository.STATUS_PROCESSING, now, null, 1, retryToken);
         }
-        // PROCESSING 夹具租约落在 2020，相对当前 DB 时间已过期，可直接 markExpiredFailed。
 
         TransactionTemplate tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        tx.executeWithoutResult(status -> {
-            assertThat(taskRepository.markSuccess(successId, successToken, taskRepository.queryDbNow())).isTrue();
-        });
+        tx.executeWithoutResult(status ->
+                assertThat(taskRepository.markSuccess(successId, successToken, taskRepository.queryDbNow())).isTrue());
         assertThat(statusOf(successId)).isEqualTo(DeferXTaskRepository.STATUS_SUCCESS);
         assertThat(finishedAt(successId)).isNotNull();
 
@@ -285,11 +441,26 @@ class PostgresIssue12CleanupContainerTest {
         assertThat(statusOf(rollbackId)).isEqualTo(DeferXTaskRepository.STATUS_PROCESSING);
         assertThat(finishedAt(rollbackId)).isNull();
 
-        tx.executeWithoutResult(status -> {
-            assertThat(taskRepository.markExpiredFailed(failedId, failedToken, "LEASE:expired", taskRepository.queryDbNow())).isTrue();
-        });
+        // 带 @DeferXKey 的过期失败必须写 finished_at、释放 active_key、保留 business_key 原文
+        tx.executeWithoutResult(status ->
+                assertThat(taskRepository.markExpiredFailed(failedId, failedToken, "LEASE:expired", taskRepository.queryDbNow())).isTrue());
         assertThat(statusOf(failedId)).isEqualTo(DeferXTaskRepository.STATUS_FAILED);
         assertThat(finishedAt(failedId)).isNotNull();
+        assertThat(activeKeyOf(failedId)).isNull();
+        assertThat(businessKeyOf(failedId)).isEqualTo(failedKey);
+        ScheduleResult recreated = scheduler.schedule(
+                new CleanupProbeEvent(failedKey), Instant.parse("2030-01-01T00:00:00Z"));
+        assertThat(recreated).as("终态释放 active_key 后同键应可重新创建").isInstanceOf(ScheduleResult.Created.class);
+
+        // 真实过期恢复回 PENDING 等待重试：不得写 finished_at，active_key 仍须占用
+        tx.executeWithoutResult(status -> {
+            Instant dbNow = taskRepository.queryDbNow();
+            assertThat(taskRepository.markExpiredRecoveredPending(
+                    retryId, retryToken, dbNow.plusSeconds(10), "LEASE:expired", dbNow)).isTrue();
+        });
+        assertThat(statusOf(retryId)).isEqualTo(DeferXTaskRepository.STATUS_PENDING);
+        assertThat(finishedAt(retryId)).isNull();
+        assertThat(activeKeyOf(retryId)).isNotNull();
 
         ScheduleResult created = scheduler.schedule(
                 new CleanupProbeEvent("cancel-me"), Instant.parse("2030-01-01T00:00:00Z"));
@@ -302,7 +473,7 @@ class PostgresIssue12CleanupContainerTest {
 
     private static String explainCleanupSelect(Instant cutoff) throws SQLException {
         String sql = """
-                EXPLAIN SELECT id FROM deferx_task
+                EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM deferx_task
                 WHERE status = 2 AND finished_at IS NOT NULL AND finished_at < ?
                 ORDER BY finished_at, id
                 LIMIT 32
@@ -343,6 +514,28 @@ class PostgresIssue12CleanupContainerTest {
             try (ResultSet rs = ps.executeQuery()) {
                 assertThat(rs.next()).isTrue();
                 return rs.getShort(1);
+            }
+        }
+    }
+
+    private static byte[] activeKeyOf(UUID id) throws SQLException {
+        try (Connection conn = openIndependent();
+             PreparedStatement ps = conn.prepareStatement("SELECT active_key FROM deferx_task WHERE id = ?")) {
+            ps.setObject(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                return rs.getBytes(1);
+            }
+        }
+    }
+
+    private static String businessKeyOf(UUID id) throws SQLException {
+        try (Connection conn = openIndependent();
+             PreparedStatement ps = conn.prepareStatement("SELECT business_key FROM deferx_task WHERE id = ?")) {
+            ps.setObject(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).isTrue();
+                return rs.getString(1);
             }
         }
     }
