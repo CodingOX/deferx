@@ -199,6 +199,11 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 
 ## 文档导航
 
+**使用与运维**
+- [使用手册](docs/guides/usage-guide.md) — 5 分钟接入、事务与活跃去重、19 项配置速查、改期/取消、DB 最新状态幂等复核、最终失败通知外移与丢弃语义、C1 字段/键演进红线、公开签名
+- [运维排障手册](docs/guides/operations-guide.md) — 建表权限、容量/洪峰/Redis/HikariCP/cleanup 调优、Redis 灰度降级、`status=4` 人工复核与补偿、积压应急、启动快失败排查
+- [观测资产包](docs/guides/observability/README.md) — 可选 Micrometer 指标语义、Prometheus 告警规则、Grafana 面板、[MySQL](docs/guides/observability/mysql-readonly-queries.sql) / [PostgreSQL](docs/guides/observability/postgresql-readonly-queries.sql) 只读运维 SQL
+
 **接入与契约**
 - [GLOSSARY.md](GLOSSARY.md) — 领域术语表与统一语言
 - [Java API 契约](docs/reviews/2026-12-23-java-api.md) — `DeferXScheduler`、结果类型与禁用语义

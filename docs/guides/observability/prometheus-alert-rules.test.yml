@@ -1,0 +1,142 @@
+# DeferX 告警规则代表性单元测试（promtool test rules）
+# 运行方式见同目录 README；本文件只验证示例规则表达式能被 promtool 正确求值，不验证接入方阈值是否合适。
+rule_files:
+  - prometheus-alert-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # 1) 5 分钟内最终失败增量超过示例阈值 5 → 触发告警
+  - interval: 1m
+    input_series:
+      - series: 'deferx_task_terminal_failed_total{instance="app-1",event_type="order.timeout.close",category="ATTEMPTS_EXHAUSTED",sub_reason="LISTENER"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DeferXTerminalFailureBurst
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              event_type: order.timeout.close
+              category: ATTEMPTS_EXHAUSTED
+              sub_reason: LISTENER
+            exp_annotations:
+              summary: "DeferX 最终失败在 5 分钟内超过示例阈值"
+              description: "某 event_type/category/sub_reason 在 5 分钟内新增超过 5 条已确认提交的最终失败（示例阈值，非 SLO）。请以 DB status=4 复核并按 runbook 判断业务补偿。"
+
+  # 2) 普通等待重试不计为最终失败：监听异常比例 50% 且持续 5 分钟 → 触发监听异常比例告警
+  - interval: 1m
+    input_series:
+      - series: 'deferx_worker_listener_seconds_count{instance="app-1",event_type="order.timeout.close",outcome="EXCEPTION"}'
+        values: '0+5x20'
+      - series: 'deferx_worker_listener_seconds_count{instance="app-1",event_type="order.timeout.close",outcome="SUCCESS"}'
+        values: '0+5x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DeferXListenerExceptionRatio
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              event_type: order.timeout.close
+            exp_annotations:
+              summary: "DeferX 监听异常比例超过 20%（示例）"
+              description: "某 event_type 的监听方法异常退出占比在 5 分钟内持续超过 20%（示例阈值，非 SLO）。仅代表监听抛出异常，不等于最终失败；请结合业务日志与 deferx_task.last_error 排查。"
+
+  # 3) 领取拒绝比例 40% 持续 10 分钟 → 触发领取冲突比例告警
+  - interval: 1m
+    input_series:
+      - series: 'deferx_worker_claim_total{instance="app-1",event_type="order.timeout.close",source="DB",outcome="EXPLICIT_REFUSAL"}'
+        values: '0+4x30'
+      - series: 'deferx_worker_claim_total{instance="app-1",event_type="order.timeout.close",source="DB",outcome="COMMITTED"}'
+        values: '0+6x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DeferXClaimRefusalRatio
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              event_type: order.timeout.close
+            exp_annotations:
+              summary: "DeferX 领取冲突比例超过 30%（示例）"
+              description: "某 event_type 的 EXPLICIT_REFUSAL 占全部领取尝试比例持续超过 30%（示例阈值）。纯 DB 多副本集中到期时竞争会推高该比例与 DB CPU；可评估启用 Redis 加速、降低并发争抢或检查集中到期分布。"
+
+  # 4) EXPLICIT_REFUSAL 是预期竞争结果，不应触发“非提交写回”告警（exp_alerts 为空）
+  - interval: 1m
+    input_series:
+      - series: 'deferx_worker_writeback_total{instance="app-1",event_type="order.timeout.close",operation="COMPLETE_SUCCESS",outcome="EXPLICIT_REFUSAL"}'
+        values: '0+5x20'
+      - series: 'deferx_worker_writeback_total{instance="app-1",event_type="order.timeout.close",operation="COMPLETE_SUCCESS",outcome="COMMITTED"}'
+        values: '0+5x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DeferXWritebackNonCommitted
+        exp_alerts: []
+
+  # 5) 首样本即为 1：序列此前不存在，没有可计算增量 → 不触发（首条真实失败靠日志/DB）
+  - name: lease-expired first observed sample is already 1 (no increment observable)
+    interval: 1m
+    input_series:
+      - series: 'deferx_task_terminal_failed_total{instance="synthetic-1",event_type="demo",category="LEASE_EXPIRED_EXHAUSTED",sub_reason="LEASE_EXPIRED"}'
+        values: '_ _ 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts: []
+
+  # 6) 序列完全缺失（未启用桥接/未抓到/尚无样本）→ 不触发，也不代表没有失败
+  - name: lease-expired missing series (no data is not zero)
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts: []
+
+  # 7) 重启/抓取缺失：旧样本已滑出 10m 窗口，新进程首个样本为 1 → 无可计算增量，不触发
+  - name: lease-expired restart gap with first post-restart sample 1 (no increment observable)
+    interval: 1m
+    input_series:
+      - series: 'deferx_task_terminal_failed_total{instance="synthetic-1",event_type="demo",category="LEASE_EXPIRED_EXHAUSTED",sub_reason="LEASE_EXPIRED"}'
+        values: '0 0 0 0 0 _ _ _ _ _ 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts: []
+
+  # 8) 正例：已有可见的 0 基线，之后首次真实递增到 1 → 可观测增量 > 0，触发告警
+  - name: lease-expired existing zero baseline then first real increment fires
+    interval: 1m
+    input_series:
+      - series: 'deferx_task_terminal_failed_total{instance="synthetic-1",event_type="demo",category="LEASE_EXPIRED_EXHAUSTED",sub_reason="LEASE_EXPIRED"}'
+        values: '0 0 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              event_type: demo
+            exp_annotations:
+              summary: "DeferX 出现租约到期耗尽的终态失败可观测增量"
+              description: "10 分钟窗口内可观测到 category=LEASE_EXPIRED_EXHAUSTED 的已确认最终失败增量（示例阈值 > 0，非 SLO）。仅对已有时间序列的可计算增量生效：某 event_type 首次出现或重启后首样本即为 1 时可能漏报，首条真实失败以脱敏日志与 DB status=4 为准。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
+
+  # 9) NoData 可退出 firing：先在可见 0 基线上触发，随后序列消失（模拟进程停止/未抓取/桥接失效）→ 后续求值为空、告警退出 firing。
+  #    这只证明“无数据会退出 firing”，不代表故障恢复；生产需配 up/抓取/存活告警与 DB 对账。
+  - name: lease-expired no data after samples disappear exits firing (NoData is not recovery)
+    interval: 1m
+    input_series:
+      - series: 'deferx_task_terminal_failed_total{instance="synthetic-1",event_type="demo",category="LEASE_EXPIRED_EXHAUSTED",sub_reason="LEASE_EXPIRED"}'
+        values: '0 0 1 1 1 1 1 1 _ _ _ _ _ _ _ _ _ _ _ _ _'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              event_type: demo
+            exp_annotations:
+              summary: "DeferX 出现租约到期耗尽的终态失败可观测增量"
+              description: "10 分钟窗口内可观测到 category=LEASE_EXPIRED_EXHAUSTED 的已确认最终失败增量（示例阈值 > 0，非 SLO）。仅对已有时间序列的可计算增量生效：某 event_type 首次出现或重启后首样本即为 1 时可能漏报，首条真实失败以脱敏日志与 DB status=4 为准。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
+      - eval_time: 20m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts: []
