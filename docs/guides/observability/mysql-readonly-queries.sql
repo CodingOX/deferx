@@ -47,8 +47,9 @@ WHERE status = 0
   AND execute_at <= UTC_TIMESTAMP(3) + INTERVAL 5 MINUTE;
 
 -- Q5 已过租约仍未回写的处理中行数（命中 idx_deferx_task_lease；等待恢复循环裁决）
+-- oldest_expired_for_sec 取 MIN(lease_until)（最早到期、最久未回写的一行），与 Q6 第一行一致。
 SELECT COUNT(*) AS expired_lease_backlog,
-       COALESCE(TIMESTAMPDIFF(SECOND, MAX(lease_until), UTC_TIMESTAMP(3)), 0) AS oldest_expired_for_sec
+       COALESCE(TIMESTAMPDIFF(SECOND, MIN(lease_until), UTC_TIMESTAMP(3)), 0) AS oldest_expired_for_sec
 FROM deferx_task
 WHERE status = 1
   AND lease_until <= UTC_TIMESTAMP(3);

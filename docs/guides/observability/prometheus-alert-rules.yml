@@ -5,6 +5,8 @@
 #     并通过 /actuator/prometheus 由 Prometheus 抓取；Starter 不内置告警发送器。
 #   * 指标由各副本内存累计、重启清零；无数据（序列不存在）不等于 0，也不等于没有失败。
 #     精确计数与积压深度以 DB 只读 SQL 为准（mysql-readonly-queries.sql / postgresql-readonly-queries.sql）。
+#   * increase()/rate() 只对窗口内可计算的“可观测增量”生效：序列首次出现且首样本即为非零、抓取缺失或重启后首样本非零时可能漏报；
+#     已有 0 基线后首次真实递增才可能触发。首条真实失败请依赖带 taskId 的脱敏 ERROR 日志与 DB status=4 对账，不承诺“一次即告警”或必达。
 #   * EXPLICIT_REFUSAL 是领取竞争的预期结果，不计入“基础设施写回失败”告警；是否告警由下方领取拒绝比例单独评估。
 #   * 部署前按自身业务压测与可接受风险调整阈值、for 窗口和路由；示例阈值不构成 SLO 承诺。
 
@@ -30,8 +32,8 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "DeferX 出现租约到期且尝试耗尽的最终失败"
-          description: "10 分钟内出现 category=LEASE_EXPIRED_EXHAUSTED 的最终失败（示例：一次即告警）。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
+          summary: "DeferX 出现租约到期耗尽的终态失败可观测增量"
+          description: "10 分钟窗口内可观测到 category=LEASE_EXPIRED_EXHAUSTED 的已确认最终失败增量（示例阈值 > 0，非 SLO）。仅对已有时间序列的可计算增量生效：某 event_type 首次出现或重启后首样本即为 1 时可能漏报，首条真实失败以脱敏日志与 DB status=4 为准。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
 
       - alert: DeferXHandoffDecodeOrRouteSkipped
         expr: |
@@ -42,7 +44,7 @@ groups:
           severity: warning
         annotations:
           summary: "DeferX 出现解码失败或路由缺失导致的交接跳过"
-          description: "10 分钟内出现 SKIPPED_DECODE_FAILED 或 SKIPPED_ROUTE_MISSING（示例阈值 0）。通常提示发布期事件字段/业务标识契约不兼容或副本缺少监听路由，请先核对 C1 契约与滚动发布顺序。"
+          description: "10 分钟窗口内可观测到 SKIPPED_DECODE_FAILED 或 SKIPPED_ROUTE_MISSING 的增量（示例阈值 > 0，非 SLO；首次出现或重启后首样本可能漏报，首条异常需结合日志）。通常提示发布期事件字段/业务标识契约不兼容或副本缺少监听路由，请先核对 C1 契约与滚动发布顺序。"
 
       - alert: DeferXListenerExceptionRatio
         expr: |

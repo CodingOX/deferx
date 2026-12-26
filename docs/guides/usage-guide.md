@@ -149,7 +149,7 @@ public class DeferXNotifierConfig {
 | 无外层事务 | Starter 自开短事务提交；提交结果以 DB 为准 |
 | 外层事务中发生活跃唯一冲突 | 返回 `ScheduleResult.AlreadyExists`（不带 ID），不覆盖原任务、不把外层事务标为 `rollback-only`（ADR-0006/0010） |
 | 非预期的 SQL / 锁 / 连接异常 | 原样向外传播，不伪装成 `AlreadyExists`、`NOT_FOUND` 等业务结果 |
-| Redis 启用时的索引同步失败 | 只记录脱敏 `WARN`（`Redis 索引同步失败，DB 任务已提交`），不反转已提交的 DB 结果；靠 DB 兜底 |
+| Redis 启用时的索引同步失败 | 记录 `WARN`（`DeferX Redis 索引同步失败，DB 任务已提交: <taskId>` 并携带异常对象/堆栈；可能含 Redis 地址、键名或客户端异常文本，**不承诺脱敏**，按受控日志处理），不反转已提交的 DB 结果；靠 DB 兜底到期发现与处理 |
 
 同一个应用、同一环境的多个副本共用该环境的一张 `deferx_task`；不同应用使用独立数据库（ADR-0013）。相对延迟的起算点是调用时从 DB 读到的时间，因此外层事务很长时，计划时间不会随提交时间后移。
 
@@ -167,8 +167,13 @@ public class DeferXNotifierConfig {
 
 - 活跃唯一约束只作用于有业务标识且处于 `status IN (0,1)` 的任务：`(event_type, active_key)`，其中 `active_key` 是规范业务标识的 UTF-8 字节；终态时清空 `active_key`，同键可再次创建新任务（新 `taskId`）。
 - 同一事件类型、同一业务标识的创建**不覆盖**既有活跃任务。需要改期用 `reschedule`；需要撤销用 `cancel`。
-- 业务标识类型仅支持 `String`、`int`/`Integer`、`long`/`Long`、`UUID`。`String` 保持原 Unicode 序列精确比较（不 trim、不折叠大小写、不做 Unicode 规范化）；空字符串是合法标识，与“未声明 `@DeferXKey`”不同；显式声明的标识为 `null`、超长（UTF-8 > 512 字节）、含 `U+0000` 或无法稳定编码时抛 `IllegalArgumentException`，不写表。事件类型名称非空且 ≤ 64 UTF-8 字节。
-- 任务备注（`remark`）最多保留 255 个 Unicode 码点、写前拒绝含 `U+0000`；不参与执行、不记录失败原因。
+- **业务标识与空值/空串/无键合同**：业务标识类型仅支持 `String`、`int`/`Integer`、`long`/`Long`、`UUID`。
+  - `String` 保持原 Unicode 序列精确比较（不 trim、不折叠大小写、不做 Unicode 规范化）；`int`/`Integer`、`long`/`Long` 按十进制规范文本，`UUID` 按带连字符的小写标准文本编码。
+  - **未声明 `@DeferXKey`** = 无键任务：`business_key` 与 `active_key` 都写 `NULL`，不参与 `(event_type, active_key)` 活跃去重（同事件类型可同时存在多条无键活跃任务）；按键 `reschedule`/`cancel`/`find` 不适用于无键事件（调用报 `IllegalArgumentException`）。
+  - **声明 `@DeferXKey` 后值为 `null`**：`schedule` 抛 `IllegalArgumentException`，不写表；显式声明且可序列化的值必须存在。
+  - **空字符串 `""` 是合法业务标识**（`String` 键）：占用活跃唯一键，`active_key` 为 UTF-8 **零长度字节**（不是 `NULL`），`business_key` 为空串；与“未声明 `@DeferXKey`”语义完全不同，不能互相替代。
+  - 运行时业务标识对象类型与声明不符、超长（UTF-8 > 512 字节）、含实际 `U+0000` 或值为 `null` 时，`schedule` 抛 `IllegalArgumentException`，不写表、不截断标识；声明了不受支持的标识类型（仅支持 `String`/`int`/`Integer`/`long`/`Long`/`UUID`）在启动注册监听时抛 `IllegalStateException`。事件类型名称非空且 ≤ 64 UTF-8 字节。
+- **任务备注（`remark`）真实合同**：`null` 合法，表示无备注；非 `null` 时先对**完整备注**检查是否含实际 `U+0000`（含则抛 `IllegalArgumentException`，在截断前检查），再按 Unicode 码点截断到最多 **255 个码点**——超出 255 个码点的备注**不报错而是截断保留前 255 个码点**（不拆 UTF-16 代理对）；空字符串备注合法。备注不参与执行、不记录失败原因，快照中以 `Optional<String>` 返回。不要把它当业务字段或依赖截断后的完整原文。
 
 ### 2.3 几种“ID”不要混用
 
@@ -296,11 +301,11 @@ public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
 | --- | --- | --- |
 | DB 提交后、回调/日志发射前进程崩溃或被杀 | 框架无法避免 | 以 DB `status=4`（保留期内）为准；值班/对账任务定期查询 |
 | 接入方异步执行器队列满被拒绝、`DiscardPolicy`/`AbortPolicy` 丢弃、进程重启丢失内存队列 | 接入方 | 定期按 DB `status=4` 与已发送台账对账补发；不能把“没收到回调”当成“没有最终失败” |
-| 回调自身抛异常（框架隔离） | 接入方 | 查看脱敏 `WARN` 日志并依赖 DB 对账 |
+| 回调自身抛异常（框架隔离） | 接入方 | 查看 `DeferX 最终失败通知回调异常（已隔离）` WARN（携 `taskId`、`eventType`、notifier 类名与异常堆栈，不承诺脱敏；受控访问）并依赖 DB 对账 |
 | 保留期到期后清理器删除了 `status=4` 行 | 接入方保留策略 | 默认 30 天；需长期追溯或人工复核时调大 `failed-retention` 或设 `never`（需自行归档，`never` 不等于已归档） |
 
-- 精确账本永远是 DB：指标、日志与回调都可能因提交后崩溃而漏报；`status=4` 保留期内可按任务 ID 只读定位。
-- 不提供物理死信队列、通用重放或自动补偿；单次即报、窗口聚合与升级由接入方在自有观测平台配置（见[观测资产包](observability/README.md)与[运维排障手册](operations-guide.md#4-status4-人工复核与业务补偿非编辑状态)）。
+- 精确账本永远是 DB：指标、日志与回调都可能因提交后崩溃而漏报；`status=4` 保留期内可按任务 ID 只读定位。逐条定位入口是带 `taskId` 的脱敏 `event=deferx.task.terminal_failed` ERROR 日志与通知 SPI 事件；聚合指标/告警只带 `event_type`/分类等低基数标签，**不含 `taskId`**，不能用来唯一确定某条任务。
+- 不提供物理死信队列、通用重放或自动补偿；单次/窗口告警阈值、路由与升级由接入方在自有观测平台配置。指标告警只对已有时间序列上的**可观测增量**生效：某 `event_type` 的首次最终失败若就是序列首样本（或重启后首样本），`increase()`/`rate()` 可能算不出增量而漏报；**首条真实失败以带 `taskId` 的 ERROR 日志/通知事件与 DB `status=4` 对账为准**，不能以“告警没响”推断没有失败（见[观测资产包](observability/README.md)）。
 
 ## 7. 事件契约演进红线（C1/C2）
 
@@ -424,7 +429,8 @@ public enum TerminalFailureSubReason {
 
 - `DeferXTerminalFailureEvent` 紧凑构造器校验：`taskId`、`eventType`、`category`、`subReason`、`finishedAt` 不能为 `null`，`attempts`、`maxAttempts` 不能为负；`sanitizedLastError` 可为 `null`。
 - `DeferXSnapshot` 是纯数据记录，`find` 返回 `Optional.empty()` 表示当前无活跃任务（终态或不存在），不返回历史。
-- 调用错误语义：未注册事件类、错误的标识类型、无键事件却按键操作、非法时间、空值/超长/含 `U+0000` 的业务标识或备注等，在写表前抛 `IllegalArgumentException`；序列化或数据库等基础设施故障保留原始异常向外传播。`deferx.enabled=false` 时所有入口（含 `find`）抛 `IllegalStateException`。
+- 调用错误语义（参数错误，写表前抛 `IllegalArgumentException`，不写任务表）：未注册事件类、错误的标识类型、无键事件却按键操作、非法时间、显式声明的业务标识为 `null`/超 512 UTF-8 字节/含 `U+0000`、`remark` 含 `U+0000` 等。注意：`remark=null` 合法（无备注）；超长 `remark` 按码点截断到前 255 个而不是报错；空串 `@DeferXKey` 合法且参与去重；未声明 `@DeferXKey` 才是无键。`deferx.enabled=false` 时所有入口（含 `find`）抛 `IllegalStateException`。
+- 序列化与基础设施异常：`schedule` 中事件 JSON 序列化失败包装为 `IllegalStateException`（消息形如 `事件 JSON 序列化失败: <异常简单类名>`，原始 cause 保留），不伪装成参数错误或业务结果；消费端解码失败同样包装为 `IllegalStateException`（`事件 JSON 反序列化失败: ...` / `事件业务标识编码失败: ...` 等），由 Worker 按有界重试处理、不调用监听方法。数据库/连接/锁等异常保留原始异常向外传播，不伪装成 `AlreadyExists`、`NOT_FOUND` 等业务结果；在外层事务内捕获时需自行评估事务回滚语义。
 - 结果以事务内 DB 裁决为准：不能在并发失败后把操作改指向“同键新建的任务”；按 ID 定位后的条件变更只针对该 ID。
 
 ## 9. 相关文档与验证边界

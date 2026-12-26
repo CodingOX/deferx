@@ -2,7 +2,7 @@
 --
 -- 安全约定：
 --   * 仅包含 SELECT，且运行在 READ ONLY 事务中；建议使用只读监控账号并设置 statement_timeout。
---   * 时间列 TIMESTAMPTZ(3) 用可索引的 statement_timestamp()（事务内稳定）比较，不使用 clock_timestamp()。
+--   * 时间列 TIMESTAMPTZ(3) 用可索引的 statement_timestamp()（同一语句内一致，不是事务级固定值）比较，不使用 volatile 的 clock_timestamp()。
 --   * 结果刻意不返回 payload、business_key、remark、claim_token 或原始异常；task_id 为内部任务 ID（UUIDv7）。
 --   * 明细查询均带 LIMIT；COUNT/GROUP BY 只扫描对应状态/时间索引范围，大表请低频运行并放到只读实例。
 --   * 索引依据 docs/sql/deferx-postgresql.sql（普通复合 B-tree，非 partial index）：
@@ -28,9 +28,10 @@ WHERE status = 0
   AND execute_at <= statement_timestamp();
 
 -- Q3 到期积压按事件类型 Top 20（event_type 为 BYTEA，展示时按 UTF8 转换）
+-- oldest_due_at_utc 显式转为 UTC 的 timestamp（不带时区后缀），不受会话 TimeZone 影响。
 SELECT convert_from(event_type, 'UTF8') AS event_type,
        COUNT(*) AS due_count,
-       MIN(execute_at) AS oldest_due_at_utc
+       (MIN(execute_at) AT TIME ZONE 'UTC') AS oldest_due_at_utc
 FROM deferx_task
 WHERE status = 0
   AND execute_at <= statement_timestamp()
@@ -47,8 +48,9 @@ WHERE status = 0
   AND execute_at <= statement_timestamp() + INTERVAL '5 minutes';
 
 -- Q5 已过租约仍未回写的处理中行数（命中 idx_deferx_task_lease；等待恢复循环裁决）
+-- oldest_expired_for_sec 取 MIN(lease_until)（最早到期、最久未回写的一行），与 Q6 第一行一致。
 SELECT COUNT(*) AS expired_lease_backlog,
-       COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MAX(lease_until)))::bigint, 0) AS oldest_expired_for_sec
+       COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MIN(lease_until)))::bigint, 0) AS oldest_expired_for_sec
 FROM deferx_task
 WHERE status = 1
   AND lease_until <= statement_timestamp();
