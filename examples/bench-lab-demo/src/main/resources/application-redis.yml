@@ -1,0 +1,16 @@
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: ${REDIS_TIMEOUT:2s}
+
+management:
+  health:
+    redis:
+      enabled: true
+
+deferx:
+  redis:
+    enabled: true
+    prefix: ${DEFERX_REDIS_PREFIX:deferx:bench:lab}

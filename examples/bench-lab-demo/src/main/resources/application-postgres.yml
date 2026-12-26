@@ -1,0 +1,6 @@
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/deferx_bench}
+    username: ${POSTGRES_USERNAME:deferx_demo}
+    password: ${POSTGRES_PASSWORD:deferx_demo}

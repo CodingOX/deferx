@@ -1,0 +1,145 @@
+{
+  "title": "DeferX Bench Lab Overview",
+  "uid": "deferx-bench-lab",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Discovery Rate (deferx_worker_discovery_total)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (instance, source) (rate(deferx_worker_discovery_total[1m]))",
+          "legendFormat": "{{instance}} {{source}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Claim Rate (deferx_worker_claim_total)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (instance, event_type, source, outcome) (rate(deferx_worker_claim_total[1m]))",
+          "legendFormat": "{{instance}} {{event_type}} {{source}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Handoff Rate (deferx_worker_handoff_total)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (instance, event_type, outcome) (rate(deferx_worker_handoff_total[1m]))",
+          "legendFormat": "{{instance}} {{event_type}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Writeback Rate (deferx_worker_writeback_total)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (instance, event_type, operation, outcome) (rate(deferx_worker_writeback_total[1m]))",
+          "legendFormat": "{{instance}} {{event_type}} {{operation}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Listener Avg Duration (deferx_worker_listener_seconds)",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (event_type, outcome) (rate(deferx_worker_listener_seconds_sum[1m])) / clamp_min(sum by (event_type, outcome) (rate(deferx_worker_listener_seconds_count[1m])), 1e-9)",
+          "legendFormat": "avg {{event_type}} {{outcome}}"
+        },
+        {
+          "expr": "max by (event_type, outcome) (deferx_worker_listener_seconds_max)",
+          "legendFormat": "max {{event_type}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Scheduled-to-Finished Latency (deferx_task_scheduled_to_finished_seconds)",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (event_type) (rate(deferx_task_scheduled_to_finished_seconds_sum[1m])) / clamp_min(sum by (event_type) (rate(deferx_task_scheduled_to_finished_seconds_count[1m])), 1e-9)",
+          "legendFormat": "avg {{event_type}}"
+        },
+        {
+          "expr": "max by (event_type) (deferx_task_scheduled_to_finished_seconds_max)",
+          "legendFormat": "max {{event_type}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Task Success Throughput (deferx_task_success_total)",
+      "gridPos": { "x": 0, "y": 24, "w": 8, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (instance, event_type) (rate(deferx_task_success_total[1m]))",
+          "legendFormat": "{{instance}} {{event_type}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Terminal Failure & Notified Rate",
+      "gridPos": { "x": 8, "y": 24, "w": 8, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (event_type, category, sub_reason) (rate(deferx_task_terminal_failed_total[1m]))",
+          "legendFormat": "failed {{event_type}} {{category}}/{{sub_reason}}"
+        },
+        {
+          "expr": "sum by (event_type, category) (rate(bench_terminal_failure_notified_total[1m]))",
+          "legendFormat": "notified {{event_type}} {{category}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "HikariCP Pool Usage (hikaricp_connections_*)",
+      "gridPos": { "x": 16, "y": 24, "w": 8, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (instance) (hikaricp_connections_active)",
+          "legendFormat": "{{instance}} active"
+        },
+        {
+          "expr": "sum by (instance) (hikaricp_connections_idle)",
+          "legendFormat": "{{instance}} idle"
+        },
+        {
+          "expr": "sum by (instance) (hikaricp_connections_pending)",
+          "legendFormat": "{{instance}} pending"
+        },
+        {
+          "expr": "sum by (instance) (hikaricp_connections_max)",
+          "legendFormat": "{{instance}} max"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+services:
+  mysql:
+    image: mysql:8.0.45
+    profiles: ["mysql"]
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --sql-mode=STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION,ERROR_FOR_DIVISION_BY_ZERO
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-deferx_bench}
+      MYSQL_USER: ${MYSQL_USERNAME:-deferx_demo}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deferx_demo}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-deferx_root_demo}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      # 直接挂载仓库权威 DDL，不复制方言副本
+      - ../../docs/sql/deferx-mysql.sql:/docker-entrypoint-initdb.d/01-deferx.sql:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  postgres:
+    image: postgres:15
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DATABASE:-deferx_bench}
+      POSTGRES_USER: ${POSTGRES_USERNAME:-deferx_demo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deferx_demo}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # 直接挂载仓库权威 DDL，不复制方言副本
+      - ../../docs/sql/deferx-postgresql.sql:/docker-entrypoint-initdb.d/01-deferx.sql:ro
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:6.2
+    profiles: ["redis"]
+    command: ["redis-server", "--appendonly", "no"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["mysql", "postgres"]
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-mysql,db-only}
+      BENCH_INSTANCE_ID: app-1
+      SERVER_PORT: "8080"
+      MYSQL_URL: ${MYSQL_URL:-jdbc:mysql://mysql:3306/deferx_bench?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&useSSL=false&allowPublicKeyRetrieval=true}
+      MYSQL_USERNAME: ${MYSQL_USERNAME:-deferx_demo}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deferx_demo}
+      POSTGRES_URL: ${POSTGRES_URL:-jdbc:postgresql://postgres:5432/deferx_bench}
+      POSTGRES_USERNAME: ${POSTGRES_USERNAME:-deferx_demo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deferx_demo}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      DEFERX_REDIS_PREFIX: ${DEFERX_REDIS_PREFIX:-deferx:bench:lab}
+      DEFERX_WORKER_CONCURRENCY: ${DEFERX_WORKER_CONCURRENCY:-4}
+      DEFERX_CLEANUP_ENABLED: ${DEFERX_CLEANUP_ENABLED:-false}
+      HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-20}
+    ports:
+      - "${APP1_PORT:-8081}:8080"
+    restart: unless-stopped
+
+  app-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["mysql", "postgres"]
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-mysql,db-only}
+      BENCH_INSTANCE_ID: app-2
+      SERVER_PORT: "8080"
+      MYSQL_URL: ${MYSQL_URL:-jdbc:mysql://mysql:3306/deferx_bench?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&useSSL=false&allowPublicKeyRetrieval=true}
+      MYSQL_USERNAME: ${MYSQL_USERNAME:-deferx_demo}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deferx_demo}
+      POSTGRES_URL: ${POSTGRES_URL:-jdbc:postgresql://postgres:5432/deferx_bench}
+      POSTGRES_USERNAME: ${POSTGRES_USERNAME:-deferx_demo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deferx_demo}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      DEFERX_REDIS_PREFIX: ${DEFERX_REDIS_PREFIX:-deferx:bench:lab}
+      DEFERX_WORKER_CONCURRENCY: ${DEFERX_WORKER_CONCURRENCY:-4}
+      DEFERX_CLEANUP_ENABLED: ${DEFERX_CLEANUP_ENABLED:-false}
+      HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-20}
+    ports:
+      - "${APP2_PORT:-8082}:8080"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.53.1
+    profiles: ["observability"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    profiles: ["observability"]
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-deferx_demo}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  mysql-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:
