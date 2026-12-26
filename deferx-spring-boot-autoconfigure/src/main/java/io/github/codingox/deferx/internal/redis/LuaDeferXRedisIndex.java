@@ -15,6 +15,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Redis 6.2 兼容 Lua 实现：命令保持 5.0 写法（{@code ZRANGEBYSCORE}，不用 {@code ZRANGE ... BYSCORE}）。
@@ -26,6 +27,8 @@ public final class LuaDeferXRedisIndex implements DeferXRedisIndex, AutoCloseabl
 
     private static final long DISCOVERY_BUDGET_MS = 150;
     private static final long MUTATION_BUDGET_MS = 500;
+    static final int MUTATION_WORKERS = 4;
+    static final int MUTATION_QUEUE_CAPACITY = 256;
 
     // 仅将 ZSET 键放入 KEYS；Pub/Sub 频道名放入 ARGV，避免 Cluster/分片代理误报 CROSSSLOT
     private static final String ENQUEUE_LUA = """
@@ -70,13 +73,25 @@ public final class LuaDeferXRedisIndex implements DeferXRedisIndex, AutoCloseabl
     private final DefaultRedisScript<Long> enqueueScript;
     private final DefaultRedisScript<List> popScript;
     private final DefaultRedisScript<Long> removeScript;
-    private final ThreadPoolExecutor discovery = newLane("deferx-redis-discovery", 1);
-    private final ThreadPoolExecutor mutation = newLane("deferx-redis-mutation", 16);
+    private final ThreadPoolExecutor discovery = newLane("deferx-redis-discovery", 1, 1);
+    private final ThreadPoolExecutor mutation;
 
     public LuaDeferXRedisIndex(RedisConnectionFactory factory, String prefix) {
+        this(factory, prefix, MUTATION_WORKERS, MUTATION_QUEUE_CAPACITY);
+    }
+
+    LuaDeferXRedisIndex(
+            RedisConnectionFactory factory, String prefix, int mutationWorkers, int mutationQueueCapacity) {
         if (prefix == null || prefix.isBlank()) {
             throw new IllegalStateException("deferx.redis.enabled=true 时必须配置有效的 deferx.redis.prefix");
         }
+        if (mutationWorkers < 1) {
+            throw new IllegalArgumentException("mutationWorkers 必须大于等于 1，当前: " + mutationWorkers);
+        }
+        if (mutationQueueCapacity < 1) {
+            throw new IllegalArgumentException("mutationQueueCapacity 必须大于等于 1，当前: " + mutationQueueCapacity);
+        }
+        this.mutation = newLane("deferx-redis-mutation", mutationWorkers, mutationQueueCapacity);
         this.queueKey = prefix + ":queue";
         this.wakeChannel = prefix + ":wake";
         StringRedisTemplate redisTemplate = new StringRedisTemplate();
@@ -139,13 +154,26 @@ public final class LuaDeferXRedisIndex implements DeferXRedisIndex, AutoCloseabl
         return head == null || head.isEmpty() ? null : head.iterator().next().getScore().longValue();
     }
 
-    private static ThreadPoolExecutor newLane(String name, int queueCapacity) {
-        return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(queueCapacity), task -> {
-                    Thread thread = new Thread(task, name);
+    private static ThreadPoolExecutor newLane(String name, int workers, int queueCapacity) {
+        AtomicInteger seq = new AtomicInteger();
+        long keepAliveSeconds = workers > 1 ? 60L : 0L;
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                workers,
+                workers,
+                keepAliveSeconds,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(queueCapacity),
+                task -> {
+                    String threadName = workers > 1 ? name + "-" + seq.incrementAndGet() : name;
+                    Thread thread = new Thread(task, threadName);
                     thread.setDaemon(true);
                     return thread;
                 });
+        if (workers > 1) {
+            // 多通道场景下允许空闲线程超时回收，兼顾高并发吞吐与低流量资源占用
+            executor.allowCoreThreadTimeOut(true);
+        }
+        return executor;
     }
 
     private static <T> T execute(ThreadPoolExecutor lane, long budgetMs, Callable<T> command) {

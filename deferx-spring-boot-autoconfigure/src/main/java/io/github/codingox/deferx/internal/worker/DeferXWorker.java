@@ -46,9 +46,13 @@ import java.sql.SQLException;
 import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
@@ -536,14 +540,26 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
         int claimedCount = 0;
         boolean hadClaimError = false;
+        boolean dbScanCandidate = discovered.source() == DiscoverySource.DB
+                || discovered.source() == DiscoverySource.DB_FALLBACK;
+        boolean canShuffleOnContention = dbScanCandidate && due.size() > 2;
+        List<UUID> candidates = canShuffleOnContention ? new ArrayList<>(due) : due;
+        boolean shuffledOnContention = false;
         try {
-            for (UUID taskId : due) {
+            for (int i = 0; i < candidates.size(); i++) {
+                UUID taskId = candidates.get(i);
                 if (!running || execPool != generation) {
                     break;
                 }
                 TxResult<ClaimedTask> claimResult = claim(
                         taskId, discovered.source(), discovered.discoveredAtNanos());
                 if (claimResult.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL) {
+                    // 纯 DB 多副本头部撞锁时，仅对尚未尝试的剩余候选一次性打散以降低连续冲突率；
+                    // 无冲突场景与单副本严格保持原 FIFO 顺序。
+                    if (canShuffleOnContention && !shuffledOnContention) {
+                        shuffleRemainingAfterIndex(candidates, i, ThreadLocalRandom.current());
+                        shuffledOnContention = true;
+                    }
                     releaseUnusedSlots(1);
                     remaining--;
                     continue;
@@ -595,6 +611,16 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     ? scanInterval
                     : Duration.ofMillis(Math.min(Math.max(1L, scanInterval.toMillis()), MAX_EMPTY_CLAIM_BACKOFF_MS));
             awaitIdle(backoff);
+        }
+    }
+
+    /**
+     * 对索引 {@code currentIndex} 之后的候选切片原地随机打散（切片长度至少为 2 时才执行）。
+     */
+    static void shuffleRemainingAfterIndex(List<UUID> candidates, int currentIndex, Random random) {
+        int from = currentIndex + 1;
+        if (from < candidates.size() - 1) {
+            Collections.shuffle(candidates.subList(from, candidates.size()), random);
         }
     }
 

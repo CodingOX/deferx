@@ -1814,6 +1814,29 @@ class DeferXWorkerUnitTest {
         return buf.array();
     }
 
+    @Test
+    void shouldShuffleOnlyRemainingCandidatesDeterministicallyOnContention() {
+        List<UUID> original = new java.util.ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            original.add(new UUID(0L, i));
+        }
+        List<UUID> expectedTail = new java.util.ArrayList<>(original.subList(1, original.size()));
+        java.util.Collections.shuffle(expectedTail, new java.util.Random(42L));
+
+        List<UUID> actual = new java.util.ArrayList<>(original);
+        DeferXWorker.shuffleRemainingAfterIndex(actual, 0, new java.util.Random(42L));
+
+        assertThat(actual.get(0)).isEqualTo(original.get(0));
+        assertThat(actual.subList(1, actual.size())).containsExactlyElementsOf(expectedTail);
+        assertThat(actual.subList(1, actual.size()))
+                .as("固定种子下应真正打散剩余候选且不丢失或重复任何 ID")
+                .isNotEqualTo(original.subList(1, original.size()));
+
+        List<UUID> shortList = new java.util.ArrayList<>(List.of(original.get(0), original.get(1)));
+        DeferXWorker.shuffleRemainingAfterIndex(shortList, 0, new java.util.Random(42L));
+        assertThat(shortList).containsExactly(original.get(0), original.get(1));
+    }
+
     private static Object defaultReturn(Class<?> type) {
         if (!type.isPrimitive()) {
             return null;

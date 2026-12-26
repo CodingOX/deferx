@@ -35,10 +35,10 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
 
     private static final Log log = LogFactory.getLog(DeferXCleanup.class);
 
-    /** 与 Worker 候选上限对齐：单批最多取 32 条再删除复核。 */
-    public static final int INTERNAL_BATCH_LIMIT = 32;
-    /** 单轮跨三个终态合计最多扫描 256 条候选，避免并发零行删除突破工作量上限。 */
-    public static final int INTERNAL_ROUND_LIMIT = 256;
+    /** 内部单批删除上限：基于 #26 双库实测从 32 提升至 100，仍保持短事务按主键删行。 */
+    public static final int INTERNAL_BATCH_LIMIT = 100;
+    /** 单轮跨三个终态合计最多扫描 5,000 条候选（默认 1h 间隔下理论上限约 12 万行/天/副本）。 */
+    public static final int INTERNAL_ROUND_LIMIT = 5_000;
 
     private static final Duration MIN_DURATION = Duration.ofMillis(1);
     private static final long MAX_SAFE_INTERVAL_SECONDS = Long.MAX_VALUE / 2000L;
@@ -57,6 +57,8 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
     private final Duration cancelledRetention;
     private final Optional<Duration> failedRetention;
     private final DeferXTaskRepository taskRepository;
+    private final int batchLimit;
+    private final int roundLimit;
     private final Object lifecycleLock = new Object();
     private final Object monitor = new Object();
     private final AtomicLong generationSeq = new AtomicLong();
@@ -73,6 +75,21 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
     }
 
     public DeferXCleanup(DeferXProperties properties, DeferXTaskRepository taskRepository) {
+        this(properties, taskRepository, INTERNAL_BATCH_LIMIT, INTERNAL_ROUND_LIMIT);
+    }
+
+    /**
+     * 供内部测试覆写批/轮预算上限，不增加公开配置项。
+     */
+    public DeferXCleanup(
+            DeferXProperties properties, DeferXTaskRepository taskRepository, int batchLimit, int roundLimit) {
+        if (batchLimit < 1) {
+            throw new IllegalArgumentException("batchLimit 必须大于等于 1，当前: " + batchLimit);
+        }
+        if (roundLimit < batchLimit) {
+            throw new IllegalArgumentException(
+                    "roundLimit 必须大于等于 batchLimit，当前: roundLimit=" + roundLimit + ", batchLimit=" + batchLimit);
+        }
         DeferXProperties.Cleanup cleanup = properties.getCleanup();
         this.enabled = cleanup.isEnabled();
         this.interval = requireAtLeastOneMillis(cleanup.getInterval(), "deferx.cleanup.interval");
@@ -82,6 +99,8 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
                 cleanup.getCancelledRetention(), "deferx.cleanup.cancelled-retention");
         this.failedRetention = parseFailedRetention(cleanup.getFailedRetention());
         this.taskRepository = taskRepository;
+        this.batchLimit = batchLimit;
+        this.roundLimit = roundLimit;
     }
 
     private static Duration requireAtLeastOneMillis(Duration value, String name) {
@@ -269,7 +288,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
         List<Integer> limits = new ArrayList<>();
         List<Short> queried = new ArrayList<>();
         boolean[] done = new boolean[plans.size()];
-        int remainingBudget = INTERNAL_ROUND_LIMIT;
+        int remainingBudget = roundLimit;
         int deleted = 0;
 
         while (remainingBudget > 0) {
@@ -284,7 +303,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
                 }
                 anyActive = true;
                 StatusPlan plan = plans.get(i);
-                int want = Math.min(INTERNAL_BATCH_LIMIT, remainingBudget);
+                int want = Math.min(batchLimit, remainingBudget);
                 try {
                     Instant dbNow = taskRepository.queryDbNow();
                     Optional<Instant> cutoffOpt = computeSafeCutoff(dbNow, plan.retention());

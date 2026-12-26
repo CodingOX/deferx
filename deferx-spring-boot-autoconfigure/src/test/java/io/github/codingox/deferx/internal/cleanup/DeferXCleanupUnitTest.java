@@ -88,7 +88,7 @@ class DeferXCleanupUnitTest {
                     return randomIds(limit);
                 }
                 int already = deletedByStatus.get(status).get();
-                int remain = Math.max(0, 32 - already);
+                int remain = Math.max(0, DeferXCleanup.INTERNAL_BATCH_LIMIT - already);
                 return remain == 0 ? List.of() : randomIds(Math.min(limit, remain));
             }
 
@@ -266,6 +266,22 @@ class DeferXCleanupUnitTest {
         assertThat(DeferXCleanup.parseFailedRetention("PT10S")).contains(Duration.ofSeconds(10));
         assertThat(DeferXCleanup.parseFailedRetention("never")).isEmpty();
         assertThat(DeferXCleanup.parseFailedRetention(" NEVER ")).isEmpty();
+    }
+
+    @Test
+    void shouldUseRaisedInternalDefaultsAndValidateCustomBudgets() {
+        assertThat(DeferXCleanup.INTERNAL_BATCH_LIMIT).isEqualTo(100);
+        assertThat(DeferXCleanup.INTERNAL_ROUND_LIMIT).isEqualTo(5_000);
+
+        StubCleanupDatabase db = new StubCleanupDatabase(FIXED_DB_NOW);
+        DeferXTaskRepository repo = new DeferXTaskRepository(new DeferXJdbcResources(
+                "stubDataSource", db.dataSource(), db.dataSource(), "stubTxManager", null,
+                DeferXDatabaseDialect.POSTGRESQL));
+        DeferXProperties props = defaultProperties();
+        assertThatThrownBy(() -> new DeferXCleanup(props, repo, 0, 10))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeferXCleanup(props, repo, 20, 10))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static DeferXProperties defaultProperties() {

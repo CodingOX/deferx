@@ -123,7 +123,9 @@ class PostgresIssue10RedisIsolationContainerTest {
                     assertThat(app.scheduler().reschedule(created, later)).isEqualTo(RescheduleResult.RESCHEDULED);
                     assertThat(app.redisScore(created.toString())).isEqualTo(1234d);
                 });
-                assertThat(app.redisScore(created.toString())).isEqualTo((double) later.toEpochMilli());
+                // 外层事务内改期在 Spring 6 连接释放后走有界异步对账，有限轮询验证最终一致收敛
+                Double convergedScore = awaitRedisScore(app, created.toString(), (double) later.toEpochMilli(), 3_000L);
+                assertThat(convergedScore).isEqualTo((double) later.toEpochMilli());
                 app.transactions().executeWithoutResult(tx -> {
                     assertThat(app.scheduler().cancel(created)).isEqualTo(CancelResult.CANCELLED);
                     assertThat(app.redisScore(created.toString())).isEqualTo((double) later.toEpochMilli());
@@ -134,6 +136,17 @@ class PostgresIssue10RedisIsolationContainerTest {
                 assertThat(app.redisScore(created.toString())).isNull();
             }
         }
+    }
+
+    private static Double awaitRedisScore(
+            Issue8ContainerHarness app, String member, double expected, long timeoutMs) throws InterruptedException {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        Double last = app.redisScore(member);
+        while ((last == null || Double.compare(last, expected) != 0) && System.nanoTime() < deadline) {
+            Thread.sleep(20L);
+            last = app.redisScore(member);
+        }
+        return last;
     }
 
     @Test

@@ -47,7 +47,7 @@ class LuaDeferXRedisIndexMutationTest {
         CountDownLatch startQueuedCalls = new CountDownLatch(1);
         List<AtomicReference<Thread>> queuedThreads = new ArrayList<>();
         List<CompletableFuture<Throwable>> results = new ArrayList<>();
-        try (var index = new LuaDeferXRedisIndex(factory, "test:mutation:bounded")) {
+        try (var index = new LuaDeferXRedisIndex(factory, "test:mutation:bounded", 1, 16)) {
             // Prepare all queued callers before starting the fixed 500 ms mutation budget.
             for (int i = 0; i < 16; i++) {
                 AtomicReference<Thread> thread = new AtomicReference<>();
@@ -114,6 +114,53 @@ class LuaDeferXRedisIndexMutationTest {
         } finally {
             startQueuedCalls.countDown();
             releaseConnection.countDown();
+            callers.shutdownNow();
+            assertThat(callers.awaitTermination(3, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void defaultMutationLaneHandles64ConcurrentCallsWithoutRejection() throws Exception {
+        RedisConnectionFactory factory = mock(RedisConnectionFactory.class);
+        RedisConnection connection = mock(RedisConnection.class);
+        when(connection.scriptingCommands()).thenReturn(connection);
+        when(factory.getConnection()).thenReturn(connection);
+
+        int callerCount = 64;
+        ExecutorService callers = Executors.newFixedThreadPool(callerCount);
+        CountDownLatch ready = new CountDownLatch(callerCount);
+        CountDownLatch go = new CountDownLatch(1);
+        List<CompletableFuture<Void>> futures = new ArrayList<>(callerCount);
+        try (var index = new LuaDeferXRedisIndex(factory, "test:mutation:concurrent")) {
+            assertThat(LuaDeferXRedisIndex.MUTATION_WORKERS).isEqualTo(4);
+            assertThat(LuaDeferXRedisIndex.MUTATION_QUEUE_CAPACITY).isEqualTo(256);
+            for (int i = 0; i < callerCount; i++) {
+                boolean enqueue = i % 2 == 0;
+                CompletableFuture<Void> future = new CompletableFuture<>();
+                futures.add(future);
+                callers.execute(() -> {
+                    ready.countDown();
+                    try {
+                        go.await();
+                        if (enqueue) {
+                            index.enqueue(UUID.randomUUID(), 123L);
+                        } else {
+                            index.remove(UUID.randomUUID());
+                        }
+                        future.complete(null);
+                    } catch (Throwable ex) {
+                        future.completeExceptionally(ex);
+                    }
+                });
+            }
+            assertThat(ready.await(3, TimeUnit.SECONDS)).isTrue();
+            go.countDown();
+            for (CompletableFuture<Void> future : futures) {
+                future.get(5, TimeUnit.SECONDS);
+            }
+        } finally {
+            go.countDown();
             callers.shutdownNow();
             assertThat(callers.awaitTermination(3, TimeUnit.SECONDS)).isTrue();
         }

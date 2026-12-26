@@ -265,17 +265,25 @@ class PostgresIssue12CleanupContainerTest {
     @Test
     void shouldCapBatchWithoutShrinkingTruncateTailAndAvoidStarvation() throws SQLException {
         Instant finishedAt = taskRepository.queryDbNow().minus(Duration.ofHours(2));
+        DeferXProperties smallProps = new DeferXProperties();
+        smallProps.getCleanup().setEnabled(true);
+        smallProps.getCleanup().setInterval(Duration.ofHours(1));
+        smallProps.getCleanup().setSuccessRetention(Duration.ofHours(1));
+        smallProps.getCleanup().setCancelledRetention(Duration.ofHours(1));
+        smallProps.getCleanup().setFailedRetention("never");
+        DeferXCleanup smallBudget = new DeferXCleanup(smallProps, taskRepository, 32, 256);
+
         try (Connection conn = openIndependent()) {
             for (int i = 0; i < 40; i++) {
                 CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
                         DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, finishedAt, 1);
             }
         }
-        assertThat(cleanup.runOnce()).isEqualTo(40);
+        assertThat(smallBudget.runOnce()).isEqualTo(40);
         // 剩余不足 32 条时仍请求 LIMIT 32，不先 COUNT
         List<Integer> successLimits = new ArrayList<>();
-        List<Short> statuses = cleanup.lastQueriedStatuses();
-        List<Integer> limits = cleanup.lastListLimits();
+        List<Short> statuses = smallBudget.lastQueriedStatuses();
+        List<Integer> limits = smallBudget.lastListLimits();
         for (int i = 0; i < statuses.size(); i++) {
             if (statuses.get(i) == DeferXTaskRepository.STATUS_SUCCESS) {
                 successLimits.add(limits.get(i));
@@ -283,7 +291,7 @@ class PostgresIssue12CleanupContainerTest {
         }
         assertThat(successLimits)
                 .as("40 条 SUCCESS 应分两批请求，且第二批仍请求 LIMIT 32 不缩水")
-                .containsExactly(DeferXCleanup.INTERNAL_BATCH_LIMIT, DeferXCleanup.INTERNAL_BATCH_LIMIT);
+                .containsExactly(32, 32);
         assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isZero();
 
         // 混合 40 SUCCESS + 230 CANCELLED：触发尾批预算截断（剩余 24 < 32）
@@ -297,11 +305,11 @@ class PostgresIssue12CleanupContainerTest {
                         DeferXTaskRepository.STATUS_CANCELLED, BASE_TIME, finishedAt, 0);
             }
         }
-        assertThat(cleanup.runOnce()).isEqualTo(DeferXCleanup.INTERNAL_ROUND_LIMIT);
-        assertThat(cleanup.lastListLimits()).contains(24);
+        assertThat(smallBudget.runOnce()).isEqualTo(256);
+        assertThat(smallBudget.lastListLimits()).contains(24);
         assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isZero();
         assertThat(countStatus(DeferXTaskRepository.STATUS_CANCELLED)).isEqualTo(14);
-        assertThat(cleanup.runOnce()).isEqualTo(14);
+        assertThat(smallBudget.runOnce()).isEqualTo(14);
 
         // 混合 300 SUCCESS + 64 CANCELLED：SUCCESS 积压不得饿死 CANCELLED
         try (Connection conn = openIndependent()) {
@@ -314,11 +322,23 @@ class PostgresIssue12CleanupContainerTest {
                         DeferXTaskRepository.STATUS_CANCELLED, BASE_TIME, finishedAt, 0);
             }
         }
-        assertThat(cleanup.runOnce()).isEqualTo(DeferXCleanup.INTERNAL_ROUND_LIMIT);
+        assertThat(smallBudget.runOnce()).isEqualTo(256);
         assertThat(countStatus(DeferXTaskRepository.STATUS_CANCELLED))
                 .as("SUCCESS 大量积压时单轮仍应推进 CANCELLED 清理")
                 .isZero();
         assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isEqualTo(108);
+
+        // 默认预算（批 100 / 轮 5,000）：单轮应可一次清空 350 条（突破旧 256 上限）
+        try (Connection conn = openIndependent()) {
+            for (int i = 0; i < 242; i++) {
+                CleanupFixtureWriter.insert(conn, DIALECT, UUID.randomUUID(),
+                        DeferXTaskRepository.STATUS_SUCCESS, BASE_TIME, finishedAt, 1);
+            }
+        }
+        assertThat(cleanup.runOnce())
+                .as("默认单轮预算应一次性清空全部 350 条过期 SUCCESS 行")
+                .isEqualTo(350);
+        assertThat(countStatus(DeferXTaskRepository.STATUS_SUCCESS)).isZero();
     }
 
     @Test

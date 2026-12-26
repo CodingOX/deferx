@@ -15,6 +15,7 @@ import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -22,9 +23,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 基于 JDBC 的 {@link DeferXScheduler} 实现。
@@ -37,9 +46,10 @@ import java.util.UUID;
  * @author CodingOX
  * @since 2026-12-23
  */
-public final class JdbcDeferXScheduler implements DeferXScheduler {
+public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBean {
 
     private static final Log log = LogFactory.getLog(JdbcDeferXScheduler.class);
+    static final int RECONCILE_QUEUE_CAPACITY = 256;
 
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
@@ -47,6 +57,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
     private final TransactionTemplate transactionTemplate;
     private final TransactionTemplate indexSyncTemplate;
     private final DeferXRedisIndex redisIndex;
+    private final Executor reconcileExecutor;
+    private final boolean ownsReconcileExecutor;
 
     public JdbcDeferXScheduler(
             DeferXJdbcResources resources,
@@ -69,17 +81,70 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
             DeferXEventCodec eventCodec,
             DeferXTaskRepository taskRepository,
             DeferXRedisIndex redisIndex) {
+        this(
+                resources,
+                eventRegistry,
+                eventCodec,
+                taskRepository,
+                redisIndex,
+                redisIndex != null ? createDefaultReconcileExecutor() : null,
+                redisIndex != null);
+    }
+
+    JdbcDeferXScheduler(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXEventCodec eventCodec,
+            DeferXTaskRepository taskRepository,
+            DeferXRedisIndex redisIndex,
+            Executor reconcileExecutor) {
+        this(resources, eventRegistry, eventCodec, taskRepository, redisIndex, reconcileExecutor, false);
+    }
+
+    private JdbcDeferXScheduler(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXEventCodec eventCodec,
+            DeferXTaskRepository taskRepository,
+            DeferXRedisIndex redisIndex,
+            Executor reconcileExecutor,
+            boolean ownsReconcileExecutor) {
         this.eventRegistry = eventRegistry;
         this.eventCodec = eventCodec;
         this.taskRepository = taskRepository;
         TransactionTemplate tt = new TransactionTemplate(resources.transactionManager());
         tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
         this.transactionTemplate = tt;
-        // 提交后同步必须新开事务重读当前行，避免迟到回调回放旧 ZADD/ZREM
+        // 改期/取消提交后（外层连接已归还或异步线程）新开事务重读当前行，避免乱序回调回放旧 ZADD/ZREM
         TransactionTemplate indexSync = new TransactionTemplate(resources.transactionManager());
         indexSync.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.indexSyncTemplate = indexSync;
         this.redisIndex = redisIndex;
+        this.reconcileExecutor = reconcileExecutor;
+        this.ownsReconcileExecutor = ownsReconcileExecutor;
+    }
+
+    private static ExecutorService createDefaultReconcileExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+                1,
+                1,
+                60L,
+                TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(RECONCILE_QUEUE_CAPACITY),
+                task -> {
+                    Thread thread = new Thread(task, "deferx-redis-reconcile");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
+
+    @Override
+    public void destroy() {
+        if (ownsReconcileExecutor && reconcileExecutor instanceof ExecutorService es) {
+            es.shutdownNow();
+        }
     }
 
     @Override
@@ -112,12 +177,16 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
 
     /**
      * 在当前或新建事务内落库任务，提交后再尽力同步可选 Redis 索引。
+     *
+     * <p>无外层事务时，待 {@code transactionTemplate.execute} 返回（JDBC 连接已归还）后直接同步入队，
+     * 零额外 DB 连接且返回即刻可见；有外层事务时登记至 {@code PendingIndexSync}。</p>
      */
     private ScheduleResult executeSchedule(
             PreparedSchedule prepared,
             Instant alignedScheduledAt,
             Instant preSampledDbNow) {
         UUID taskId = UuidCreator.getTimeOrderedEpoch();
+        boolean outerTx = TransactionSynchronizationManager.isActualTransactionActive();
         Boolean inserted = transactionTemplate.execute(status -> {
             Instant dbNow = preSampledDbNow != null ? preSampledDbNow : taskRepository.queryDbNow();
             boolean created = taskRepository.insertPendingTask(
@@ -131,37 +200,135 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
                     prepared.metadata().resolvedMaxAttempts(),
                     dbNow
             );
-            if (created) {
-                syncIndexAfterCommit(taskId);
+            if (created && outerTx) {
+                syncScheduledAfterCommit(taskId, alignedScheduledAt);
             }
             return created;
         });
         boolean created = Objects.requireNonNull(inserted, "insertPendingTask 事务回调返回空值");
+        if (created && !outerTx && redisIndex != null) {
+            enqueueSafely(taskId, alignedScheduledAt.toEpochMilli());
+        }
         return created ? new ScheduleResult.Created(taskId) : new ScheduleResult.AlreadyExists();
     }
 
     /**
-     * DB 提交后再按任务当前行同步 Redis：PENDING 写入最新 execute_at，否则移除。
-     * 不回放提交时捕获的旧分值，避免乱序 afterCommit 把已取消任务重新入队。
-     * 无法注册 afterCommit 时跳过 Redis，由 DB 兜底，避免提交前写索引。
+     * 登记新建任务的提交后 Redis 直接入队动作（同事务若后续发生改期/取消则合并升级为 DB 对账）。
+     *
+     * <p>延迟至 {@code afterCompletion(STATUS_COMMITTED)} 执行：此时 Spring 已执行
+     * {@code doCleanupAfterCompletion()} 归还外层 JDBC 连接，避免同池双连接自死锁；
+     * 新建任务直接写入 {@code alignedScheduledAt}，省去一次 {@code REQUIRES_NEW + FOR UPDATE} 往返。
+     * 若极端并发下跨线程出现「新建提交回调晚于取消回调」的乱序，Redis 中最多产生一次性幻影线索，
+     * Worker 领取时会按 DB 真相源 {@code status} 安全拒绝且不再重入。</p>
+     */
+    private void syncScheduledAfterCommit(UUID taskId, Instant alignedScheduledAt) {
+        if (redisIndex == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        getOrRegisterPendingSync().recordScheduled(taskId, alignedScheduledAt.toEpochMilli());
+    }
+
+    /**
+     * 登记改期/取消任务的提交后 Redis 对账动作：待外层事务彻底完成并归还连接后，
+     * 按任务当前 DB 行同步 Redis（PENDING 写入最新 execute_at，否则移除），避免乱序回放旧分值。
      */
     private void syncIndexAfterCommit(UUID taskId) {
-        if (redisIndex == null) {
+        if (redisIndex == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
             return;
         }
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            return;
+        getOrRegisterPendingSync().recordMutation(taskId);
+    }
+
+    private PendingIndexSync getOrRegisterPendingSync() {
+        Object existing = TransactionSynchronizationManager.getResource(this);
+        if (existing instanceof PendingIndexSync pending) {
+            return pending;
         }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                try {
-                    indexSyncTemplate.executeWithoutResult(status -> syncRedisIndexToCurrentRow(taskId));
-                } catch (RuntimeException ex) {
-                    log.warn("DeferX Redis 索引同步失败，DB 任务已提交: " + taskId, ex);
+        PendingIndexSync pending = new PendingIndexSync();
+        TransactionSynchronizationManager.bindResource(this, pending);
+        TransactionSynchronizationManager.registerSynchronization(pending);
+        return pending;
+    }
+
+    /**
+     * 事务级 Redis 索引同步合并器：将同事务内多个动作合并，并在 {@code afterCompletion}
+     * （外层连接已释放后）统一执行，彻底根治 HikariCP 同池自死锁。
+     */
+    private final class PendingIndexSync implements TransactionSynchronization {
+
+        private final Map<UUID, SyncAction> actions = new LinkedHashMap<>();
+
+        private void recordScheduled(UUID taskId, long executeAtEpochMillis) {
+            SyncAction current = actions.get(taskId);
+            if (current != null && current.reconcileFromDb()) {
+                return;
+            }
+            actions.put(taskId, SyncAction.directEnqueue(executeAtEpochMillis));
+        }
+
+        private void recordMutation(UUID taskId) {
+            actions.put(taskId, SyncAction.RECONCILE);
+        }
+
+        @Override
+        public void afterCompletion(int status) {
+            Map<UUID, SyncAction> snapshot;
+            try {
+                TransactionSynchronizationManager.unbindResourceIfPossible(JdbcDeferXScheduler.this);
+                if (status != TransactionSynchronization.STATUS_COMMITTED || actions.isEmpty()) {
+                    return;
+                }
+                snapshot = Map.copyOf(actions);
+            } finally {
+                actions.clear();
+            }
+            // Spring 6 在 triggerAfterCompletion 之后才执行 cleanupAfterCompletion 归还外层 JDBC 连接；
+            // 因此 DIRECT_ENQUEUE（0 DB 连接）可同步执行，RECONCILE_FROM_DB 必须交由异步对账线程执行，杜绝同池自死锁。
+            for (Map.Entry<UUID, SyncAction> entry : snapshot.entrySet()) {
+                UUID taskId = entry.getKey();
+                SyncAction action = entry.getValue();
+                if (action.reconcileFromDb()) {
+                    submitAsyncReconcile(taskId);
+                } else {
+                    enqueueSafely(taskId, action.executeAtEpochMillis());
                 }
             }
-        });
+        }
+    }
+
+    private void enqueueSafely(UUID taskId, long executeAtEpochMillis) {
+        try {
+            redisIndex.enqueue(taskId, executeAtEpochMillis);
+        } catch (RuntimeException ex) {
+            log.warn("DeferX Redis 索引同步失败，DB 任务已提交: " + taskId, ex);
+        }
+    }
+
+    private void reconcileRedisIndexSafely(UUID taskId) {
+        try {
+            indexSyncTemplate.executeWithoutResult(tx -> syncRedisIndexToCurrentRow(taskId));
+        } catch (RuntimeException ex) {
+            log.warn("DeferX Redis 索引同步失败，DB 任务已提交: " + taskId, ex);
+        }
+    }
+
+    private void submitAsyncReconcile(UUID taskId) {
+        if (reconcileExecutor == null) {
+            return;
+        }
+        try {
+            reconcileExecutor.execute(() -> reconcileRedisIndexSafely(taskId));
+        } catch (RejectedExecutionException ex) {
+            log.warn("DeferX Redis 对账队列已满，已交由 DB 兜底: " + taskId, ex);
+        }
+    }
+
+    private record SyncAction(boolean reconcileFromDb, long executeAtEpochMillis) {
+        private static final SyncAction RECONCILE = new SyncAction(true, 0L);
+
+        private static SyncAction directEnqueue(long executeAtEpochMillis) {
+            return new SyncAction(false, executeAtEpochMillis);
+        }
     }
 
     /**
@@ -211,64 +378,77 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
             throw new IllegalArgumentException("任务 ID 不能为空");
         }
         Instant aligned = DeferXTimeRules.validateAndCeilToMillis(scheduledAt);
-        return Objects.requireNonNull(
-                transactionTemplate.execute(status -> rescheduleLocated(taskId, aligned)),
+        boolean outerTx = TransactionSynchronizationManager.isActualTransactionActive();
+        MutationOutcome<RescheduleResult> outcome = Objects.requireNonNull(
+                transactionTemplate.execute(status -> rescheduleLocated(taskId, aligned, outerTx)),
                 "reschedule 事务回调返回空值"
         );
+        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
+            reconcileRedisIndexSafely(outcome.syncTaskId());
+        }
+        return outcome.result();
     }
 
     @Override
     public RescheduleResult reschedule(Class<?> eventType, Object key, Instant scheduledAt) {
         Instant aligned = DeferXTimeRules.validateAndCeilToMillis(scheduledAt);
         PreparedKeyLookup lookup = prepareKeyLookup(eventType, key);
-        return Objects.requireNonNull(
+        boolean outerTx = TransactionSynchronizationManager.isActualTransactionActive();
+        MutationOutcome<RescheduleResult> outcome = Objects.requireNonNull(
                 transactionTemplate.execute(status -> {
                     Optional<UUID> located = taskRepository.findActiveIdByActiveKey(
                             lookup.eventTypeName(), lookup.activeKey());
                     if (located.isEmpty()) {
-                        return RescheduleResult.NOT_FOUND;
+                        return MutationOutcome.noSync(RescheduleResult.NOT_FOUND);
                     }
                     // 一旦按键定位到具体 ID，后续只对该 ID 裁决，不改追同键新任务
-                    return rescheduleLocated(located.get(), aligned);
+                    return rescheduleLocated(located.get(), aligned, outerTx);
                 }),
                 "reschedule 事务回调返回空值"
         );
+        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
+            reconcileRedisIndexSafely(outcome.syncTaskId());
+        }
+        return outcome.result();
     }
 
     /**
      * 先锁定已定位任务，再按该行当前状态分类；不能把条件更新零行直接当成 NOT_FOUND。
      */
-    private RescheduleResult rescheduleLocated(UUID taskId, Instant alignedScheduledAt) {
+    private MutationOutcome<RescheduleResult> rescheduleLocated(
+            UUID taskId, Instant alignedScheduledAt, boolean outerTx) {
         Optional<DeferXTaskRepository.MutationRow> locked = taskRepository.lockMutationRowById(taskId);
         if (locked.isEmpty()) {
-            return RescheduleResult.NOT_FOUND;
+            return MutationOutcome.noSync(RescheduleResult.NOT_FOUND);
         }
         DeferXTaskRepository.MutationRow row = locked.get();
         if (row.status() == DeferXTaskRepository.STATUS_PROCESSING) {
-            return RescheduleResult.ALREADY_CLAIMED;
+            return MutationOutcome.noSync(RescheduleResult.ALREADY_CLAIMED);
         }
         if (row.status() != DeferXTaskRepository.STATUS_PENDING) {
-            return RescheduleResult.ALREADY_FINISHED;
+            return MutationOutcome.noSync(RescheduleResult.ALREADY_FINISHED);
         }
         if (alignedScheduledAt.equals(row.executeAt())) {
-            return RescheduleResult.RESCHEDULED;
+            return MutationOutcome.noSync(RescheduleResult.RESCHEDULED);
         }
         Instant dbNow = taskRepository.queryDbNow();
         boolean firstWait = row.attempts() == 0;
         boolean updated = taskRepository.reschedulePendingById(taskId, alignedScheduledAt, firstWait, dbNow);
         if (updated) {
-            syncIndexAfterCommit(taskId);
-            return RescheduleResult.RESCHEDULED;
+            if (outerTx) {
+                syncIndexAfterCommit(taskId);
+            }
+            return new MutationOutcome<>(RescheduleResult.RESCHEDULED, taskId);
         }
         Optional<DeferXTaskRepository.MutationRow> again = taskRepository.lockMutationRowById(taskId);
         if (again.isEmpty()) {
-            return RescheduleResult.NOT_FOUND;
+            return MutationOutcome.noSync(RescheduleResult.NOT_FOUND);
         }
         short current = again.get().status();
         if (current == DeferXTaskRepository.STATUS_PROCESSING) {
-            return RescheduleResult.ALREADY_CLAIMED;
+            return MutationOutcome.noSync(RescheduleResult.ALREADY_CLAIMED);
         }
-        return RescheduleResult.ALREADY_FINISHED;
+        return MutationOutcome.noSync(RescheduleResult.ALREADY_FINISHED);
     }
 
     @Override
@@ -276,59 +456,71 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
         if (taskId == null) {
             throw new IllegalArgumentException("任务 ID 不能为空");
         }
-        return Objects.requireNonNull(
-                transactionTemplate.execute(status -> cancelLocated(taskId)),
+        boolean outerTx = TransactionSynchronizationManager.isActualTransactionActive();
+        MutationOutcome<CancelResult> outcome = Objects.requireNonNull(
+                transactionTemplate.execute(status -> cancelLocated(taskId, outerTx)),
                 "cancel 事务回调返回空值"
         );
+        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
+            reconcileRedisIndexSafely(outcome.syncTaskId());
+        }
+        return outcome.result();
     }
 
     @Override
     public CancelResult cancel(Class<?> eventType, Object key) {
         PreparedKeyLookup lookup = prepareKeyLookup(eventType, key);
-        return Objects.requireNonNull(
+        boolean outerTx = TransactionSynchronizationManager.isActualTransactionActive();
+        MutationOutcome<CancelResult> outcome = Objects.requireNonNull(
                 transactionTemplate.execute(status -> {
                     Optional<UUID> located = taskRepository.findActiveIdByActiveKey(
                             lookup.eventTypeName(), lookup.activeKey());
                     if (located.isEmpty()) {
-                        return CancelResult.NOT_FOUND;
+                        return MutationOutcome.noSync(CancelResult.NOT_FOUND);
                     }
                     // 一旦按键定位到具体 ID，后续只对该 ID 裁决，不改追同键新任务
-                    return cancelLocated(located.get());
+                    return cancelLocated(located.get(), outerTx);
                 }),
                 "cancel 事务回调返回空值"
         );
+        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
+            reconcileRedisIndexSafely(outcome.syncTaskId());
+        }
+        return outcome.result();
     }
 
     /**
      * 先锁定已定位任务，再按该行当前状态分类；不能把条件更新零行直接当成 NOT_FOUND。
      */
-    private CancelResult cancelLocated(UUID taskId) {
+    private MutationOutcome<CancelResult> cancelLocated(UUID taskId, boolean outerTx) {
         Optional<DeferXTaskRepository.MutationRow> locked = taskRepository.lockMutationRowById(taskId);
         if (locked.isEmpty()) {
-            return CancelResult.NOT_FOUND;
+            return MutationOutcome.noSync(CancelResult.NOT_FOUND);
         }
         DeferXTaskRepository.MutationRow row = locked.get();
         if (row.status() == DeferXTaskRepository.STATUS_PROCESSING) {
-            return CancelResult.ALREADY_CLAIMED;
+            return MutationOutcome.noSync(CancelResult.ALREADY_CLAIMED);
         }
         if (row.status() != DeferXTaskRepository.STATUS_PENDING) {
-            return CancelResult.ALREADY_FINISHED;
+            return MutationOutcome.noSync(CancelResult.ALREADY_FINISHED);
         }
         Instant dbNow = taskRepository.queryDbNow();
         boolean cancelled = taskRepository.cancelPendingById(taskId, dbNow);
         if (cancelled) {
-            syncIndexAfterCommit(taskId);
-            return CancelResult.CANCELLED;
+            if (outerTx) {
+                syncIndexAfterCommit(taskId);
+            }
+            return new MutationOutcome<>(CancelResult.CANCELLED, taskId);
         }
         Optional<DeferXTaskRepository.MutationRow> again = taskRepository.lockMutationRowById(taskId);
         if (again.isEmpty()) {
-            return CancelResult.NOT_FOUND;
+            return MutationOutcome.noSync(CancelResult.NOT_FOUND);
         }
         short current = again.get().status();
         if (current == DeferXTaskRepository.STATUS_PROCESSING) {
-            return CancelResult.ALREADY_CLAIMED;
+            return MutationOutcome.noSync(CancelResult.ALREADY_CLAIMED);
         }
-        return CancelResult.ALREADY_FINISHED;
+        return MutationOutcome.noSync(CancelResult.ALREADY_FINISHED);
     }
 
     @Override
@@ -385,5 +577,11 @@ public final class JdbcDeferXScheduler implements DeferXScheduler {
     }
 
     private record PreparedKeyLookup(String eventTypeName, byte[] activeKey) {
+    }
+
+    private record MutationOutcome<R>(R result, UUID syncTaskId) {
+        private static <R> MutationOutcome<R> noSync(R result) {
+            return new MutationOutcome<>(result, null);
+        }
     }
 }
