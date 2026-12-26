@@ -1,0 +1,215 @@
+# Java / Kotlin 接入参考
+
+以下两种写法二选一。示例业务是预约超时释放；应用自己维护 `reservation(reservation_no, state, expires_at)`，其中 `reservation_no` 是主键且不跨预约复用。这不是新增的 DeferX 表或 DDL。应用使用同一自动装配的数据源和本地事务管理器，业务入口经 Spring Bean 代理调用，不能通过自调用绕过代理。安装对应版本 Starter 和 JDBC 依赖，先由迁移流程应用对应的 [MySQL](../../../docs/sql/deferx-mysql.sql) 或 [PostgreSQL](../../../docs/sql/deferx-postgresql.sql) 权威 DDL。
+
+**示例的时间前提**：业务截止时间采用无时区列（MySQL `DATETIME(3)` / PostgreSQL `timestamp(3) without time zone`），JDBC 绑定显式转换后的 UTC `LocalDateTime`。在数据源连接初始化时将所有会话设为 UTC（MySQL `SET time_zone = '+00:00'` / PostgreSQL `SET TIME ZONE 'UTC'`），使 `LOCALTIMESTAMP(3)` 与业务列同口径；仅设置 JVM 时区并不等价。若已有业务列或连接策略不同，先改成目标库正确的同时间基准比较再接入，不直接抄 SQL。
+
+## Java 17：事件、同事务调度、同步监听
+
+`ReservationTimeouts.java`：
+
+```java
+package example.reservation;
+
+import io.github.codingox.deferx.DeferXKey;
+import io.github.codingox.deferx.DeferXListener;
+import io.github.codingox.deferx.DeferXScheduler;
+import io.github.codingox.deferx.DeferXType;
+import io.github.codingox.deferx.ScheduleResult;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+
+@Service
+public class ReservationTimeouts {
+    @DeferXType("reservation.timeout.release")
+    public record ReleaseReservation(@DeferXKey String reservationNo) {}
+
+    private final JdbcTemplate jdbc;
+    private final DeferXScheduler scheduler;
+
+    public ReservationTimeouts(JdbcTemplate jdbc, DeferXScheduler scheduler) {
+        this.jdbc = jdbc;
+        this.scheduler = scheduler;
+    }
+
+    @Transactional
+    public ScheduleResult reserve(String reservationNo, Instant expiresAt) {
+        jdbc.update("INSERT INTO reservation (reservation_no, state, expires_at) VALUES (?, 'HELD', ?)",
+                reservationNo, LocalDateTime.ofInstant(expiresAt, ZoneOffset.UTC));
+        return scheduler.schedule(new ReleaseReservation(reservationNo), expiresAt);
+    }
+
+    @DeferXListener
+    @Transactional
+    public void release(ReleaseReservation event) {
+        jdbc.update("""
+                UPDATE reservation SET state = 'RELEASED'
+                WHERE reservation_no = ? AND state = 'HELD' AND expires_at <= LOCALTIMESTAMP(3)
+                """, event.reservationNo());
+    }
+}
+```
+
+## Kotlin/JVM 17：同一契约，不依赖 Starter 加载 KotlinModule
+
+`ReservationTimeouts.kt`（选择此实现时不要另注册同事件类型的 Java 监听）：
+
+```kotlin
+package example.reservation
+
+import com.fasterxml.jackson.annotation.JsonCreator
+import com.fasterxml.jackson.annotation.JsonProperty
+import io.github.codingox.deferx.DeferXKey
+import io.github.codingox.deferx.DeferXListener
+import io.github.codingox.deferx.DeferXScheduler
+import io.github.codingox.deferx.DeferXType
+import io.github.codingox.deferx.ScheduleResult
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+@DeferXType("reservation.timeout.release")
+data class ReleaseReservation @JsonCreator constructor(
+    @field:DeferXKey @param:JsonProperty("reservationNo") val reservationNo: String,
+)
+
+@Service
+open class ReservationTimeouts(private val jdbc: JdbcTemplate, private val scheduler: DeferXScheduler) {
+    @Transactional
+    open fun reserve(reservationNo: String, expiresAt: Instant): ScheduleResult {
+        jdbc.update("INSERT INTO reservation (reservation_no, state, expires_at) VALUES (?, 'HELD', ?)",
+            reservationNo, LocalDateTime.ofInstant(expiresAt, ZoneOffset.UTC))
+        return scheduler.schedule(ReleaseReservation(reservationNo), expiresAt)
+    }
+
+    @DeferXListener
+    @Transactional
+    open fun release(event: ReleaseReservation) {
+        jdbc.update("""
+            UPDATE reservation SET state = 'RELEASED'
+            WHERE reservation_no = ? AND state = 'HELD' AND expires_at <= LOCALTIMESTAMP(3)
+        """.trimIndent(), event.reservationNo)
+    }
+}
+```
+
+- Kotlin 的业务标识显式注解到 backing field，字段名与 `@param:JsonProperty` 名称一致；有嵌套事件对象时也显式标注各构造参数。事务类与方法用 `open`，或由应用验证 `kotlin-spring`/all-open 确实使其可代理。不要试图用应用侧 `ObjectMapper` 配置改变 Starter 私有 mapper。
+- `ScheduleResult.Created` 不代表外层事务已经提交；`ScheduleResult.AlreadyExists` 不返回任务 ID、不覆盖活跃任务，也不会令外层事务回滚。示例的业务 `INSERT` 自有主键约束；重复调用业务入口可能先遇到业务唯一冲突，这不是 DeferX 的 `AlreadyExists`。业务重复提交按应用自己的规则处理，不把任意 SQL 异常翻译为该结果。
+- `UPDATE` 的条件就是对 DB **最新**业务事实的原子复核；影响 0 行可能表示已释放或已确认，这时正常返回。若仍为 `HELD` 且未到期，正常返回不会自动获得下一次投递：须核对 DB 会话时区、时间精度和延期路径，并确认新的截止时间有后续触发。示例只做 DB 内部状态迁移；若扩展外部副作用，单任务重试可用 `DeferXContext.executionId()`，跨任务用业务操作标识及唯一约束、下游幂等机制或可靠业务台账。不要把 `claimToken` 或单次 `SELECT` 当成防重。
+- 若增加延期入口，应把更新业务截止时间与 `reschedule(..., Instant)` 放在同源事务内，显式决定非 `RESCHEDULED` 的返回如何处理（例如回滚这次延期并交由业务决策）。`ALREADY_CLAIMED` 时不能假定有新一轮投递；不要提交更晚截止时间却没有后续触发路径。即使改期成功，监听也从 DB 读取当前业务事实，不使用旧载荷或 `scheduledAt` 快照代替业务截止时间。
+
+## 可选：最终失败通知外移（Java / Kotlin 均可使用）
+
+下例为 JVM 配置，可放在 Java 源集中供 Java 或混编 Kotlin 工程使用。纯 Kotlin 工程可采用下方等价 Bean。应用实现 `FailureAlertSink` 并注入 Bean；在执行器线程内做有超时的外部调用，只传递必要的脱敏字段，不重新读取并外发原始业务载荷。队列尺寸为示例，不是容量建议。
+
+`FailureAlerts.java`：
+
+```java
+package example.reservation;
+
+import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
+import io.github.codingox.deferx.TerminalFailureCategory;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.LongAdder;
+
+@Configuration(proxyBeanMethods = false)
+public class FailureAlerts {
+    public interface FailureAlertSink {
+        void send(UUID taskId, TerminalFailureCategory category);
+    }
+
+    public static final class AlertDispatcher {
+        private final LongAdder dropped = new LongAdder();
+        private final ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(128), (task, executor) -> dropped.increment());
+
+        public void submit(Runnable task) { pool.execute(task); }
+        public void shutdown() { pool.shutdown(); }
+        public long droppedCount() { return dropped.sum(); }
+    }
+
+    @Bean(destroyMethod = "shutdown")
+    public AlertDispatcher reservationAlertDispatcher() {
+        return new AlertDispatcher();
+    }
+
+    @Bean
+    public DeferXTerminalFailureNotifier reservationFailureNotifier(AlertDispatcher dispatcher, FailureAlertSink sink) {
+        return event -> dispatcher.submit(() -> sink.send(event.taskId(), event.category()));
+    }
+}
+```
+
+`FailureAlerts.kt`（纯 Kotlin 替代）：
+
+```kotlin
+package example.reservation
+
+import io.github.codingox.deferx.DeferXTerminalFailureNotifier
+import io.github.codingox.deferx.TerminalFailureCategory
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.LongAdder
+
+@Configuration(proxyBeanMethods = false)
+class FailureAlerts {
+    fun interface FailureAlertSink {
+        fun send(taskId: UUID, category: TerminalFailureCategory)
+    }
+
+    class AlertDispatcher {
+        private val dropped = LongAdder()
+        private val pool = ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(128),
+            { _, _ -> dropped.increment() },
+        )
+
+        fun submit(task: Runnable) = pool.execute(task)
+        fun shutdown() = pool.shutdown()
+        fun droppedCount(): Long = dropped.sum()
+    }
+
+    @Bean(destroyMethod = "shutdown")
+    fun reservationAlertDispatcher() = AlertDispatcher()
+
+    @Bean
+    fun reservationFailureNotifier(
+        dispatcher: AlertDispatcher, sink: FailureAlertSink,
+    ): DeferXTerminalFailureNotifier = DeferXTerminalFailureNotifier { event ->
+        dispatcher.submit { sink.send(event.taskId(), event.category()) }
+    }
+}
+```
+
+回调在 Worker 收尾路径同步触发，外移后的通知仍是 at-most-once、尽力通知。禁止 `CallerRunsPolicy`、阻塞入队、等待 Future；示例拒绝处理仅做内存计数并丢弃。通知专用 Bean 不暴露 `Executor`，避免改变 Boot 默认的业务异步路由。应用需导出 `droppedCount()` 的低基数统计、监测异步发送失败，在保留期内以 DB `status=4` 和发送台账对账；不宣称必达，也不手改任务表补偿。
+
+## 最小配置与验证
+
+可以完全不配置 `deferx.*`，以纯 DB 默认值运行；如果希望明确表达不使用 Redis：
+
+```yaml
+deferx:
+  redis:
+    enabled: false
+```
+
+- JDBC 连接池属于应用配置（Spring Boot/HikariCP），不是 `deferx.*`。如需启用 Redis，应用自行加入依赖并提供唯一匹配的连接工厂、应用与环境隔离的前缀；DB 仍兜底。Micrometer 需类路径依赖及应用 `MeterRegistry` Bean。
+- 执行接入工程的编译与代理校验，在隔离的目标方言库中验证事务提交/回滚、活跃重复、幂等更新与改期。把 JVM 和数据库默认时区设为非 UTC，确认连接初始化后仍使用 UTC，并复验截止时间前不更新、到期后更新。上述片段不是完整应用；可运行工程及容器矩阵见 [Java 示例](../../../examples/order-timeout-demo/README.md) / [Kotlin 示例](../../../examples/kotlin-demo/README.md)。流量、连接池与清理预算用目标环境和真实监听器验证，见 [运维排障手册](../../../docs/guides/operations-guide.md)。

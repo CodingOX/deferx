@@ -145,6 +145,15 @@ public class DeferXNotifierConfig {
 
 完整可运行的示范工程见 [examples/order-timeout-demo/](examples/order-timeout-demo/)。
 
+## Agent Skill：生成接入脚手架与审查改动
+
+入口：[DeferX Integration Skill](skills/deferx-integration/SKILL.md)。在支持 Agent Skills 的工具中按宿主约定引入 `skills/deferx-integration/`，或在对话中直接引用入口文件。让 Agent 同时访问待接入工程及对应版本的 DeferX 仓库（包括 `docs/` 和 `examples/`），仅复制入口文件会丢失参考资料。不要把连接串、凭据或真实业务载荷传入对话。
+
+- **生成**：「用 `deferx-integration` 为 Kotlin / PostgreSQL 生成纯 DB 的接入脚手架，业务写入与任务创建共用事务。」也可指定 Java 或 MySQL。
+- **审查**：「用 `deferx-integration` 只读审查这次 DeferX 接入改动，逐项给出七条护栏的结论、证据和上线阻断项。」
+
+可运行的双语参考：[Java 订单超时示范](examples/order-timeout-demo/README.md) · [Kotlin 双库兼容示范](examples/kotlin-demo/README.md)。
+
 ## 配置概览（V1 固定 19 项）
 
 省略全部配置即可按默认值运行（纯 DB、启用 Worker 与自动清理）。完整语义与边界见 [V1 配置清单](docs/reviews/2026-12-23-v1-configuration.md)，编译期已生成 `META-INF/spring-configuration-metadata.json` 供 IDE 补全。
