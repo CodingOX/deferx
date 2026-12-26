@@ -2,8 +2,11 @@
 
 DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 Starter：以数据库为唯一任务真相源，在同一应用内完成任务创建与消费，支持多实例无中心调度；Redis 为可选的低延迟唤醒组件，不可用时自动退回 DB 兜底。
 
+- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)。当前版本 `0.1.0-SNAPSHOT` 尚未发布到公共 Maven 仓库，试用前请在仓库根目录用 JDK 17 执行 `mvn install`。
+- **进阶配置**：[启用 Redis 并验证降级](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [调整并发与连接池](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 项配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)
+- **[常见问题](docs/guides/faq.md)**：[为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
+
 > [!NOTE]
-> 当前版本为 `0.1.0-SNAPSHOT`，尚未发布至公共 Maven 仓库，试用前需在本地构建安装（`mvn install`）。
 > 核心能力已在 MySQL 5.7/8.0、PostgreSQL 15 与单机 Redis 6.2 完成验收，完整验证范围与 `NOT VERIFIED` 边界见 [V1 验收报告](docs/reviews/2026-12-25-issue16-v1-acceptance.md)。
 
 ## 核心特性
@@ -209,6 +212,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 ## 文档导航
 
 **使用与运维**
+- [常见问题](docs/guides/faq.md) — 启动失败、活跃去重、监听幂等、Redis 掉线、到期积压与最终失败补偿
 - [使用手册](docs/guides/usage-guide.md) — 5 分钟接入、事务与活跃去重、19 项配置速查、改期/取消、DB 最新状态幂等复核、最终失败通知外移与丢弃语义、C1 字段/键演进红线、公开签名
 - [运维排障手册](docs/guides/operations-guide.md) — 建表权限、容量/洪峰/Redis/HikariCP/cleanup 调优、Redis 灰度降级、`status=4` 人工复核与补偿、积压应急、启动快失败排查
 - [观测资产包](docs/guides/observability/README.md) — 可选 Micrometer 指标语义、Prometheus 告警规则、Grafana 面板、[MySQL](docs/guides/observability/mysql-readonly-queries.sql) / [PostgreSQL](docs/guides/observability/postgresql-readonly-queries.sql) 只读运维 SQL
@@ -228,4 +232,10 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 **验收与变更**
 - [V1 整体验收报告 (#16)](docs/reviews/2026-12-25-issue16-v1-acceptance.md) — 全轮次实测矩阵与 `NOT VERIFIED` 边界
 - [Redis 故障核验记录](docs/reviews/2026-12-24-redis-failure-verification.md) · [评审与核验记录目录](docs/reviews/)
-- [CHANGELOG.md](CHANGELOG.md) · [LICENSE](LICENSE)
+- [CHANGELOG.md](CHANGELOG.md)
+
+## 许可证
+
+DeferX 当前版本采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)，标识为 `LicenseRef-MITNC-1.1`，版权署名为 `Copyright (c) 2026 CodingOX`。这是源码可用（source-available）许可证，不是 OSI 认可的开源许可证。
+
+此前已按 [Apache-2.0](https://github.com/CodingOX/deferx/blob/ad8e0473b21693d1bce123322e4b2885e2dc8ab8/LICENSE) 公开的修订，仍可依据当时的许可条款使用。
