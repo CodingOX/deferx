@@ -17,16 +17,16 @@
     <!--
       发布准备元数据依据（详见 CHANGELOG「0.1.0-RC1」发布检查清单与证据目录）：
       - SCM：本仓库 git 远端 origin = git@github.com:CodingOX/deferx.git，公开页面为 https://github.com/CodingOX/deferx；
-      - License：仓库根 LICENSE 为 Apache License, Version 2.0；
+      - License：以仓库根 LICENSE 为准；
       - Developer：仓库全部提交的作者为 alistar <liuchunfu@outlook.com>，仓库归属 GitHub 账号 CodingOX。
       当前尚未创建 0.1.0-RC1 Tag（scm.tag=HEAD 表示当前检出版本，正式发布时再更新为发布 Tag）。
     -->
     <licenses>
         <license>
-            <name>Apache License, Version 2.0</name>
-            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <name>MIT + No Capture License (MITNC-1.1)</name>
+            <url>https://github.com/CodingOX/deferx/blob/main/LICENSE</url>
             <distribution>repo</distribution>
-            <comments>Repository root LICENSE (Apache License 2.0)</comments>
+            <comments>LicenseRef-MITNC-1.1; source-available, not OSI open source</comments>
         </license>
     </licenses>
     <developers>
@@ -69,6 +69,7 @@
         <!-- 发布附件：默认 verify/install/package 生命周期直接产出 -sources.jar 与 -javadoc.jar -->
         <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
         <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
+        <deferx.javadoc.output-directory>${project.build.directory}/reports</deferx.javadoc.output-directory>
 
         <!-- 默认排除 container 标签测试，仅执行 L1 快测 -->
         <surefire.groups/>
@@ -119,6 +120,19 @@
     </dependencyManagement>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <!-- 三个发布模块都是仓库根的直接子目录；主 JAR 与 sources 归档共用这份 LICENSE。 -->
+            <resource>
+                <directory>${project.basedir}/..</directory>
+                <targetPath>META-INF</targetPath>
+                <includes>
+                    <include>LICENSE</include>
+                </includes>
+            </resource>
+        </resources>
         <pluginManagement>
             <plugins>
                 <plugin>
@@ -152,7 +166,7 @@
                     <artifactId>maven-source-plugin</artifactId>
                     <version>${maven-source-plugin.version}</version>
                     <configuration>
-                        <!-- 无源码的聚合 Starter 也要产出并挂载 sources 附件（空 JAR + 标准 MANIFEST） -->
+                        <!-- 无源码的聚合 Starter 也要产出并挂载含 LICENSE 的 sources 附件。 -->
                         <forceCreation>true</forceCreation>
                     </configuration>
                     <executions>
@@ -167,9 +181,36 @@
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                    <executions>
+                        <!-- 由 JAR 模块的默认 resources 插件绑定启用；父 POM 不生成归档。 -->
+                        <execution>
+                            <id>copy-license-to-javadoc</id>
+                            <phase>prepare-package</phase>
+                            <goals>
+                                <goal>copy-resources</goal>
+                            </goals>
+                            <configuration>
+                                <outputDirectory>${deferx.javadoc.output-directory}/apidocs/META-INF</outputDirectory>
+                                <resources>
+                                    <resource>
+                                        <directory>${project.basedir}/..</directory>
+                                        <includes>
+                                            <include>LICENSE</include>
+                                        </includes>
+                                    </resource>
+                                </resources>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-javadoc-plugin</artifactId>
                     <version>${maven-javadoc-plugin.version}</version>
                     <configuration>
+                        <outputDirectory>${deferx.javadoc.output-directory}</outputDirectory>
                         <encoding>UTF-8</encoding>
                         <notimestamp>true</notimestamp>
                         <quiet>true</quiet>

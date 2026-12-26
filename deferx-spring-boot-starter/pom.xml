@@ -65,8 +65,7 @@
             </plugin>
             <!--
               发布准备：Starter 是零源码的依赖聚合模块。Maven Central 要求每个 JAR 制品同时具备 sources 与 javadoc 附件，
-              因此 sources 由 maven-source-plugin(forceCreation=true) 产出标准空 JAR，javadoc 则由本执行产出一个仅含
-              标准 MANIFEST 的空占位 JAR（不伪造文档，内容检查证据中明确记录为空）。
+              因此 sources 和 javadoc 均为带许可证的占位 JAR，不含 Java 源码或 API 文档。
             -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -81,7 +80,10 @@
                         </goals>
                         <configuration>
                             <classifier>javadoc</classifier>
-                            <classesDirectory>${project.build.directory}/empty-javadoc</classesDirectory>
+                            <classesDirectory>${deferx.javadoc.output-directory}/apidocs</classesDirectory>
+                            <includes>
+                                <include>META-INF/LICENSE</include>
+                            </includes>
                             <skipIfEmpty>false</skipIfEmpty>
                             <forceCreation>true</forceCreation>
                         </configuration>
