@@ -119,3 +119,24 @@ tests:
             exp_annotations:
               summary: "DeferX 出现租约到期耗尽的终态失败可观测增量"
               description: "10 分钟窗口内可观测到 category=LEASE_EXPIRED_EXHAUSTED 的已确认最终失败增量（示例阈值 > 0，非 SLO）。仅对已有时间序列的可计算增量生效：某 event_type 首次出现或重启后首样本即为 1 时可能漏报，首条真实失败以脱敏日志与 DB status=4 为准。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
+
+  # 9) NoData 可退出 firing：先在可见 0 基线上触发，随后序列消失（模拟进程停止/未抓取/桥接失效）→ 后续求值为空、告警退出 firing。
+  #    这只证明“无数据会退出 firing”，不代表故障恢复；生产需配 up/抓取/存活告警与 DB 对账。
+  - name: lease-expired no data after samples disappear exits firing (NoData is not recovery)
+    interval: 1m
+    input_series:
+      - series: 'deferx_task_terminal_failed_total{instance="synthetic-1",event_type="demo",category="LEASE_EXPIRED_EXHAUSTED",sub_reason="LEASE_EXPIRED"}'
+        values: '0 0 1 1 1 1 1 1 _ _ _ _ _ _ _ _ _ _ _ _ _'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              event_type: demo
+            exp_annotations:
+              summary: "DeferX 出现租约到期耗尽的终态失败可观测增量"
+              description: "10 分钟窗口内可观测到 category=LEASE_EXPIRED_EXHAUSTED 的已确认最终失败增量（示例阈值 > 0，非 SLO）。仅对已有时间序列的可计算增量生效：某 event_type 首次出现或重启后首样本即为 1 时可能漏报，首条真实失败以脱敏日志与 DB status=4 为准。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
+      - eval_time: 20m
+        alertname: DeferXLeaseExpiredExhausted
+        exp_alerts: []

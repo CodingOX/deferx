@@ -7,6 +7,9 @@
 #     精确计数与积压深度以 DB 只读 SQL 为准（mysql-readonly-queries.sql / postgresql-readonly-queries.sql）。
 #   * increase()/rate() 只对窗口内可计算的“可观测增量”生效：序列首次出现且首样本即为非零、抓取缺失或重启后首样本非零时可能漏报；
 #     已有 0 基线后首次真实递增才可能触发。首条真实失败请依赖带 taskId 的脱敏 ERROR 日志与 DB status=4 对账，不承诺“一次即告警”或必达。
+#   * NoData 可能退出 firing：序列因进程停止/重启/未抓取/桥接失效而消失后，规则求值无结果，已触发告警可能变为 inactive/resolved；这是“没数据”而非故障恢复。
+#     需另配 scrape/up/应用存活告警与 DB 对账；告警消失不代表服务恢复或失败已处置。
+#   * 聚合告警按 event_type/分类/窗口定位候选时，请使用 README 的“告警候选模板”（WHERE 含 event_type 与具体 UTC 起止时间），不要用全类型 Top 50 概览替代。
 #   * EXPLICIT_REFUSAL 是领取竞争的预期结果，不计入“基础设施写回失败”告警；是否告警由下方领取拒绝比例单独评估。
 #   * 部署前按自身业务压测与可接受风险调整阈值、for 窗口和路由；示例阈值不构成 SLO 承诺。
 

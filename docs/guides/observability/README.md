@@ -14,7 +14,7 @@
 | [mysql-readonly-queries.sql](mysql-readonly-queries.sql) | MySQL 5.7/8.0 只读运维 SQL（11 条 SELECT，`READ ONLY` 事务） | 已在隔离 MySQL 8.0.45 容器加载仓内权威 DDL 实跑 + `EXPLAIN` |
 | [postgresql-readonly-queries.sql](postgresql-readonly-queries.sql) | PostgreSQL 15 只读运维 SQL（11 条 SELECT，`READ ONLY` 事务） | 已在隔离 PostgreSQL 15.20 容器加载仓内权威 DDL 实跑 + `EXPLAIN` |
 | [prometheus-alert-rules.yml](prometheus-alert-rules.yml) | 8 条示例告警规则（阈值/窗口均为示例，非 SLO；只对可观测增量生效） | `promtool check rules` 通过（`8 rules found`） |
-| [prometheus-alert-rules.test.yml](prometheus-alert-rules.test.yml) | 8 个代表性 `promtool test rules` 用例（含首样本=1、缺失序列、重启后首样本=1 漏报与已有 0 基线正例） | `promtool test rules` 通过（`SUCCESS`） |
+| [prometheus-alert-rules.test.yml](prometheus-alert-rules.test.yml) | 9 个代表性 `promtool test rules` 用例（含首样本=1、缺失序列、重启后首样本=1 漏报、已有 0 基线正例与 NoData 退出 firing） | `promtool test rules` 通过（`SUCCESS`） |
 | [grafana-dashboard.json](grafana-dashboard.json) | Grafana 11 风格示例面板（schemaVersion 39，10 个 timeseries + 说明面板；`event_type` 的 All 显式 `allValue: ".*"`） | JSON 解析/结构检查通过；Grafana 11.3.0 隔离容器（`--network none`）API 导入并回读通过（12 panels、event_type All value `'.*'`）；**未**验证真实 Prometheus 抓取或面板渲染 |
 
 ## 1. 可选 Micrometer 指标桥接如何生效
@@ -34,7 +34,7 @@
 
 | Micrometer 指标名 | Prometheus 导出名（示例约定） | 类型 | 标签（全部取值来自低基数枚举/稳定事件名） | 记录时机与口径 |
 | --- | --- | --- | --- | --- |
-| `deferx.worker.discovery` | `deferx_worker_discovery_total{source}` | Counter | `source`：`DB`、`DB_FALLBACK`、`REDIS_HEAD_DUE`、`REDIS_WAKE_OR_RECHECK`、`UNKNOWN` | Worker 每轮选择候选发现来源；`DB_FALLBACK` 表示 Redis 不可用/异常回退或兜底；无精确归类时 `UNKNOWN` |
+| `deferx.worker.discovery` | `deferx_worker_discovery_total{source}` | Counter | `source`：`DB`、`DB_FALLBACK`、`REDIS_HEAD_DUE`、`REDIS_WAKE_OR_RECHECK`、`UNKNOWN` | Worker 每轮选择候选发现来源。`DB`：纯 DB 扫描；`DB_FALLBACK`：Redis 启用时 Redis 不可用/异常回退或周期 DB 兜底；`REDIS_WAKE_OR_RECHECK`：收到 Redis 唤醒消息、订阅恢复确认（`signalRedisSubscribed`）或槽位/复查唤醒后的重查；`REDIS_HEAD_DUE`：仅空闲等待被非空 ZSET 队头分数截断、等待到期且无外部唤醒时的队头到期重查（不要把订阅恢复归为它）；`UNKNOWN`：无精确归类 |
 | `deferx.worker.claim` | `deferx_worker_claim_total{event_type,source,outcome}` | Counter | `event_type`；`source` 同上；`outcome`：`COMMITTED`、`EXPLICIT_REFUSAL`、`CONNECTION_ACQUISITION_FAILED`、`DB_LOCK_OR_SQL_FAILED`、`COMMIT_UNKNOWN` | 领取阶段 DB 调用结果。`COMMITTED` 为成功领取；`EXPLICIT_REFUSAL` 为并发竞争下 DB 条件更新零行的预期拒绝；其余为基础设施/提交未知类失败 |
 | `deferx.worker.handoff` | `deferx_worker_handoff_total{event_type,outcome}` | Counter | `event_type`；`outcome`：`ENTERED`、`SKIPPED_SHUTDOWN`、`SKIPPED_ROUTE_MISSING`、`SKIPPED_DECODE_FAILED`、`SKIPPED_OWNERSHIP_LOST` | 领取提交后至监听入口的交接结果。`SKIPPED_ROUTE_MISSING` / `SKIPPED_DECODE_FAILED` 表示当前副本没有路由或载荷解码/业务标识校验失败，不调用业务方法（按剩余额度重试/耗尽后终态失败） |
 | `deferx.worker.listener` | `deferx_worker_listener_seconds_{count,sum,max}`（Timer） | Timer | `event_type`；`outcome`：`SUCCESS`、`EXCEPTION` | 仅在真正进入并退出监听方法后按单调时钟记录耗时；`EXCEPTION` 表示业务方法抛出异常（可能仍会重试，不等于最终失败）。阻塞或崩溃未退出的调用不会发射 |
@@ -55,9 +55,10 @@
 2. **内存、按副本、重启清零**：所有计数/耗时聚合都在进程内存中；多副本需用 `sum`/`avg` 等聚合，重启后计数从 0 重新开始。`rate()`/`increase()` 在**首样本即为非零、序列缺失或重启后首样本非零**时可能算不出增量而漏报；计数器重置也可能被 Prometheus 按 reset 处理，具体取决于样本间隔与窗口设定。告警窗口应结合 `for` 并使用可容忍重启的阈值，但不能把指标当作逐条必达账本。
 3. **at-most-once 观测**：DB 提交后若进程崩溃，日志、指标与通知回调都可能缺失对应记录；反之失权/竞争/重试不会计入 `terminal_failed`。精确最终失败集合与计数以 DB `status=4` 只读 SQL 为准（保留期内）；超出保留期或 `failed-retention=never` 的长期审计需接入方另行归档。
 4. **`scheduled_to_finished` 不是业务耗时**：只统计成功终态，从业务 `scheduled_at` 到 `finished_at`，包含首次等待、重试退避、调度与执行时间；不能代表监听执行耗时（用 `listener` Timer），也不能代表端到端业务动作耗时。
-5. **保护隐私与逐条定位入口**：不要新增 `taskId`/业务标识/异常原文/载荷作为指标标签或告警标签；聚合指标/告警故意只带 `event_type`/枚举值，不含 `taskId`。逐条定位入口是带 `taskId` 的脱敏最终失败 ERROR 日志行（`event=deferx.task.terminal_failed taskId=... eventType=... finishedAt=...`）与 `DeferXTerminalFailureNotifier` 事件（at-most-once，含 `taskId`）。仅收到聚合告警时，先用 DB 只读 SQL（Q8 最近失败明细 / Q10 按事件类型聚合）缩小候选范围，再与带 `taskId` 的日志或通知事件核对；若不能唯一匹配到一条 `status=4` 记录，**不得据此执行补偿**，先只读扩大核查。`last_error` 为脱敏摘要；载荷/业务标识/备注只能通过业务库和授权只读渠道核对。
+5. **保护隐私与逐条定位入口**：不要新增 `taskId`/业务标识/异常原文/载荷作为指标标签或告警标签；聚合指标/告警故意只带 `event_type`/枚举值，不含 `taskId`。逐条定位入口是带 `taskId` 的脱敏最终失败 ERROR 日志行（`event=deferx.task.terminal_failed taskId=... eventType=... finishedAt=...`）与 `DeferXTerminalFailureNotifier` 事件（at-most-once，含 `taskId`）。仅收到聚合告警时，**不要用 Q8/Q10 原样输出再按告警筛选**（Q8 最近 24h 全类型 Top 50 会被较新的其他类型挤掉目标；Q10 仅 Top 20 聚合概览），应使用下方[告警候选模板](#告警候选模板mysql--postgresql)按告警 `event_type` 与具体 UTC `[from, to)` 窗口先过滤，再与带 `taskId` 的日志或通知事件核对；若返回空、满 `LIMIT`、多行或不能唯一匹配到一条 `status=4` 记录，**不得据此执行补偿**，先只读、有界地扩大核查。`last_error` 为脱敏摘要；载荷/业务标识/备注只能通过业务库和授权只读渠道核对。
 6. **没有的指标**：到期积压深度、当前处理中数、租约过期存量、HikariCP、JVM、通知发送成功/丢弃数均不在 Starter 输出范围内（压测靶场里的 `bench_terminal_failure_notified_total` 是 `examples/bench-lab-demo` 自己的计数，不是 Starter 契约指标）。积压用只读 SQL；连接池/通知投递结果由接入方观测。
 7. **首条真实失败不能依赖指标“必达”**：`increase()`/`rate()` 需要窗口内有可比较的前序样本。某 `event_type` 的最终失败序列首次出现时首样本就是 1（或重启/抓取缺失后的首个样本即为 1），可能没有任何可计算增量，告警不会触发；已有可见的 0 基线后首次真实递增到 1 才可能按预期触发。因此本目录不承诺“一次即告警/单次即报必达”；**首条真实失败靠带 `taskId` 的脱敏 ERROR 日志与 DB `status=4` 对账发现**，指标仅作已有时间序列上的可观测增量告警。
+8. **NoData 可能让已触发告警退出 firing，不是故障恢复**：告警进入 firing 后，若序列因进程停止、重启、抓取丢失或指标桥接失效而消失，Prometheus 规则可能因求值无结果而从 firing 变为 inactive/resolved（`promtool` 用例 9 已复现：样本消失后同一规则退出 firing）。这只证明“没有数据”，不代表故障恢复、失败已处置或积压已清；需另配 scrape/up、应用存活/健康与 DB `status=4`/积压对账，数据恢复后重新评估。反过来，未处于 firing 也可能只是无数据，不能用“告警消失”当作恢复确认。
 
 ## 4. 示例告警规则（8 条）与验证
 
@@ -78,6 +79,7 @@
 
 - 所有表达式基于 `rate(...[5m])` 或 `increase(...[5m/10m])`。**缺失序列不会触发告警**（不是告警解除），无数据也不代表没有失败；对关键 `event_type` 如需“从未有事件”检测，请结合业务量指标或 DB SQL 另行设计。
 - **只对可观测增量生效，不承诺“一次即告警”**：`DeferXLeaseExpiredExhausted`、`DeferXHandoffDecodeOrRouteSkipped` 的阈值是 `> 0`，但 `increase()`/`rate()` 在序列首样本即为 1、序列缺失或重启/抓取缺失后首样本即为 1 时可能没有可计算增量而不触发；已有可见 0 基线后首次真实递增到 1 才可能触发。`prometheus-alert-rules.test.yml` 用例 5–8 分别覆盖：首样本=1 不触发、缺失序列不触发、重启间隙后首样本=1 不触发、已有 0 基线后首次递增到 1 触发（promtool 实际求值通过）。**首条真实失败以带 `taskId` 的脱敏 ERROR 日志（`event=deferx.task.terminal_failed`）与 DB `status=4` 为准**；不要以“聚合告警未触发”推断没有最终失败。
+- **NoData / 序列消失会退出 firing，不是故障恢复**：用例 9 先在可见 0 基线上触发 `DeferXLeaseExpiredExhausted`，随后样本消失，在同一规则上验证后续求值变为无告警（退出 firing）。这是缺少可求值数据，不代表故障恢复或失败已处理；必须另配 `up`/抓取/应用存活告警与 DB 对账（`promtool` 已实跑通过，见下）。
 - `EXPLICIT_REFUSAL` 是预期竞争结果，未纳入 `DeferXWritebackNonCommitted`；测试文件第 4 个用例专门断言它不会触发该告警。
 - 建议 `severity`、路由、接收人、分组/静默由接入方在 Alertmanager/观测平台配置；是否对 `LEASE_EXPIRED_EXHAUSTED` / `NON_RETRYABLE` 提高路由等级由业务决定，但指标的上述首样本/重启/缺失限制同样适用，不能把规则当成逐条可靠的“单次即报”通道。
 
@@ -89,8 +91,9 @@ docker run --rm --network none --entrypoint /bin/promtool \
   -v "$PWD/docs/guides/observability:/work:ro" -w /work \
   prom/prometheus:v2.55.1 check rules prometheus-alert-rules.yml
 
-# 规则单测：SUCCESS（8 个用例：阈值触发、监听异常比例、领取拒绝比例、EXPLICIT_REFUSAL 不触发非提交写回告警；
-# 以及租约耗尽告警的首样本=1 不触发/缺失不触发/重启间隙后首样本=1 不触发/已有 0 基线首次递增触发）
+# 规则单测：SUCCESS（9 个用例：阈值触发、监听异常比例、领取拒绝比例、EXPLICIT_REFUSAL 不触发非提交写回告警；
+# 租约耗尽告警的首样本=1 不触发/缺失不触发/重启间隙后首样本=1 不触发/已有 0 基线首次递增触发；
+# 以及 NoData 退出 firing（不是故障恢复）——用例 9）
 docker run --rm --network none --entrypoint /bin/promtool \
   -v "$PWD/docs/guides/observability:/work:ro" -w /work \
   prom/prometheus:v2.55.1 test rules prometheus-alert-rules.test.yml
@@ -122,16 +125,77 @@ docker run --rm --network none --entrypoint /bin/promtool \
 | Q5 | 已过租约的 `PROCESSING` 行数与**最久**过期秒数（`oldest_expired_for_sec` 取 `MIN(lease_until)`，与 Q6 第一行一致；无过期行时为 `0`） | `idx_deferx_task_lease (status, lease_until, id)` |
 | Q6 | 已过期租约明细 Top 20 | `idx_deferx_task_lease`（按 `lease_until, id` 排序） |
 | Q7 | 当前处理中任务 Top 20 | `idx_deferx_task_lease` |
-| Q8 | 最近 24h 最终失败明细 Top 50 | `idx_deferx_task_finished (status, finished_at, id)`（倒序扫描） |
+| Q8 | 最近 24h 全类型最终失败明细概览 Top 50（**不是聚合告警的候选集来源**：较新的其他类型超过 50 条会把目标类型挤出，见下方模板） | `idx_deferx_task_finished (status, finished_at, id)`（倒序扫描） |
 | Q9 | 最近 24h 三种终态数量 | `idx_deferx_task_finished` 范围 |
-| Q10 | 最近 24h 最终失败按事件类型 Top 20 | `idx_deferx_task_finished` 范围 |
-| Q11 | 各终态最老 `finished_at`（判断清理滞后） | `idx_deferx_task_finished`（分组最小值/松散索引） |
+| Q10 | 最近 24h 最终失败按事件类型 Top 20 聚合概览（只作计数佐证；不替代逐行候选） | `idx_deferx_task_finished` 范围 |
+| Q11 | 各终态最老 `finished_at` 原始值（仅欠账线索，不是直接故障判定；`never` 状态排除、正常间隔 `I + T_round` 容差见下） | `idx_deferx_task_finished`（分组最小值/松散索引） |
 
 **时间与字段方言**
 
 - MySQL：`DATETIME(3)` 存 UTC 墙钟，统一用 `UTC_TIMESTAMP(3)` 比较（不受会话 `time_zone` 影响；已在非 UTC 会话 `+08:00` 下实跑验证）；`event_type` 是 `VARBINARY`，展示时 `CONVERT(event_type USING utf8mb4)`；`task_id_hex` 为 `LOWER(HEX(id))`（MySQL 8 也可 `BIN_TO_UUID(id)` 显示带连字符 UUID；模板保持 5.7 兼容）。
 - PostgreSQL：`TIMESTAMPTZ(3)` 用可索引的 `statement_timestamp()` 比较——它只在**同一条语句内**一致，不是事务级固定值（不要与事务级 `now()`/`transaction_timestamp()` 混同，多语句事务中每条语句开始时间不同）；**不用** volatile 的 `clock_timestamp()`。`event_type` 是 `BYTEA`，展示时 `convert_from(event_type, 'UTF8')`；`task_id` 直接输出 UUID。`oldest_due_at_utc` 用 `MIN(execute_at) AT TIME ZONE 'UTC'` 输出 UTC 墙钟时间且不带 `+00`/`+08` 后缀（已在会话 `Asia/Shanghai` 下实跑验证不随会话变化）。
 - **索引命名差异提示**：历史报告 `#27` §1.1 注释把积压查询依赖索引写作 `idx_deferx_task_due`；当前权威 DDL 实际为 `idx_deferx_task_execute (status, execute_at, id)`，且 PostgreSQL 侧 `idx_deferx_task_execute`、`idx_deferx_task_lease`、`idx_deferx_task_finished` 均为普通复合 B-tree 索引，**不是 partial index**。以 DDL 为准。
+
+**Q8 / Q10 / Q11 使用边界**
+
+- **Q8/Q10 不能直接充当聚合告警的候选集**：Q8 是最近 24h 全类型 Top 50 概览，若较新的其他 `event_type` 失败超过 50 条，目标类型较早的失败会被挤出；先取 Q8 行再在客户端按告警 `event_type` 过滤会漏掉目标。Q10 只是各类型 Top 20 的聚合概览，也不提供逐行候选。仅收到聚合告警时请使用下方模板（`WHERE` 先按 `event_type` 与具体 UTC `[from, to)` 窗口过滤，再排序/限制）。
+- **Q11 不是直接故障判定**：Q11 返回各终态最老 `finished_at` 原始值。某状态配置为永久保留（如 `failed-retention=never`）时该状态永不清理，其最老值持续变老属预期，**应排除该行**；有限保留期下，正常 `cleanup.interval=I` 与执行耗时 `T_round` 允许记录超过保留期后继续保留约 `I + T_round`（及轮次预算影响），应以**持续**早于“当前时间 − 保留期 − `I` − `T_round`（留观察余量）”或趋势持续上升作为欠账信号，而非瞬时超过保留期就判故障。缩短保留期不会提高清理吞吐，只会扩大待清理工作量，可能加重欠账（详见[运维排障手册](../operations-guide.md#24-cleanupinterval-调优区间与劝退场景)）。
+
+### 告警候选模板（MySQL / PostgreSQL）
+
+仅收到聚合告警（如 `DeferXTerminalFailureBurst` / `DeferXLeaseExpiredExhausted`）时，用下面两份可直接复制的模板按告警的 `event_type` 与具体时间窗口找 `status=4` 候选。要求：**先 `WHERE` 过滤 `event_type` 与具体起止时间 `[from, to)`，再 `ORDER BY finished_at DESC, id DESC LIMIT 50`**；模板均可只读执行（仅 SELECT，请使用只读账号或 `READ ONLY` 事务），只投影脱敏字段（内部 `task_id`、事件类型、尝试次数、终态时间、`LEFT(last_error, 200)` 前缀），**不返回 `payload`、`business_key`、`remark`、`claim_token`**。时间窗口必须有界且紧贴本次告警（告警评估窗口 + 抓取/告警延迟与允许迟到，建议不超过 24 小时；两端都写上界），不要改成开放范围或无限扩大 `LIMIT`。
+
+> **示例值**：下面模板以 `event_type = 'order.timeout.close'`、UTC 窗口 `[2026-12-26 10:00:00Z, 2026-12-26 10:15:00Z)` 为例，可原样复制执行；**用于真实告警时必须把事件名与两个起止时间替换为该次告警的实际值**。边界语义为 `finished_at >= from AND finished_at < to`（含起点、不含终点）。
+
+**MySQL（5.7.44 / 8.0；`DATETIME(3)` 按 UTC 墙钟存储）**
+
+```sql
+SELECT LOWER(HEX(id)) AS task_id_hex,
+       CONVERT(event_type USING utf8mb4) AS event_type,
+       attempts,
+       max_attempts,
+       finished_at,
+       LEFT(last_error, 200) AS last_error_prefix
+FROM deferx_task
+WHERE status = 4
+  AND event_type = CAST('order.timeout.close' AS BINARY)
+  AND finished_at >= '2026-12-26 10:00:00.000'
+  AND finished_at <  '2026-12-26 10:15:00.000'
+ORDER BY finished_at DESC, id DESC
+LIMIT 50;
+```
+
+- MySQL 时间参数按 **UTC 墙钟**填写（不能用本地时间或带偏移的字符串）；`DATETIME(3)` 与字符串字面量比较不做会话时区转换，已在 `+08:00` 会话验证。`event_type` 是 `VARBINARY`，用 `CAST('...' AS BINARY)` 做精确字节比较。
+- 若改用 JDBC 预编译绑定：`event_type = CAST(? AS BINARY)`，`finished_at >= CAST(? AS DATETIME(3)) AND finished_at < CAST(? AS DATETIME(3))`；两个时间参数须绑定 UTC 墙钟值（如 `LocalDateTime`/`"yyyy-MM-dd HH:mm:ss.SSS"` 字符串，按 UTC 填写，不要先按会话时区转换）。
+
+**PostgreSQL（15；`TIMESTAMPTZ(3)`）**
+
+```sql
+SELECT id AS task_id,
+       convert_from(event_type, 'UTF8') AS event_type,
+       attempts,
+       max_attempts,
+       finished_at AT TIME ZONE 'UTC' AS finished_at_utc,
+       LEFT(last_error, 200) AS last_error_prefix
+FROM deferx_task
+WHERE status = 4
+  AND event_type = convert_to('order.timeout.close', 'UTF8')
+  AND finished_at >= '2026-12-26 10:00:00+00'::timestamptz
+  AND finished_at <  '2026-12-26 10:15:00+00'::timestamptz
+ORDER BY finished_at DESC, id DESC
+LIMIT 50;
+```
+
+- PostgreSQL `event_type` 是 `BYTEA`，用 `convert_to('...', 'UTF8')` 做 UTF-8 字节精确比较；时间字面量显式带 `+00` 再 `::timestamptz` 表示绝对 UTC 瞬时，已在 `Asia/Shanghai` 会话验证不受会话 `TimeZone` 影响。投影中 `finished_at AT TIME ZONE 'UTC' AS finished_at_utc` 将终态时间显示为 UTC 墙钟且不带时区后缀（`timestamptz` 原始列若直接投影会按会话时区显示偏移，容易与 MySQL 的 UTC 墙钟混淆；过滤条件本身不随会话时区改变）。
+- 若改用绑定参数：`event_type = convert_to($1::text, 'UTF8')`（或绑定原始 UTF-8 字节用 `$1::bytea`）；若 `$2`/`$3` 是 UTC 墙钟 `timestamp without time zone`，必须显式写 `finished_at >= ($2::timestamp AT TIME ZONE 'UTC') AND finished_at < ($3::timestamp AT TIME ZONE 'UTC')`（或直接绑定带偏移的 `$2::timestamptz`/`$3::timestamptz`）；**不要**把无时区 `timestamp` 参数直接与 `timestamptz` 比较而依赖会话时区。
+
+**候选结果使用规则（禁止越界补偿）**
+
+- 返回 `0` 行：该 `event_type` 在窗口内无已确认 `status=4` 行；可能是窗口选错/告警迟到超窗，或记录已过保留期被清理；不得推断“没有失败”或补偿。可在只读、有界前提下小幅调整窗口复核。
+- 返回**恰好 1 行**且与同一窗口内带 `taskId` 的最终失败 ERROR 日志/通知事件对应同一记录：才可作为该条最终失败的候选，继续运维手册 §4 的业务事实复核。
+- 返回**多行**、日志缺失/与返回行不匹配、或只有聚合告警无逐条证据：**候选不唯一，不得补偿**；继续只读、有界地缩小/扩大核查（若日志/SPI 已给出 `taskId`，改用下方单条任务只读定位模板按 ID 精确查）。
+- 返回行数**达到 `LIMIT 50`**：结果可能被截断、不是完整候选集；必须缩窄时间窗口或按 `(finished_at, id)` 键集分页继续有界读取，不得直接视为唯一候选。
+- 不要为方便定位而给指标/告警新增 `taskId`、业务标识或异常原文等高基数敏感标签；`taskId` 只来自脱敏 ERROR 日志/SPI 事件，或从 DB 候选行只读取用。
 
 **隔离容器实跑记录（2026-12-26；含独立评审后的修订复验）**
 
@@ -145,7 +209,13 @@ docker run --rm --network none --entrypoint /bin/promtool \
 - **首轮索引选择观察（行/索引条件未因 Q5/Q3 修改而改变）**：临时容器内曾以 13 条多状态夹具 + 各 20,000 条合成行 `ANALYZE` 后观察 `EXPLAIN`：
   - MySQL（13 条夹具）：Q1/Q2 `range` on `idx_deferx_task_execute`，`Extra: Using where; Using index`；Q6 `range` on `idx_deferx_task_lease`；Q8 `range` on `idx_deferx_task_finished` + `Backward index scan`；Q9 `range` on `idx_deferx_task_finished` + `Using index`；Q11 `Using index for group-by`。批量后当到期行占比很高时，MySQL 优化器对 Q1/Q2 改选 `ref` on `idx_deferx_task_lease (status=0)` 再过滤 `execute_at`（仍是 status 前导索引，非全表；数据分布影响计划）。
   - PostgreSQL：批量后 Q6 `Index Scan using idx_deferx_task_lease`；Q8 `Index Scan Backward using idx_deferx_task_finished`；Q5 `Bitmap Index Scan on idx_deferx_task_lease`；Q9 `Bitmap Index Scan on idx_deferx_task_finished`（小夹具时曾走 seq scan，属成本模型选择）；Q1 在到期行占比高时自然计划为 Seq Scan，执行 `SET enable_seqscan=off` 验证可走 `Index Only Scan using idx_deferx_task_execute`；Q3 同法验证可走该索引的 Bitmap Index Scan。
-- 局限：仅实跑 MySQL 8.0.45 与 PostgreSQL 15.20，**未**在 MySQL 5.7.44（脚本按 5.7 兼容语法编写但未实测）、生产数据规模或只读副本上验证；未在真实生产库执行任何查询。小夹具的 `EXPLAIN` 只说明索引可用性与计划形态，不代表生产性能。
+- **告警候选模板复验（followup，脚本从 README 原文提取两个 SQL 模板，不改写即执行）**：隔离 `--network none` MySQL 8.0.45 / PostgreSQL 15.20，原样加载仓内 DDL，在非 UTC 会话（MySQL `+08:00`、PG `Asia/Shanghai`）下：
+  - 夹具：1 条较早目标失败 `order.timeout.close`（`finished_at=2026-12-26 10:00:00Z`，`status=4`、`attempts=5`）+ 55 条较新其他类型失败 `payment.remind`（`finished_at=10:20:01Z～10:20:55Z`），共 56 条 `status=4`；
+  - 未修改 SQL 资产中的 Q8（最近 24h 全类型 Top 50）两库均返回 50 行、全部为 `payment.remind`，**目标 `order.timeout.close` 行被挤出（absent）**；
+  - README 告警候选模板（`WHERE` 先限定 `status=4`、`event_type`、UTC `[10:00,10:15)` 半开窗口，再 `ORDER BY finished_at DESC, id DESC LIMIT 50`）两库均返回**恰好 1 行目标**：`task_id` 为目标 ID、`event_type=order.timeout.close`、`attempts=5`、`max_attempts=5`、MySQL `finished_at=2026-12-26 10:00:00.000`、PG `finished_at_utc=2026-12-26 10:00:00`（显式 UTC 无后缀）；未投影 `payload` 或 55 条其他类型行；
+  - **空/时间错不误中**：空表两库 0 行；错窗口 `[10:20,10:21)`（区间内正有 55 条其他类型行、但不含目标类型）0 行；错 `event_type='inventory.sync'` 于目标窗口 0 行；半开上界 `finished_at < '10:00:00'`（窗口 `[09:45,10:00)`，目标恰在 10:00）0 行；
+  - 证据：`/tmp/deferx-tickets-28-29.AZw6k1/28/remediation/followup/logs/candidate-summary.log`、`mysql-default-q8.out`、`pg-default-q8.out`、`mysql-readme-candidate-template.out`、`pg-readme-candidate-template.out`、`negative-variants.out`、提取的 SQL 模板文件与 `verify_alert_candidates.py`。SQL 资产仍为每库 11 条 SELECT（模板只增于 README，不改原 11 条验收查询）。
+- 局限：仅实跑 MySQL 8.0.45 与 PostgreSQL 15.20，**未**在 MySQL 5.7.44（脚本按 5.7 兼容语法编写但未实测）、生产数据规模或只读副本上验证；未在真实生产库执行任何查询。小夹具的 `EXPLAIN` 只说明索引可用性与计划形态，不代表生产性能；告警候选模板的夹具也只验证语法/过滤语义与防挤出，不代表生产查询延迟。
 
 **单条任务只读定位模板（不随脚本自动执行；`task_id` 为 UUID 文本绑定变量）**
 
@@ -174,11 +244,12 @@ LIMIT 1;
 | 项目 | 状态 | 证据 |
 | --- | --- | --- |
 | 指标名/标签/类型与源码一致 | `VERIFIED` | 对照 `MicrometerDeferXMetricsBridge`、`WorkerDiagnostics` 枚举与 `DeferXAutoConfiguration`；Prometheus 名与既有 `examples/bench-lab-demo` Grafana 面板查询逐项对照 |
-| Prometheus 规则语法与代表性求值 | `VERIFIED` | `promtool check rules`：`SUCCESS: 8 rules found`；`promtool test rules`：`SUCCESS`（8 用例：含阈值/比例告警正例、`EXPLICIT_REFUSAL` 不触发；以及租约耗尽首样本=1、缺失序列、重启间隙后首样本=1 不触发与已有 0 基线首次递增触发） |
+| Prometheus 规则语法与代表性求值 | `VERIFIED` | `promtool check rules`：`SUCCESS: 8 rules found`；`promtool test rules`：`SUCCESS`（9 用例：含阈值/比例告警正例、`EXPLICIT_REFUSAL` 不触发；租约耗尽首样本=1/缺失序列/重启间隙后首样本=1 不触发与已有 0 基线首次递增触发；以及用例 9 证明 NoData/序列消失后从 firing 退出，属于无数据而非故障恢复） |
 | Grafana JSON 可解析、结构完整、All 配置正确 | `VERIFIED` | `python3 -m json.tool` 通过；自检 10 个 timeseries 唯一 ID、全部 target expr 非空、变量引用完整；`event_type` `includeAll=true` 且 `allValue=".*"`；替换 `$event_type`→`.*` 后 10 条 PromQL 经 `promtool check rules` 通过；仅输入 `deferx_task_terminal_failed_total`（无领取指标序列）时终态速率面板表达式经 `promtool test rules` 求值出预期探针告警 |
 | Grafana 11.3.0 隔离容器 API 导入并回读 | `VERIFIED` | `run-grafana-import.sh`（`--network none`，Grafana 11.3.0）退出 0：`deferx-guide-overview` 12 个 panel 接受，回读 `event_type` 的 All value 为 `'.*'` |
-| MySQL 只读 SQL 在真实 DDL 上可执行、Q5/Q3 修订正确 | `VERIFIED`（MySQL 8.0.45 隔离容器） | 权威 DDL 原样加载；空表 Q5 `(0,0)`；30m/2m 过期夹具在 `+08:00` 非 UTC 会话 Q5 `(2,1800)`、Q6 首行为 30m 行；Q3 `oldest_due_at_utc` 保持 UTC；完整文件与主代理 `run-sql-check.sh` 退出 0；索引观察见上 |
-| PostgreSQL 只读 SQL 在真实 DDL 上可执行、Q5/Q3 修订正确 | `VERIFIED`（PostgreSQL 15.20 隔离容器） | 权威 DDL 原样加载；空表 Q5 `(0,0)`；30m/2m 过期夹具在 `Asia/Shanghai` 非 UTC 会话 Q5 `(2,1800)`、Q6 首行为 30m 行；Q3 输出 UTC 时间 `2026-12-26 10:00:00`（无时区后缀、未被 `+08` 偏移）；完整文件与主代理 `run-sql-check.sh` 退出 0；`statement_timestamp()` 可索引路径已核对 |
+| 告警候选模板（MySQL / PostgreSQL，README 原文提取）防挤出与负例 | `VERIFIED`（MySQL 8.0.45 / PostgreSQL 15.20 隔离容器） | 原样 DDL；夹具 1 条较早目标 `order.timeout.close` + 55 条较新 `payment.remind`；未改 Q8 两库丢失目标（Top 50 全为其他类型），模板两库各返回恰好 1 行目标且只投影脱敏字段；空表/错窗口（含 55 条其他类型）/错 event_type/上界等于目标时刻均 0 行；`+08:00`/`Asia/Shanghai` 会话验证 UTC 过滤与 PG `finished_at_utc` 无后缀输出 |
+| MySQL 只读 SQL 在真实 DDL 上可执行、Q5/Q3 修订正确 | `VERIFIED`（MySQL 8.0.45 隔离容器） | 权威 DDL 原样加载；SQL 资产保持 11 条 SELECT（本轮仅更新 Q11 解读注释）；空表 Q5 `(0,0)`；30m/2m 过期夹具在 `+08:00` 非 UTC 会话 Q5 `(2,1800)`、Q6 首行为 30m 行；Q3 `oldest_due_at_utc` 保持 UTC；完整文件与主代理 `run-sql-check.sh` 退出 0；索引观察见上 |
+| PostgreSQL 只读 SQL 在真实 DDL 上可执行、Q5/Q3 修订正确 | `VERIFIED`（PostgreSQL 15.20 隔离容器） | 权威 DDL 原样加载；SQL 资产保持 11 条 SELECT（仅 Q11 注释变更）；空表 Q5 `(0,0)`；30m/2m 过期夹具在 `Asia/Shanghai` 非 UTC 会话 Q5 `(2,1800)`、Q6 首行为 30m 行；Q3 输出 UTC 时间 `2026-12-26 10:00:00`（无时区后缀、未被 `+08` 偏移）；完整文件与主代理 `run-sql-check.sh` 退出 0；`statement_timestamp()` 可索引路径已核对 |
 | 真实 Prometheus 抓取应用指标、告警路由/通知送达 | `NOT VERIFIED` | 未启动 Spring Boot 应用或 Prometheus server 端到端抓取；规则仅 promtool 离线求值，dashboard PromQL 仅离线语法/终态单序列探针，无真实数据抓取 |
 | Grafana 面板在浏览器中的真实渲染效果 | `NOT VERIFIED` | 已做 Grafana 11.3.0 API 导入/回读与 PromQL 离线校验；未在浏览器打开面板核对像素渲染，也未连真实 Prometheus 数据源 |
 | MySQL 5.7.44 实跑 SQL、生产规模性能、只读副本行为 | `NOT VERIFIED` | 本轮 SQL 仅在 MySQL 8.0.45 / PG 15.20 隔离容器的小夹具与首轮 20k 合成行执行；未测 5.7.44 与生产规模 |

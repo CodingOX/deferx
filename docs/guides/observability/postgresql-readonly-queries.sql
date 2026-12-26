@@ -114,7 +114,10 @@ GROUP BY event_type
 ORDER BY failed_count DESC
 LIMIT 20;
 
--- Q11 各终态最老 finished_at（判断清理是否滞后；仅聚合，不返回行明细）
+-- Q11 各终态最老 finished_at 原始值（仅作清理欠账线索，不是直接故障判定；不返回行明细）
+-- 解读前必须：① 排除配置为 never 永久保留的状态（如 failed-retention=never 时 status=4 永不清理，其最老值变老属预期，不是欠账）；
+-- ② 给正常清理间隔 I 与每轮执行耗时 T_round 留余量：应以 oldest_finished_at 持续早于 now - retention - I - T_round（再留观察余量）或趋势持续变老判欠账，
+--    而不是瞬时超过 retention 即判故障。缩短保留期不会提高清理吞吐，只会扩大待清理工作量、可能加重欠账。
 SELECT status,
        MIN(finished_at) AS oldest_finished_at
 FROM deferx_task
