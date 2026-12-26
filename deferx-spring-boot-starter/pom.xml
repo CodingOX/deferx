@@ -14,6 +14,19 @@
     <name>DeferX Spring Boot Starter</name>
     <description>DeferX Spring Boot 3 依赖聚合 Starter（无源码，不强制引入 Redis 客户端或 Kotlin）</description>
 
+    <!--
+      发布准备元数据：Maven 会把父 POM 的 url/scm 自动拼接子模块 artifactId，得到并不存在的仓库路径
+      （如 .../deferx.git/deferx-core）。因此在每个可发布模块显式声明与仓库根一致的公开 URL 与 SCM，
+      确保安装/发布后的有效 POM 指向真实仓库；License 与 Developer 仍从父 POM 继承。
+    -->
+    <url>https://github.com/CodingOX/deferx</url>
+    <scm>
+        <url>https://github.com/CodingOX/deferx</url>
+        <connection>scm:git:https://github.com/CodingOX/deferx.git</connection>
+        <developerConnection>scm:git:git@github.com:CodingOX/deferx.git</developerConnection>
+        <tag>HEAD</tag>
+    </scm>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -34,4 +47,47 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <!-- 发布准备：显式声明后继承父 POM pluginManagement 中的 sources/javadoc 附件执行配置 -->
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-source-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-javadoc-plugin</artifactId>
+                <configuration>
+                    <!-- 聚合 Starter 没有源码，maven-javadoc-plugin 不生成归档；改由下方 maven-jar-plugin 挂载占位 javadoc 附件 -->
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+            <!--
+              发布准备：Starter 是零源码的依赖聚合模块。Maven Central 要求每个 JAR 制品同时具备 sources 与 javadoc 附件，
+              因此 sources 由 maven-source-plugin(forceCreation=true) 产出标准空 JAR，javadoc 则由本执行产出一个仅含
+              标准 MANIFEST 的空占位 JAR（不伪造文档，内容检查证据中明确记录为空）。
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.5.1</version>
+                <executions>
+                    <execution>
+                        <id>attach-empty-javadoc</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                        <configuration>
+                            <classifier>javadoc</classifier>
+                            <classesDirectory>${project.build.directory}/empty-javadoc</classesDirectory>
+                            <skipIfEmpty>false</skipIfEmpty>
+                            <forceCreation>true</forceCreation>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
 </project>
