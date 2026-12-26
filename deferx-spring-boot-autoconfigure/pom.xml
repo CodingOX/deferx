@@ -53,6 +53,12 @@
             <artifactId>micrometer-core</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- 配置元数据处理器：仅编译期生成 metadata，不传递至聚合 Starter -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <!-- 测试依赖：用于双库基础容器探针与双副本夹具 -->
         <dependency>

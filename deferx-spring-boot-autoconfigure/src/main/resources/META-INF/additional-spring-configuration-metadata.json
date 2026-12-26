@@ -1,0 +1,135 @@
+{
+  "properties": [
+    {
+      "name": "deferx.enabled",
+      "type": "java.lang.Boolean",
+      "description": "DeferX 全局开关。关闭后优先于全部子开关：保留可注入的 DeferXScheduler Bean，调用时明确抛出禁用异常，且不探测数据库或启动后台线程。",
+      "defaultValue": true
+    },
+    {
+      "name": "deferx.redis.enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否启用可选的 Redis 低延迟唤醒加速。默认关闭，仅使用数据库轮询调度；显式开启时复用应用既有 RedisConnectionFactory，配置错误启动失败，Redis 暂时离线时自动退回 DB 兜底。",
+      "defaultValue": false
+    },
+    {
+      "name": "deferx.redis.prefix",
+      "type": "java.lang.String",
+      "description": "Redis 队列与唤醒频道的完整隔离前缀（例如 deferx:prod:order-service）。显式配置优先；未配置时仅在应用名与环境标识均可可靠获取时自动生成，否则在启用 Redis 时启动快速失败。不使用公共兜底前缀。"
+    },
+    {
+      "name": "deferx.worker.enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否在本实例启用 Worker 调度、执行与过期租约恢复。关闭后本实例仍可创建、改期、取消及查询活跃任务，同库其他实例须承担消费。",
+      "defaultValue": true
+    },
+    {
+      "name": "deferx.worker.concurrency",
+      "type": "java.lang.Integer",
+      "description": "单个实例的 Worker 并发执行槽数量，必须大于等于 1（单位：个）。多实例部署时总并发为各实例之和，请核对数据库与下游连接池余量。",
+      "defaultValue": 4
+    },
+    {
+      "name": "deferx.worker.scan-interval",
+      "type": "java.time.Duration",
+      "description": "到期任务 DB 扫描间隔，必须为正时长（单位支持 ms/s/m/h/d）。未显式配置时按运行模式自动取值：纯 DB 或 Redis 离线默认 1s，Redis 正常默认 10s；显式配置后统一覆盖两种模式。"
+    },
+    {
+      "name": "deferx.worker.recovery-interval",
+      "type": "java.time.Duration",
+      "description": "过期租约恢复检查间隔，必须至少为 1ms（单位支持 ms/s/m/h/d）。独立于业务执行槽运行，恢复后仍按重试退避重新安排。",
+      "defaultValue": "5s"
+    },
+    {
+      "name": "deferx.worker.shutdown-timeout",
+      "type": "java.time.Duration",
+      "description": "优雅关停等待时长，必须为非负时长（单位支持 ms/s/m/h/d）。停机窗口内会停止新领取并为已开始的任务继续续租，请确保容器及 Spring 关闭超时大于此值。",
+      "defaultValue": "20s"
+    },
+    {
+      "name": "deferx.execution.lease-duration",
+      "type": "java.time.Duration",
+      "description": "单次任务领取的租约时长，必须至少为 1ms（单位支持 ms/s/m/h/d）。过短易因短暂停顿失权，过长会推迟实例崩溃后的租约恢复。",
+      "defaultValue": "30s"
+    },
+    {
+      "name": "deferx.execution.renew-interval",
+      "type": "java.time.Duration",
+      "description": "执行期独立租约续租间隔，必须至少为 1ms（单位支持 ms/s/m/h/d）。默认 10s 时首次续租距原到期约 20s，建议结合 DB 锁等待与连接池余量调整。",
+      "defaultValue": "10s"
+    },
+    {
+      "name": "deferx.execution.max-duration",
+      "type": "java.time.Duration",
+      "description": "单次领取允许续租的最长执行期限，不得小于 deferx.execution.lease-duration（单位支持 ms/s/m/h/d）。从本次领取开始计时，到期后停止续租但不强制中断业务线程。",
+      "defaultValue": "5m"
+    },
+    {
+      "name": "deferx.retry.max-attempts",
+      "type": "java.lang.Integer",
+      "description": "全局默认最大领取次数（单位：次，含首次领取；默认 5 表示至多 4 次重试）。可由 @DeferXListener 覆盖，在任务创建时固定。",
+      "defaultValue": 5
+    },
+    {
+      "name": "deferx.retry.initial-backoff",
+      "type": "java.time.Duration",
+      "description": "全局默认初始重试退避时长（单位支持 ms/s/m/h/d）。从失败或过期恢复裁决时间起算，可由 @DeferXListener 逐项覆盖，修改不影响已写入的下一次执行时间。",
+      "defaultValue": "10s"
+    },
+    {
+      "name": "deferx.retry.max-backoff",
+      "type": "java.time.Duration",
+      "description": "全局默认最大重试退避时长（单位支持 ms/s/m/h/d）。限制指数退避上限，默认 10s 起步、上限 1m 时前四次无抖动退避依次为 10s/20s/40s/60s。",
+      "defaultValue": "1m"
+    },
+    {
+      "name": "deferx.cleanup.enabled",
+      "type": "java.lang.Boolean",
+      "description": "是否在本实例启用终态历史自动分批清理。仅影响本实例清理任务，不绑定 Worker 开关；多实例共用数据库时应保持保留策略一致。",
+      "defaultValue": true
+    },
+    {
+      "name": "deferx.cleanup.interval",
+      "type": "java.time.Duration",
+      "description": "终态清理每轮结束后的等待间隔，必须至少为 1ms（单位支持 ms/s/m/h/d）。避免无待删记录时持续空扫，不是保留期或定点删除承诺。",
+      "defaultValue": "1h"
+    },
+    {
+      "name": "deferx.cleanup.success-retention",
+      "type": "java.time.Duration",
+      "description": "成功终态任务保留时长，必须至少为 1ms（单位支持 ms/s/m/h/d，1d 按连续 24 小时计）。按 finished_at 早于数据库当前时间减去保留期分批清理。",
+      "defaultValue": "30d"
+    },
+    {
+      "name": "deferx.cleanup.cancelled-retention",
+      "type": "java.time.Duration",
+      "description": "已取消终态任务保留时长，必须至少为 1ms（单位支持 ms/s/m/h/d，1d 按连续 24 小时计）。按 finished_at 单独计算并分批清理。",
+      "defaultValue": "30d"
+    },
+    {
+      "name": "deferx.cleanup.failed-retention",
+      "type": "java.lang.String",
+      "description": "最终失败终态任务保留策略，支持至少 1ms 的时长文本（单位支持 ms/s/m/h/d，1d 按连续 24 小时计，如 30d/90d）或 never（永久保留，清理器跳过失败终态）。",
+      "defaultValue": "30d"
+    }
+  ],
+  "hints": [
+    {
+      "name": "deferx.cleanup.failed-retention",
+      "values": [
+        {
+          "value": "never",
+          "description": "永久保留最终失败终态任务，自动清理器跳过 status=4 记录。"
+        },
+        {
+          "value": "30d",
+          "description": "默认策略：最终失败后保留 30 天（按连续 24 小时计）再分批清理。"
+        },
+        {
+          "value": "90d",
+          "description": "延长排查窗口：最终失败后保留 90 天（按连续 24 小时计）再分批清理。"
+        }
+      ]
+    }
+  ]
+}
