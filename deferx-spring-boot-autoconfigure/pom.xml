@@ -14,6 +14,19 @@
     <name>DeferX Spring Boot Autoconfigure</name>
     <description>DeferX Spring Boot 3 自动配置模块</description>
 
+    <!--
+      发布准备元数据：Maven 会把父 POM 的 url/scm 自动拼接子模块 artifactId，得到并不存在的仓库路径
+      （如 .../deferx.git/deferx-core）。因此在每个可发布模块显式声明与仓库根一致的公开 URL 与 SCM，
+      确保安装/发布后的有效 POM 指向真实仓库；License 与 Developer 仍从父 POM 继承。
+    -->
+    <url>https://github.com/CodingOX/deferx</url>
+    <scm>
+        <url>https://github.com/CodingOX/deferx</url>
+        <connection>scm:git:https://github.com/CodingOX/deferx.git</connection>
+        <developerConnection>scm:git:git@github.com:CodingOX/deferx.git</developerConnection>
+        <tag>HEAD</tag>
+    </scm>
+
     <dependencies>
         <dependency>
             <groupId>io.github.codingox</groupId>
@@ -108,4 +121,18 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <!-- 发布准备：显式声明后继承父 POM pluginManagement 中的 sources/javadoc 附件执行配置 -->
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-source-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-javadoc-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
 </project>
