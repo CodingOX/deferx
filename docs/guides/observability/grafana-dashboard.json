@@ -1,0 +1,669 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "DeferX 可选 Micrometer 指标示例面板（非 SLO）。配套 docs/guides/observability/README.md。",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "panels": [],
+      "title": "DeferX 运行观测（可选 Micrometer 桥接；面板与阈值示例，非 SLO）",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "候选发现来源速率。source 取值：DB / DB_FALLBACK / REDIS_HEAD_DUE / REDIS_WAKE_OR_RECHECK / UNKNOWN。启用 Redis 时 DB_FALLBACK 升高通常意味着 Redis 回退或同步失败。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (source) (rate(deferx_worker_discovery_total[1m]))",
+          "legendFormat": "{{source}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Discovery Rate (deferx_worker_discovery_total)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "领取阶段结果。outcome=COMMITTED 为成功领取；EXPLICIT_REFUSAL 为并发竞争下的预期拒绝；其余 outcome 属于连接/SQL/锁/提交未知类失败。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type, source, outcome) (rate(deferx_worker_claim_total{event_type=~\"$event_type\"}[1m]))",
+          "legendFormat": "{{event_type}} / {{source}} / {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Claim Outcomes Rate (deferx_worker_claim_total)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "EXPLICIT_REFUSAL 占全部领取尝试的百分比（示例面板）。纯 DB 多副本集中到期时竞争会推高该比例与 DB CPU；可评估 Redis 加速。分母或分子无序列时可能无数据，不代表 0。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (event_type) (rate(deferx_worker_claim_total{event_type=~\"$event_type\",outcome=\"EXPLICIT_REFUSAL\"}[5m])) / clamp_min(sum by (event_type) (rate(deferx_worker_claim_total{event_type=~\"$event_type\"}[5m])), 1e-9)) * 100",
+          "legendFormat": "{{event_type}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Claim Refusal Ratio (EXPLICIT_REFUSAL / all)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "领取提交后到监听入口的交接结果：ENTERED / SKIPPED_SHUTDOWN / SKIPPED_ROUTE_MISSING / SKIPPED_DECODE_FAILED / SKIPPED_OWNERSHIP_LOST。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type, outcome) (rate(deferx_worker_handoff_total{event_type=~\"$event_type\"}[1m]))",
+          "legendFormat": "{{event_type}} / {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Handoff Outcomes Rate (deferx_worker_handoff_total)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "监听方法实际调用耗时平均值（仅进入并退出的调用记录；outcome=SUCCESS/EXCEPTION）。默认 Prometheus 导出为 summary 风格（_sum/_count/_max），不使用 histogram_quantile。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type, outcome) (rate(deferx_worker_listener_seconds_sum{event_type=~\"$event_type\"}[1m])) / clamp_min(sum by (event_type, outcome) (rate(deferx_worker_listener_seconds_count{event_type=~\"$event_type\"}[1m])), 1e-9)",
+          "legendFormat": "{{event_type}} / {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Listener Average Duration (deferx_worker_listener_seconds)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "各副本自重启以来观测到的监听单次最大耗时；重启归零。与执行租约/最大执行期限对照，持续接近上限需排查长耗时与续租。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "max by (event_type, outcome) (deferx_worker_listener_seconds_max{event_type=~\"$event_type\"})",
+          "legendFormat": "{{event_type}} / {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Listener Max Duration per Replica (deferx_worker_listener_seconds_max)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "结果回写与恢复的阶段结果。关注非 COMMITTED 的 outcome（EXPLICIT_REFUSAL 为竞争预期结果，其余为基础设施/提交未知类）。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 25
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type, operation, outcome) (rate(deferx_worker_writeback_total{event_type=~\"$event_type\"}[1m]))",
+          "legendFormat": "{{event_type}} / {{operation}} / {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Writeback Outcomes Rate (deferx_worker_writeback_total)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "已确认提交 status=2（SUCCESS）终态的速率；仅在 COMPLETE_SUCCESS 确认 COMMITTED 后累计。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 25
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type) (rate(deferx_task_success_total{event_type=~\"$event_type\"}[1m]))",
+          "legendFormat": "{{event_type}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Task Success Rate (deferx_task_success_total)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "成功任务的 finished_at - scheduled_at 平均时延（含等待、重试退避与处理），不是监听耗时，也不是端到端业务耗时。仅成功且时延非空时记录；负值截断为 0。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 33
+      },
+      "id": 10,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type) (rate(deferx_task_scheduled_to_finished_seconds_sum{event_type=~\"$event_type\"}[5m])) / clamp_min(sum by (event_type) (rate(deferx_task_scheduled_to_finished_seconds_count{event_type=~\"$event_type\"}[5m])), 1e-9)",
+          "legendFormat": "{{event_type}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Scheduled-to-Finished Average (deferx_task_scheduled_to_finished_seconds)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "description": "已确认提交 status=4（FAILED）终态的速率，按 category（NON_RETRYABLE/ATTEMPTS_EXHAUSTED/LEASE_EXPIRED_EXHAUSTED）与 sub_reason（LISTENER/DECODE/ROUTE_MISSING/LEASE_EXPIRED）拆分。等待重试、失权被拒、连接/锁失败与 COMMIT_UNKNOWN 不计入。",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 33
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (event_type, category, sub_reason) (rate(deferx_task_terminal_failed_total{event_type=~\"$event_type\"}[5m]))",
+          "legendFormat": "{{event_type}} / {{category}} / {{sub_reason}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Terminal Failure Rate (deferx_task_terminal_failed_total)",
+      "type": "timeseries"
+    },
+    {
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 41
+      },
+      "id": 12,
+      "options": {
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "### 读图边界（与告警阈值均为示例，非 SLO）\n\n- **数据来源**：仅在应用引入 Micrometer、存在唯一（含 `@Primary`）`MeterRegistry` Bean 且由应用自身暴露 Prometheus 端点（如 `spring-boot-starter-actuator` + `micrometer-registry-prometheus`）时才有这些指标；Starter 不内置 registry 或抓取端点。无 Spring Boot 应用装配的 registry 时不会产生这些序列。\n- **无数据 ≠ 0 ≠ 无失败**：Counter/Timer 在首次事件发生时才懒创建对应标签序列；重启会清零并按副本分散。缺失 `deferx_task_terminal_failed_total` 序列不能推断没有最终失败；精确计数与积压以 DB 只读 SQL（同目录 `mysql-readonly-queries.sql` / `postgresql-readonly-queries.sql`）为准。\n- **Timer 默认无 histogram buckets**：仅可计算平均值与最大值（`_sum`/`_count`/`_max`），不要使用 `histogram_quantile`。`scheduled_to_finished` 仅记录成功且时延非空的终态，且负值截断为 0；它不是监听耗时。\n- **Starter 不自报 backlog、HikariCP 或业务指标**：总到期积压/租约过期积压请用只读 SQL；连接池指标需应用自身走 HikariCP Micrometer 集成。\n- **可操作口径**：最终失败 `deferx_task_terminal_failed_total` 是 at-most-once 观测结果，DB `status=4` 才是精确账本；`EXPLICIT_REFUSAL` 是并发竞争预期结果，不应等同于基础设施故障。",
+        "mode": "markdown"
+      },
+      "title": "说明：指标语义、无数据限制与 DB 账本",
+      "type": "text"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "deferx",
+    "guide"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Prometheus 数据源",
+        "multi": false,
+        "name": "DS_PROMETHEUS",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "type": "datasource"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "definition": "label_values(deferx_worker_claim_total, event_type)",
+        "hide": 0,
+        "includeAll": true,
+        "label": "event_type",
+        "multi": true,
+        "name": "event_type",
+        "options": [],
+        "query": {
+          "query": "label_values(deferx_worker_claim_total, event_type)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "DeferX Guide Overview (示例)",
+  "uid": "deferx-guide-overview",
+  "version": 1,
+  "weekStart": ""
+}

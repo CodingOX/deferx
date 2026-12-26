@@ -1,0 +1,126 @@
+# DeferX 示例告警规则（Prometheus v2.55.1 语法校验；阈值仅为示例，不是 SLO）
+#
+# 使用前提：
+#   * 应用启用 Micrometer 指标桥接（类路径有 micrometer-core 且有唯一 MeterRegistry Bean），
+#     并通过 /actuator/prometheus 由 Prometheus 抓取；Starter 不内置告警发送器。
+#   * 指标由各副本内存累计、重启清零；无数据（序列不存在）不等于 0，也不等于没有失败。
+#     精确计数与积压深度以 DB 只读 SQL 为准（mysql-readonly-queries.sql / postgresql-readonly-queries.sql）。
+#   * EXPLICIT_REFUSAL 是领取竞争的预期结果，不计入“基础设施写回失败”告警；是否告警由下方领取拒绝比例单独评估。
+#   * 部署前按自身业务压测与可接受风险调整阈值、for 窗口和路由；示例阈值不构成 SLO 承诺。
+
+groups:
+  - name: deferx-guide-examples
+    rules:
+      - alert: DeferXTerminalFailureBurst
+        expr: |
+          sum by (event_type, category, sub_reason) (
+            increase(deferx_task_terminal_failed_total[5m])
+          ) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX 最终失败在 5 分钟内超过示例阈值"
+          description: "某 event_type/category/sub_reason 在 5 分钟内新增超过 5 条已确认提交的最终失败（示例阈值，非 SLO）。请以 DB status=4 复核并按 runbook 判断业务补偿。"
+
+      - alert: DeferXLeaseExpiredExhausted
+        expr: |
+          sum by (event_type) (
+            increase(deferx_task_terminal_failed_total{category="LEASE_EXPIRED_EXHAUSTED"}[10m])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "DeferX 出现租约到期且尝试耗尽的最终失败"
+          description: "10 分钟内出现 category=LEASE_EXPIRED_EXHAUSTED 的最终失败（示例：一次即告警）。可能意味着实例崩溃、长时间停顿或监听超过执行期限；旧进程可能仍在执行副作用，请按 runbook 人工复核后再决定补偿。"
+
+      - alert: DeferXHandoffDecodeOrRouteSkipped
+        expr: |
+          sum by (event_type, outcome) (
+            increase(deferx_worker_handoff_total{outcome=~"SKIPPED_DECODE_FAILED|SKIPPED_ROUTE_MISSING"}[10m])
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX 出现解码失败或路由缺失导致的交接跳过"
+          description: "10 分钟内出现 SKIPPED_DECODE_FAILED 或 SKIPPED_ROUTE_MISSING（示例阈值 0）。通常提示发布期事件字段/业务标识契约不兼容或副本缺少监听路由，请先核对 C1 契约与滚动发布顺序。"
+
+      - alert: DeferXListenerExceptionRatio
+        expr: |
+          sum by (event_type) (
+            rate(deferx_worker_listener_seconds_count{outcome="EXCEPTION"}[5m])
+          )
+          /
+          clamp_min(
+            sum by (event_type) (
+              rate(deferx_worker_listener_seconds_count[5m])
+            ),
+            1e-9
+          ) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX 监听异常比例超过 20%（示例）"
+          description: "某 event_type 的监听方法异常退出占比在 5 分钟内持续超过 20%（示例阈值，非 SLO）。仅代表监听抛出异常，不等于最终失败；请结合业务日志与 deferx_task.last_error 排查。"
+
+      - alert: DeferXWritebackNonCommitted
+        expr: |
+          sum by (event_type, operation, outcome) (
+            rate(deferx_worker_writeback_total{outcome=~"DB_LOCK_OR_SQL_FAILED|CONNECTION_ACQUISITION_FAILED|COMMIT_UNKNOWN"}[5m])
+          ) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX 结果回写出现非提交结果"
+          description: "某 event_type/operation 的写回以 DB_LOCK_OR_SQL_FAILED、CONNECTION_ACQUISITION_FAILED 或 COMMIT_UNKNOWN 结束的速率持续超过 0.05 次/秒（示例阈值）。COMMIT_UNKNOWN 不触发立即重投，请检查数据库、连接池与锁等待；不要把非提交结果算作最终失败。"
+
+      - alert: DeferXClaimRefusalRatio
+        expr: |
+          sum by (event_type) (
+            rate(deferx_worker_claim_total{outcome="EXPLICIT_REFUSAL"}[5m])
+          )
+          /
+          clamp_min(
+            sum by (event_type) (
+              rate(deferx_worker_claim_total[5m])
+            ),
+            1e-9
+          ) > 0.3
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX 领取冲突比例超过 30%（示例）"
+          description: "某 event_type 的 EXPLICIT_REFUSAL 占全部领取尝试比例持续超过 30%（示例阈值）。纯 DB 多副本集中到期时竞争会推高该比例与 DB CPU；可评估启用 Redis 加速、降低并发争抢或检查集中到期分布。"
+
+      - alert: DeferXRedisFallbackRateElevated
+        expr: |
+          sum by (source) (
+            rate(deferx_worker_discovery_total{source="DB_FALLBACK"}[5m])
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX Redis 回退到 DB 的发现速率升高"
+          description: "来源为 DB_FALLBACK 的发现速率持续超过 1 次/秒（示例阈值）。可能是 Redis 不可用/暂停或索引同步失败；任务仍由 DB 兜底不丢失，但请检查 Redis 连接、前缀与同步失败日志。"
+
+      - alert: DeferXListenerAverageDurationHigh
+        expr: |
+          sum by (event_type) (
+            rate(deferx_worker_listener_seconds_sum[5m])
+          )
+          /
+          clamp_min(
+            sum by (event_type) (
+              rate(deferx_worker_listener_seconds_count[5m])
+            ),
+            1e-9
+          ) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "DeferX 监听平均耗时超过 20 秒（示例）"
+          description: "某 event_type 监听平均耗时持续超过 20 秒（示例阈值，非 SLO）。接近租约/最大执行期限会提高失权与过期恢复风险；请检查耗时操作、续租日志与连接池，必要时按应用调整 execution.* 参数。"
