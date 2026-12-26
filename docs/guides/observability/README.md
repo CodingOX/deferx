@@ -110,7 +110,7 @@ docker run --rm --network none --entrypoint /bin/promtool \
 - 面板覆盖：发现来源速率、领取结果速率、领取拒绝比例、交接结果速率、监听平均/最大耗时、回写结果速率、成功速率、计划到成功平均时延、最终失败速率（按 category/sub_reason），以及一块 Markdown 说明面板。
 - 面板刻意不使用 `histogram_quantile`（默认 Timer 无 buckets），也不展示 DB backlog/HikariCP（非 Starter 指标）。
 - 若指标序列尚未出现（新接入未启用桥接、无事件、抓取配置未加上），面板会显示无数据；先确认 `/actuator/prometheus` 中能看到相应 `deferx_*` 序列。
-- **已做的导入验证**：修订后的 JSON 在隔离 Grafana 11.3.0 容器（`--network none`）中通过 HTTP API 导入并回读成功：`uid=deferx-guide-overview`、12 个面板、`event_type` 的 All value 回读为 `'.*'`；同时把所有面板的 `$event_type` 替换为 `.*` 后用 promtool 校验 PromQL 语法，并验证仅存在 `deferx_task_terminal_failed_total`（无领取指标）时终态速率表达式仍能求值出告警（见 remediation 证据）。**未验证**真实 Prometheus 抓取与面板在浏览器中的渲染效果。
+- **已做的导入验证**：修订后的 JSON 在隔离 Grafana 11.3.0 容器（`--network none`）中通过 HTTP API 导入并回读成功：`uid=deferx-guide-overview`、12 个面板、`event_type` 的 All value 回读为 `'.*'`；同时把所有面板的 `$event_type` 替换为 `.*` 后用 promtool 校验 PromQL 语法，并验证仅存在 `deferx_task_terminal_failed_total`（无领取指标）时终态速率表达式仍能求值出告警。**未验证**真实 Prometheus 抓取与面板在浏览器中的渲染效果。
 
 ## 6. 只读 SQL：查询范围、索引与实跑验证
 
@@ -143,7 +143,7 @@ docker run --rm --network none --entrypoint /bin/promtool \
 
 ### 告警候选模板（MySQL / PostgreSQL）
 
-仅收到聚合告警（如 `DeferXTerminalFailureBurst` / `DeferXLeaseExpiredExhausted`）时，用下面两份可直接复制的模板按告警的 `event_type` 与具体时间窗口找 `status=4` 候选。要求：**先 `WHERE` 过滤 `event_type` 与具体起止时间 `[from, to)`，再 `ORDER BY finished_at DESC, id DESC LIMIT 50`**；模板均可只读执行（仅 SELECT，请使用只读账号或 `READ ONLY` 事务），只投影脱敏字段（内部 `task_id`、事件类型、尝试次数、终态时间、`LEFT(last_error, 200)` 前缀），**不返回 `payload`、`business_key`、`remark`、`claim_token`**。时间窗口必须有界且紧贴本次告警（告警评估窗口 + 抓取/告警延迟与允许迟到，建议不超过 24 小时；两端都写上界），不要改成开放范围或无限扩大 `LIMIT`。
+仅收到聚合告警（如 `DeferXTerminalFailureBurst` / `DeferXLeaseExpiredExhausted`）时，用下面两份可直接复制的模板按告警的 `event_type` 与具体时间窗口找 `status=4` 候选。要求：**先 `WHERE` 过滤 `event_type` 与具体起止时间 `[from, to)`，再 `ORDER BY finished_at DESC, id DESC LIMIT 50`**；模板均可只读执行（仅 SELECT，请使用只读账号或 `READ ONLY` 事务），只投影脱敏字段（内部 `task_id`、事件类型、尝试次数、终态时间、`LEFT(last_error, 200)` 前缀），**不返回 `payload`、`business_key`、`remark`、`claim_token`**。时间窗口必须有界且紧贴本次告警（告警评估窗口 + 抓取/告警延迟与允许迟到，建议不超过 24 小时；明确上下界），不要改成开放范围或无限扩大 `LIMIT`。
 
 > **示例值**：下面模板以 `event_type = 'order.timeout.close'`、UTC 窗口 `[2026-12-26 10:00:00Z, 2026-12-26 10:15:00Z)` 为例，可原样复制执行；**用于真实告警时必须把事件名与两个起止时间替换为该次告警的实际值**。边界语义为 `finished_at >= from AND finished_at < to`（含起点、不含终点）。
 
@@ -200,7 +200,7 @@ LIMIT 50;
 **隔离容器实跑记录（2026-12-26；含独立评审后的修订复验）**
 
 - 环境：本机 Docker 启独立临时容器（`--network none`，无端口对外暴露；未连接任何既有环境），确认 `MySQL 8.0.45` 与 `PostgreSQL 15.20`，直接加载仓库未修改的 `docs/sql/deferx-mysql.sql` 与 `docs/sql/deferx-postgresql.sql`（两库均核对 19 列；MySQL 另有 PRIMARY、`uk_deferx_task_active` 与三个 `idx_deferx_task_*`，PG 为 `uk_deferx_task_active`、主键与三个 `idx_deferx_task_*`）。
-- **修订轮 Q5/Q3 精确复验（`remediation/verify_sql_remediation.py`，从真实 SQL 文件提取未改写的 SELECT 语句执行）**：
+- **Q5/Q3 精确复验（从 SQL 文件提取并原样执行 SELECT）**：
   - 空表：两份未修改的完整 SQL 文件执行退出 `0`；Q5 空样本两库均为 `expired_lease_backlog=0, oldest_expired_for_sec=0`。
   - 合成夹具（仅在临时容器内，不入仓）：两条已过期 `PROCESSING` 行的 `lease_until` 分别为 `30` 分钟前与 `2` 分钟前，另有 1 条未过期 `PROCESSING` 与两条到期 `PENDING`；在**非 UTC 会话**中执行——MySQL 客户端 `--init-command=SET time_zone='+08:00'`（会话值核对为 `+08:00`），PostgreSQL 会话 `Asia/Shanghai`（`SET TIME ZONE`/`SHOW TimeZone` 核对）。
   - Q5 结果两库精确为 `expired_lease_backlog=2, oldest_expired_for_sec=1800`（取 `MIN(lease_until)` 的 30 分钟前那一行，不再是最新过期的约 120 秒）；Q6 第一行均为 30 分钟前夹具的 ID（MySQL `019000000000700080000000000000a1`，PG `01900000-0000-7000-8000-0000000000a1`）、第二行为 2 分钟前 ID，未过期的 `PROCESSING` 行被排除——`Q5.oldest_expired_for_sec` 与 `Q6` 首行方向一致。
@@ -209,12 +209,12 @@ LIMIT 50;
 - **首轮索引选择观察（行/索引条件未因 Q5/Q3 修改而改变）**：临时容器内曾以 13 条多状态夹具 + 各 20,000 条合成行 `ANALYZE` 后观察 `EXPLAIN`：
   - MySQL（13 条夹具）：Q1/Q2 `range` on `idx_deferx_task_execute`，`Extra: Using where; Using index`；Q6 `range` on `idx_deferx_task_lease`；Q8 `range` on `idx_deferx_task_finished` + `Backward index scan`；Q9 `range` on `idx_deferx_task_finished` + `Using index`；Q11 `Using index for group-by`。批量后当到期行占比很高时，MySQL 优化器对 Q1/Q2 改选 `ref` on `idx_deferx_task_lease (status=0)` 再过滤 `execute_at`（仍是 status 前导索引，非全表；数据分布影响计划）。
   - PostgreSQL：批量后 Q6 `Index Scan using idx_deferx_task_lease`；Q8 `Index Scan Backward using idx_deferx_task_finished`；Q5 `Bitmap Index Scan on idx_deferx_task_lease`；Q9 `Bitmap Index Scan on idx_deferx_task_finished`（小夹具时曾走 seq scan，属成本模型选择）；Q1 在到期行占比高时自然计划为 Seq Scan，执行 `SET enable_seqscan=off` 验证可走 `Index Only Scan using idx_deferx_task_execute`；Q3 同法验证可走该索引的 Bitmap Index Scan。
-- **告警候选模板复验（followup，脚本从 README 原文提取两个 SQL 模板，不改写即执行）**：隔离 `--network none` MySQL 8.0.45 / PostgreSQL 15.20，原样加载仓内 DDL，在非 UTC 会话（MySQL `+08:00`、PG `Asia/Shanghai`）下：
+- **告警候选模板复验（从本文提取两个模板并原样执行）**：隔离 `--network none` MySQL 8.0.45 / PostgreSQL 15.20，原样加载仓内 DDL，在非 UTC 会话（MySQL `+08:00`、PG `Asia/Shanghai`）下：
   - 夹具：1 条较早目标失败 `order.timeout.close`（`finished_at=2026-12-26 10:00:00Z`，`status=4`、`attempts=5`）+ 55 条较新其他类型失败 `payment.remind`（`finished_at=10:20:01Z～10:20:55Z`），共 56 条 `status=4`；
   - 未修改 SQL 资产中的 Q8（最近 24h 全类型 Top 50）两库均返回 50 行、全部为 `payment.remind`，**目标 `order.timeout.close` 行被挤出（absent）**；
   - README 告警候选模板（`WHERE` 先限定 `status=4`、`event_type`、UTC `[10:00,10:15)` 半开窗口，再 `ORDER BY finished_at DESC, id DESC LIMIT 50`）两库均返回**恰好 1 行目标**：`task_id` 为目标 ID、`event_type=order.timeout.close`、`attempts=5`、`max_attempts=5`、MySQL `finished_at=2026-12-26 10:00:00.000`、PG `finished_at_utc=2026-12-26 10:00:00`（显式 UTC 无后缀）；未投影 `payload` 或 55 条其他类型行；
   - **空/时间错不误中**：空表两库 0 行；错窗口 `[10:20,10:21)`（区间内正有 55 条其他类型行、但不含目标类型）0 行；错 `event_type='inventory.sync'` 于目标窗口 0 行；半开上界 `finished_at < '10:00:00'`（窗口 `[09:45,10:00)`，目标恰在 10:00）0 行；
-  - 证据：`/tmp/deferx-tickets-28-29.AZw6k1/28/remediation/followup/logs/candidate-summary.log`、`mysql-default-q8.out`、`pg-default-q8.out`、`mysql-readme-candidate-template.out`、`pg-readme-candidate-template.out`、`negative-variants.out`、提取的 SQL 模板文件与 `verify_alert_candidates.py`。SQL 资产仍为每库 11 条 SELECT（模板只增于 README，不改原 11 条验收查询）。
+  - 两份 SQL 资产仍各有 11 条 SELECT；用于告警定位的模板是上面的独立补充查询。
 - 局限：仅实跑 MySQL 8.0.45 与 PostgreSQL 15.20，**未**在 MySQL 5.7.44（脚本按 5.7 兼容语法编写但未实测）、生产数据规模或只读副本上验证；未在真实生产库执行任何查询。小夹具的 `EXPLAIN` 只说明索引可用性与计划形态，不代表生产性能；告警候选模板的夹具也只验证语法/过滤语义与防挤出，不代表生产查询延迟。
 
 **单条任务只读定位模板（不随脚本自动执行；`task_id` 为 UUID 文本绑定变量）**
