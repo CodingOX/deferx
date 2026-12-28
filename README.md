@@ -116,7 +116,7 @@ public class OrderTimeoutListener {
     @Transactional
     public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
         // 提示：reschedule 仅更新调度时间而不改写已持久化的事件载荷，
-        // 监听内务必查询数据库最新业务状态并做条件更新（以 context.executionId() 作副作用幂等键）。
+        // 监听内务必查询数据库最新业务状态并做条件更新（以 context.taskId() 作副作用幂等键）。
         // 不可重试的业务终态异常可抛出 NonRetryableDeferXException 立即终止。
     }
 }
@@ -140,7 +140,7 @@ public class DeferXNotifierConfig {
     @Bean
     public DeferXTerminalFailureNotifier deferXTerminalFailureNotifier(Executor alertExecutor) {
         return event -> alertExecutor.execute(() -> {
-            // at-most-once 尽力通知：仅使用脱敏字段（taskId / eventType / category / subReason / sanitizedLastError）
+            // at-most-once 尽力通知：仅使用脱敏字段（taskId / eventType / category / subReason / lastError）
         });
     }
 }

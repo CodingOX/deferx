@@ -103,7 +103,7 @@ open class ReservationTimeouts(private val jdbc: JdbcTemplate, private val sched
 
 - Kotlin 的业务标识显式注解到 backing field，字段名与 `@param:JsonProperty` 名称一致；有嵌套事件对象时也显式标注各构造参数。事务类与方法用 `open`，或由应用验证 `kotlin-spring`/all-open 确实使其可代理。不要试图用应用侧 `ObjectMapper` 配置改变 Starter 私有 mapper。
 - `ScheduleResult.Created` 不代表外层事务已经提交；`ScheduleResult.AlreadyExists` 不返回任务 ID、不覆盖活跃任务，也不会令外层事务回滚。示例的业务 `INSERT` 自有主键约束；重复调用业务入口可能先遇到业务唯一冲突，这不是 DeferX 的 `AlreadyExists`。业务重复提交按应用自己的规则处理，不把任意 SQL 异常翻译为该结果。
-- `UPDATE` 的条件就是对 DB **最新**业务事实的原子复核；影响 0 行可能表示已释放或已确认，这时正常返回。若仍为 `HELD` 且未到期，正常返回不会自动获得下一次投递：须核对 DB 会话时区、时间精度和延期路径，并确认新的截止时间有后续触发。示例只做 DB 内部状态迁移；若扩展外部副作用，单任务重试可用 `DeferXContext.executionId()`，跨任务用业务操作标识及唯一约束、下游幂等机制或可靠业务台账。不要把 `claimToken` 或单次 `SELECT` 当成防重。
+- `UPDATE` 的条件就是对 DB **最新**业务事实的原子复核；影响 0 行可能表示已释放或已确认，这时正常返回。若仍为 `HELD` 且未到期，正常返回不会自动获得下一次投递：须核对 DB 会话时区、时间精度和延期路径，并确认新的截止时间有后续触发。示例只做 DB 内部状态迁移；若扩展外部副作用，单任务重试可用 `DeferXContext.taskId()`，跨任务用业务操作标识及唯一约束、下游幂等机制或可靠业务台账。不要把 `claimToken` 或单次 `SELECT` 当成防重。
 - 若增加延期入口，应把更新业务截止时间与 `reschedule(..., Instant)` 放在同源事务内，显式决定非 `RESCHEDULED` 的返回如何处理（例如回滚这次延期并交由业务决策）。`ALREADY_CLAIMED` 时不能假定有新一轮投递；不要提交更晚截止时间却没有后续触发路径。即使改期成功，监听也从 DB 读取当前业务事实，不使用旧载荷或 `scheduledAt` 快照代替业务截止时间。
 
 ## 可选：最终失败通知外移（Java / Kotlin 均可使用）

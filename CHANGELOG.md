@@ -25,6 +25,7 @@
 - **发布准备附件与 POM 元数据**：`mvn -B clean verify` 默认在 `package` 阶段为三个可发布模块挂载 `-sources.jar` 与 `-javadoc.jar` 附件；`deferx-core` 与 `deferx-spring-boot-autoconfigure` 产出真实源码与 Javadoc 归档，零源码聚合模块 `deferx-spring-boot-starter` 的附件不含源码或 API 文档。父 POM 声明 `url`、`inceptionYear`、`licenses`、`developers` 与 `scm`，三模块显式声明正确仓库 URL/SCM（避免 Maven 自动拼接出不存在的子路径）。
 
 ### Changed
+- **发布前公开 API 与内部写法一致性收口（[ADR-0020](docs/adr/0020-pre-release-api-consistency.md)）**：将 `DeferXContext.executionId()` 统一更名为 `taskId()`，消除单次执行与跨重试任务 ID 的命名歧义；将 `DeferXTerminalFailureEvent.sanitizedLastError` 统一更名为 `lastError`（与 DB 列 `last_error` 及结构化日志键 `lastError=` 对齐，保持已脱敏限长契约）；将 `DeferXSnapshot.remark` 由 `Optional<String>` 统一为可空 `String`，与 `DeferXTerminalFailureEvent.lastError` 保持一致的 Java Record 风格；内部收口最终失败回写 `EXPLICIT_REFUSAL` 重复 WARN、复用 `deferx-core` 终态失败枚举并同包复用 `WorkerObservability.safeEventType()`。
 - 收口 `README.md` 门面，移除顶部过程性研发流水账，改为精简版本说明、5 分钟快速接入示例、19 项配置概览表与分类文档导航。
 - 当前版本由 Apache-2.0 切换为 [MITNC-1.1](LICENSE)（`LicenseRef-MITNC-1.1`，源码可用，非 OSI 开源），版权署名为 `Copyright (c) 2026 CodingOX`。此前已按 Apache-2.0 公开的修订不受此变更影响。三个发布模块的主 JAR、源码与 Javadoc 附件均附带 `META-INF/LICENSE`。
 

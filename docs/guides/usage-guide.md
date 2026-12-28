@@ -88,7 +88,7 @@ public class OrderTimeoutListener {
     @DeferXListener(maxAttempts = 5, initialBackoff = "10s", maxBackoff = "1m")
     public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
         // 1. 不信任事件快照：按当前数据库事实做条件更新（关闭未支付且已过最新截止时间的订单）。
-        // 2. 幂等键：同一任务的多次重试/过期恢复复用同一个 context.executionId()（即 taskId）；
+        // 2. 幂等键：同一任务的多次重试/过期恢复复用同一个 context.taskId()；
         //    终态后新建的任务是新 taskId，跨任务防重依赖业务操作标识或原子状态条件。
         // 3. 明确不可重试时抛 NonRetryableDeferXException 直接进入最终失败。
     }
@@ -173,7 +173,7 @@ public class DeferXNotifierConfig {
   - **声明 `@DeferXKey` 后值为 `null`**：`schedule` 抛 `IllegalArgumentException`，不写表；显式声明且可序列化的值必须存在。
   - **空字符串 `""` 是合法业务标识**（`String` 键）：占用活跃唯一键，`active_key` 为 UTF-8 **零长度字节**（不是 `NULL`），`business_key` 为空串；与“未声明 `@DeferXKey`”语义完全不同，不能互相替代。
   - 运行时业务标识对象类型与声明不符、超长（UTF-8 > 512 字节）、含实际 `U+0000` 或值为 `null` 时，`schedule` 抛 `IllegalArgumentException`，不写表、不截断标识；声明了不受支持的标识类型（仅支持 `String`/`int`/`Integer`/`long`/`Long`/`UUID`）在启动注册监听时抛 `IllegalStateException`。事件类型名称非空且 ≤ 64 UTF-8 字节。
-- **任务备注（`remark`）真实合同**：`null` 合法，表示无备注；非 `null` 时先对**完整备注**检查是否含实际 `U+0000`（含则抛 `IllegalArgumentException`，在截断前检查），再按 Unicode 码点截断到最多 **255 个码点**——超出 255 个码点的备注**不报错而是截断保留前 255 个码点**（不拆 UTF-16 代理对）；空字符串备注合法。备注不参与执行、不记录失败原因，快照中以 `Optional<String>` 返回。不要把它当业务字段或依赖截断后的完整原文。
+- **任务备注（`remark`）真实合同**：`null` 合法，表示无备注；非 `null` 时先对**完整备注**检查是否含实际 `U+0000`（含则抛 `IllegalArgumentException`，在截断前检查），再按 Unicode 码点截断到最多 **255 个码点**——超出 255 个码点的备注**不报错而是截断保留前 255 个码点**（不拆 UTF-16 代理对）；空字符串备注合法。备注不参与执行、不记录失败原因，快照中以可空 `String` 返回（无备注时为 `null`）。不要把它当业务字段或依赖截断后的完整原文。
 
 ### 2.3 几种“ID”不要混用
 
@@ -181,7 +181,7 @@ public class DeferXNotifierConfig {
 | --- | --- | --- |
 | 事件类型 `event_type` | `@DeferXType` 显式声明的稳定名称 | 应用生命周期内稳定，不能使用 FQCN |
 | 业务标识 | `@DeferXKey` 标注的业务键，与事件类型共同定位“当前活跃任务” | 业务语义决定；终态后可复用 |
-| 任务 ID（`taskId`） | 一条持久化任务的 UUIDv7 主键 | 同一任务所有重试保持不变；终态后新建同键任务是新 `taskId`；`DeferXContext.executionId()` 即它 |
+| 任务 ID（`taskId`） | 一条持久化任务的 UUIDv7 主键 | 同一任务所有重试保持不变；终态后新建同键任务是新 `taskId`；`DeferXContext.taskId()` 返回的就是它 |
 | 领取标识（`claimToken`） | 每轮成功领取新生成的 UUIDv4 | 仅用于该轮续租与回写 fencing，重试即变，不能当业务幂等键 |
 
 “任务 ID（`taskId`）”是框架内部任务标识，不要用“任务 ID”或“执行标识”来称呼业务标识；对外查询活跃任务用 `find`，只返回活跃快照，不暴露 `payload`、租约或 `claimToken`。
@@ -251,8 +251,8 @@ DeferX 的运行语义是“至少一次执行机会 + 不对业务副作用做�
 1. **监听方法必须幂等**：不要假设“每条任务只执行一次”。只依赖事件中的快照字段做无条件写入会重复扣减/重复关单。
 2. **以 DB 最新业务事实裁决**：进入监听后查询当前订单/单据状态与最新截止时间，采用带条件的原子更新（例如 `UPDATE ... WHERE status = 'UNPAID' AND deadline <= now`）或业务操作台账；条件不成立就正常返回。
 3. **幂等键选择**：
-   - 同一任务的重试、崩溃恢复、重复监听调用：使用 `DeferXContext.executionId()`（等于 `taskId`）作为副作用幂等键，配合唯一约束/去重台账。
-   - 终态后新建的同键任务是新 `taskId` / 新 `executionId`；跨新旧任务的补偿防重不能只靠任务 ID，应使用业务操作标识或业务状态原子条件。
+   - 同一任务的重试、崩溃恢复、重复监听调用：使用 `DeferXContext.taskId()` 作为副作用幂等键，配合唯一约束/去重台账。
+   - 终态后新建的同键任务是新 `taskId`；跨新旧任务的补偿防重不能只靠任务 ID，应使用业务操作标识或业务状态原子条件。
    - 不要使用 `claimToken` 做业务幂等键（每轮领取都变）。
 4. **异常契约**：正常返回 → `SUCCESS`；普通 `RuntimeException` → 按剩余领取额度退避重试；显式抛 `NonRetryableDeferXException`（或其子类）→ 直接进入最终失败 `FAILED`；领取次数耗尽后的普通失败也进入 `FAILED`。监听必须同步返回，`@Async` 会被启动校验拒绝；异步提交成功后立即返回不表示业务完成。
 5. **调用上下文**：`context.attempt()` 从 1 开始，`context.maxAttempts()` 来自创建任务时固定的 `max_attempts`，不随副本当前配置变化。
@@ -262,8 +262,8 @@ DeferX 的运行语义是“至少一次执行机会 + 不对业务副作用做�
 @DeferXListener(maxAttempts = 5, initialBackoff = "10s", maxBackoff = "1m")
 public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
     // orders.closeIfUnpaidAndExpired 内部使用条件更新（UPDATE ... WHERE status='UNPAID' AND deadline<=now），
-    // 并在副作用台账中以 context.executionId()（taskId）作为同任务重试的幂等键。
-    orders.closeIfUnpaidAndExpired(event.orderNo(), context.executionId());
+    // 并在副作用台账中以 context.taskId() 作为同任务重试的幂等键。
+    orders.closeIfUnpaidAndExpired(event.orderNo(), context.taskId());
 }
 ```
 
@@ -289,7 +289,7 @@ public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
 
 - `DeferXTerminalFailureNotifier` 仅在 DB **确认提交** `status=4` 终态之后触发（包括 `COMPLETE_TERMINAL_FAILED` 与过期恢复写入 `FAILED` 的路径）。
 - 仅在 Worker 收尾线程**同步**逐个调用所有已注册 Bean；框架**不内置**异步队列或线程池。等待重试、失权被拒、连接获取失败、锁超时、提交结果未知都不触发。
-- 载荷为最小脱敏事件 `DeferXTerminalFailureEvent`：`taskId`、`eventType`、`attempts`、`maxAttempts`、`category`、`subReason`、`sanitizedLastError`（可为 `null`）、`finishedAt`。不包含 `payload`、`businessKey`、`remark`、`claimToken` 或原始异常对象。
+- 载荷为最小脱敏事件 `DeferXTerminalFailureEvent`：`taskId`、`eventType`、`attempts`、`maxAttempts`、`category`、`subReason`、`lastError`（已脱敏并限长，可为 `null`）、`finishedAt`。不包含 `payload`、`businessKey`、`remark`、`claimToken` 或原始异常对象。
 - 单个回调抛出的 `RuntimeException` 被独立捕获隔离，不回滚终态、不影响其他通知器，也不阻断执行槽释放。
 - 通知回调里直接做耗时网络 IO 会占用 Worker 收尾线程并延迟执行槽释放及同批收尾；正确做法是在回调里只做非阻塞提交，把外部 IO 放入接入方自建的有界线程池/队列（示例见[步骤 5](#1-5-分钟接入)）。
 
@@ -342,7 +342,7 @@ public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
 
 ## 8. 公开 API 速查（源码核验）
 
-`deferx-core` 共 15 个公开契约：V1 原 11 个 + ADR-0019 新增 4 个（`DeferXTerminalFailureNotifier`、`DeferXTerminalFailureEvent`、`TerminalFailureCategory`、`TerminalFailureSubReason`）。以下签名与 2026-12-26 源码核对：
+`deferx-core` 共 15 个公开契约：V1 原 11 个 + ADR-0019 新增 4 个（`DeferXTerminalFailureNotifier`、`DeferXTerminalFailureEvent`、`TerminalFailureCategory`、`TerminalFailureSubReason`）。以下签名与 2026-12-27 源码核对：
 
 ```java
 public interface DeferXScheduler {
@@ -372,7 +372,7 @@ public enum ActiveTaskStatus { PENDING, PROCESSING }
 
 public record DeferXSnapshot(
         UUID taskId, ActiveTaskStatus status, Instant scheduledAt, Instant executeAt,
-        int attempts, int maxAttempts, Optional<String> remark) {}
+        int attempts, int maxAttempts, String remark) {}
 ```
 
 ```java
@@ -393,7 +393,7 @@ public @interface DeferXListener {
 }
 
 public interface DeferXContext {
-    UUID executionId();
+    UUID taskId();
     int attempt();
     int maxAttempts();
 }
@@ -415,7 +415,7 @@ public record DeferXTerminalFailureEvent(
         int maxAttempts,
         TerminalFailureCategory category,
         TerminalFailureSubReason subReason,
-        String sanitizedLastError,
+        String lastError,
         Instant finishedAt) {}
 
 public enum TerminalFailureCategory {
@@ -427,8 +427,8 @@ public enum TerminalFailureSubReason {
 }
 ```
 
-- `DeferXTerminalFailureEvent` 紧凑构造器校验：`taskId`、`eventType`、`category`、`subReason`、`finishedAt` 不能为 `null`，`attempts`、`maxAttempts` 不能为负；`sanitizedLastError` 可为 `null`。
-- `DeferXSnapshot` 是纯数据记录，`find` 返回 `Optional.empty()` 表示当前无活跃任务（终态或不存在），不返回历史。
+- `DeferXTerminalFailureEvent` 紧凑构造器校验：`taskId`、`eventType`、`category`、`subReason`、`finishedAt` 不能为 `null`，`attempts`、`maxAttempts` 不能为负；`lastError` 为已脱敏限长摘要，可为 `null`。
+- `DeferXSnapshot` 是纯数据记录，`remark` 为可空 `String`（无备注时为 `null`）；`find` 返回 `Optional.empty()` 表示当前无活跃任务（终态或不存在），不返回历史。
 - 调用错误语义（参数错误，写表前抛 `IllegalArgumentException`，不写任务表）：未注册事件类、错误的标识类型、无键事件却按键操作、非法时间、显式声明的业务标识为 `null`/超 512 UTF-8 字节/含 `U+0000`、`remark` 含 `U+0000` 等。注意：`remark=null` 合法（无备注）；超长 `remark` 按码点截断到前 255 个而不是报错；空串 `@DeferXKey` 合法且参与去重；未声明 `@DeferXKey` 才是无键。`deferx.enabled=false` 时所有入口（含 `find`）抛 `IllegalStateException`。
 - 序列化与基础设施异常：`schedule` 中事件 JSON 序列化失败包装为 `IllegalStateException`（消息形如 `事件 JSON 序列化失败: <异常简单类名>`，原始 cause 保留），不伪装成参数错误或业务结果；消费端解码失败同样包装为 `IllegalStateException`（`事件 JSON 反序列化失败: ...` / `事件业务标识编码失败: ...` 等），由 Worker 按有界重试处理、不调用监听方法。数据库/连接/锁等异常保留原始异常向外传播，不伪装成 `AlreadyExists`、`NOT_FOUND` 等业务结果；在外层事务内捕获时需自行评估事务回滚语义。
 - 结果以事务内 DB 裁决为准：不能在并发失败后把操作改指向“同键新建的任务”；按 ID 定位后的条件变更只针对该 ID。

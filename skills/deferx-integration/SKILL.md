@@ -17,7 +17,7 @@ description: 为 Java 或 Kotlin 的 Spring Boot 3 应用生成 DeferX 接入脚
 
 1. **依赖与迁移**：按目标版本引入 Starter，确认应用提供 Spring JDBC、匹配的 `DataSource` / 本地 `ResourceTransactionManager`；在启用 Starter 前由接入方运行 [MySQL DDL](../../docs/sql/deferx-mysql.sql) 或 [PostgreSQL DDL](../../docs/sql/deferx-postgresql.sql)。不设计变体、不自动建表。Redis 或 Micrometer 只在需要时另接入。
 2. **事件与投递**：声明稳定的 `@DeferXType` 和语义稳定的 `@DeferXKey`。在可代理的业务事务中先写业务数据，再用同数据源调用 `schedule`；区分 `Created`（外层提交后才生效）和 `AlreadyExists`（不覆盖、不破坏外层事务）。Kotlin 明确字段注解与私有 Jackson 的构造参数绑定；检查事务代理确实生效。
-3. **监听**：使用 Spring Bean 的 public、非 static、同步 `void`/Kotlin `Unit` 方法。按业务标识用 DB 最新状态与截止时间做原子条件更新；已无须处理就正常返回。外部副作用另做幂等，区分同任务的 `executionId()` 与跨任务的业务操作标识。修改业务截止时间时，单独处理 `reschedule` 的结果，不从旧载荷取值裁决。
+3. **监听**：使用 Spring Bean 的 public、非 static、同步 `void`/Kotlin `Unit` 方法。按业务标识用 DB 最新状态与截止时间做原子条件更新；已无须处理就正常返回。外部副作用另做幂等，区分同任务的 `context.taskId()` 与跨任务的业务操作标识。修改业务截止时间时，单独处理 `reschedule` 的结果，不从旧载荷取值裁决。
 4. **通知与配置**：需要通知时生成 `DeferXTerminalFailureNotifier` 和应用自管的有界异步执行器；不在回调里执行外部 IO 或等待。清单内已有默认时不强行配置；单列 Spring/HikariCP 等外部配置，不能冠以 `deferx.*`。容量数字只作对应测试情形的参考。
 5. **交付**：列出待替换的业务条件和验证项（同事务回滚无任务、活跃重复不覆盖、重复消费/已完成/截止时间变化、DDL/代理生效；若启用通知，再测队列饱和不阻塞与 DB 对账）。按下面七条自审并区分已验证与未验证。
 

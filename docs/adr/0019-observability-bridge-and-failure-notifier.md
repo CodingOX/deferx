@@ -24,7 +24,7 @@
   - Starter 不内置告警阈值、静默规则或钉钉/邮件/Webhook 发送器；「单次即报」「窗口阈值」「值班升级」继续由接入方观测平台配置。
 - **可选「尽力而为」最终失败通知回调 SPI**：在 `deferx-core` 新增零 Spring/Micrometer 依赖的函数式通知接口及最小脱敏事件记录类型，在 `deferx-spring-boot-autoconfigure` 中通过 `ObjectProvider` 收集多个可选 Bean；无实现时零开销。
   - **触发时机**：仅在 `COMPLETE_TERMINAL_FAILED` 或过期租约恢复将任务写入 `status=4 (FAILED)` 且 DB 确认 `COMMITTED` **之后**调用。等待重试、失权被拒、连接失败、锁超时或提交结果未知均不触发。
-  - **载荷最小化**：仅携带 `taskId`、`eventType`、`attempts`、`maxAttempts`、`category`（`deferx-core` 公开枚举 `TerminalFailureCategory`）、`subReason`（`deferx-core` 公开枚举 `TerminalFailureSubReason`）、`sanitizedLastError`、`finishedAt`，不传递 `payload`、`businessKey`、`remark`、`claimToken` 或原始异常对象。
+  - **载荷最小化**：仅携带 `taskId`、`eventType`、`attempts`、`maxAttempts`、`category`（`deferx-core` 公开枚举 `TerminalFailureCategory`）、`subReason`（`deferx-core` 公开枚举 `TerminalFailureSubReason`）、`lastError`（原名 `sanitizedLastError`，`0.1.0-RC1` 发布前由 [ADR-0020](./0020-pre-release-api-consistency.md) 统一收口为 `lastError`，脱敏限长语义不变）、`finishedAt`，不传递 `payload`、`businessKey`、`remark`、`claimToken` 或原始异常对象。
   - **执行模型**：在 Worker 收尾线程**同步调用**，框架不内置异步队列或额外线程池；外部 IO、阻塞与异步化由接入方实现自行负责（并在 Javadoc 中明确提示阻塞会占用收尾线程及执行槽释放时机）。
   - **可靠性与故障隔离**：契约明确为 **at-most-once（尽力通知，不保必达）**。DB 提交后进程立即崩溃或回调抛出异常均可能漏通知，精确事实始终以 DB `status=4` 为准。回调异常必须被独立捕获隔离，绝不回滚任务终态、不阻断其他通知 Bean、不阻止执行槽释放。
 
