@@ -1,10 +1,14 @@
 package io.github.codingox.deferx.internal.worker;
 
+import io.github.codingox.deferx.DeferXTerminalFailureEvent;
+import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
 import io.github.codingox.deferx.TerminalFailureCategory;
 import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbCallEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoveryEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcome;
@@ -12,12 +16,16 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerEvent
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerOutcome;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WorkerDiagnosticObserver;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -134,6 +142,8 @@ public final class WorkerObservability {
 
     private volatile Consumer<String> terminalFailureLogSink = log::error;
     private volatile MetricsSink metricsSink = MetricsSink.NO_OP;
+    private volatile WorkerDiagnosticObserver diagnosticObserver = WorkerDiagnostics.NO_OP;
+    private volatile List<DeferXTerminalFailureNotifier> terminalFailureNotifiers = List.of();
 
     void setTerminalFailureLogSink(Consumer<String> sink) {
         this.terminalFailureLogSink = sink != null ? sink : log::error;
@@ -146,7 +156,162 @@ public final class WorkerObservability {
         this.metricsSink = sink != null ? sink : MetricsSink.NO_OP;
     }
 
-    void recordDiscovery(DiscoverySource source) {
+    /**
+     * 注册内部诊断观察者（传入 {@code null} 时回退为 {@link WorkerDiagnostics#NO_OP}）。
+     */
+    void setDiagnosticObserver(WorkerDiagnosticObserver observer) {
+        this.diagnosticObserver = observer != null ? observer : WorkerDiagnostics.NO_OP;
+    }
+
+    /**
+     * 注册公开「尽力而为」最终失败通知回调列表（传入 {@code null} 时视为空列表，并过滤 {@code null} 元素）。
+     */
+    void setTerminalFailureNotifiers(List<DeferXTerminalFailureNotifier> notifiers) {
+        if (notifiers == null || notifiers.isEmpty()) {
+            this.terminalFailureNotifiers = List.of();
+            return;
+        }
+        List<DeferXTerminalFailureNotifier> sanitized = new ArrayList<>(notifiers.size());
+        for (DeferXTerminalFailureNotifier notifier : notifiers) {
+            if (notifier != null) {
+                sanitized.add(notifier);
+            }
+        }
+        this.terminalFailureNotifiers = List.copyOf(sanitized);
+    }
+
+    /**
+     * 统一发射发现阶段事件：写入低基数聚合、指标桥接与内部诊断观察者，逐路异常隔离。
+     */
+    void emitDiscovery(DiscoveryEvent event) {
+        if (event == null) {
+            return;
+        }
+        DiscoverySource normalized = event.discoverySource() != null
+                ? event.discoverySource() : DiscoverySource.UNKNOWN;
+        recordDiscovery(normalized);
+        DiscoveryEvent normalizedEvent = event.discoverySource() == normalized
+                ? event
+                : new DiscoveryEvent(
+                        event.source(),
+                        event.availableSlotsBeforeReserve(),
+                        event.reservedSlots(),
+                        event.candidateRequestLimit(),
+                        event.returnedCount(),
+                        event.candidateIds() == null ? List.of() : List.copyOf(event.candidateIds()),
+                        normalized,
+                        event.discoveredAtNanos());
+        runObserverSafely("onDiscovery", () -> diagnosticObserver.onDiscovery(normalizedEvent));
+    }
+
+    void emitClaimStage(ClaimStageEvent event) {
+        recordClaim(event);
+        runObserverSafely("onClaimStage", () -> diagnosticObserver.onClaimStage(event));
+    }
+
+    void emitHandoff(HandoffEvent event) {
+        recordHandoff(event);
+        runObserverSafely("onHandoff", () -> diagnosticObserver.onHandoff(event));
+    }
+
+    void emitListener(ListenerEvent event) {
+        recordListener(event);
+        runObserverSafely("onListener", () -> diagnosticObserver.onListener(event));
+    }
+
+    void emitWriteback(WritebackEvent event) {
+        recordWriteback(event);
+        runObserverSafely("onWriteback", () -> diagnosticObserver.onWriteback(event));
+    }
+
+    void emitTaskSuccess(TaskSuccessEvent event) {
+        recordTaskSuccess(event);
+        runObserverSafely("onTaskSuccess", () -> diagnosticObserver.onTaskSuccess(event));
+    }
+
+    /**
+     * 统一发射已确认落库的最终失败事件：依次驱动低基数聚合、脱敏单行日志、指标桥接、
+     * 内部诊断观察者，以及注册顺序同步触发的公开 {@link DeferXTerminalFailureNotifier} 列表；
+     * 每路出口与每个通知回调彼此独立隔离，绝不向外传播异常或阻塞槽位释放。
+     */
+    void emitTerminalFailure(TerminalFailureEvent event) {
+        recordTerminalFailure(event);
+        runObserverSafely("onTerminalFailure", () -> diagnosticObserver.onTerminalFailure(event));
+        notifyTerminalFailureListeners(event);
+    }
+
+    void notifyBeforeDiscover(String source, int reserved) {
+        runObserverSafely("onBeforeDiscover", () -> diagnosticObserver.onBeforeDiscover(source, reserved));
+    }
+
+    void notifyDbCall(DbCallEvent event) {
+        runObserverSafely("onDbCall", () -> diagnosticObserver.onDbCall(event));
+    }
+
+    void notifyBeforeHandoff(UUID taskId, UUID claimToken, String eventType) {
+        runObserverSafely("onBeforeHandoff", () -> diagnosticObserver.onBeforeHandoff(taskId, claimToken, eventType));
+    }
+
+    void notifyIdleWaitEntered(long waitMillis, int availableSlots) {
+        runObserverSafely("onIdleWaitEntered", () -> diagnosticObserver.onIdleWaitEntered(waitMillis, availableSlots));
+    }
+
+    void notifyIdleWaitExited(String wakeReason, long elapsedNanos) {
+        runObserverSafely("onIdleWaitExited", () -> diagnosticObserver.onIdleWaitExited(wakeReason, elapsedNanos));
+    }
+
+    private void notifyTerminalFailureListeners(TerminalFailureEvent event) {
+        List<DeferXTerminalFailureNotifier> notifiers = this.terminalFailureNotifiers;
+        if (event == null || notifiers.isEmpty()) {
+            return;
+        }
+        DeferXTerminalFailureEvent publicEvent = toPublicTerminalFailureEvent(event);
+        if (publicEvent == null) {
+            return;
+        }
+        for (DeferXTerminalFailureNotifier notifier : notifiers) {
+            try {
+                notifier.onTerminalFailure(publicEvent);
+            } catch (RuntimeException ex) {
+                try {
+                    // 仅输出任务元信息、通知实现类名与异常类名，严禁打印异常消息或堆栈
+                    log.warn("DeferX 最终失败通知回调异常（已隔离）: taskId=" + publicEvent.taskId()
+                            + ", eventType=" + publicEvent.eventType()
+                            + ", notifier=" + notifier.getClass().getName()
+                            + ", errorType=" + ex.getClass().getName());
+                } catch (RuntimeException ignored) {
+                    // 极端情况下日志后端自身故障也不得反噬 Worker 线程
+                }
+            }
+        }
+    }
+
+    private static DeferXTerminalFailureEvent toPublicTerminalFailureEvent(TerminalFailureEvent event) {
+        if (event.taskId() == null || event.category() == null
+                || event.subReason() == null || event.finishedAt() == null) {
+            log.warn("DeferX 跳过公开最终失败通知：内部事件缺少必需字段, taskId=" + event.taskId());
+            return null;
+        }
+        return new DeferXTerminalFailureEvent(
+                event.taskId(),
+                safeEventType(event.eventType()),
+                event.attempts(),
+                event.maxAttempts(),
+                event.category(),
+                event.subReason(),
+                event.lastError(),
+                event.finishedAt());
+    }
+
+    private static void runObserverSafely(String stage, Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException ex) {
+            warnIsolation("observer." + stage, ex);
+        }
+    }
+
+    private void recordDiscovery(DiscoverySource source) {
         DiscoverySource normalized = source != null ? source : DiscoverySource.UNKNOWN;
         try {
             increment(discoveryCounts, normalized);
@@ -160,7 +325,7 @@ public final class WorkerObservability {
         }
     }
 
-    void recordClaim(ClaimStageEvent event) {
+    private void recordClaim(ClaimStageEvent event) {
         if (event == null) {
             return;
         }
@@ -179,7 +344,7 @@ public final class WorkerObservability {
         }
     }
 
-    void recordHandoff(HandoffEvent event) {
+    private void recordHandoff(HandoffEvent event) {
         if (event == null) {
             return;
         }
@@ -196,7 +361,7 @@ public final class WorkerObservability {
         }
     }
 
-    void recordListener(ListenerEvent event) {
+    private void recordListener(ListenerEvent event) {
         if (event == null) {
             return;
         }
@@ -224,7 +389,7 @@ public final class WorkerObservability {
         }
     }
 
-    void recordWriteback(WritebackEvent event) {
+    private void recordWriteback(WritebackEvent event) {
         if (event == null) {
             return;
         }
@@ -241,7 +406,7 @@ public final class WorkerObservability {
         }
     }
 
-    void recordTaskSuccess(TaskSuccessEvent event) {
+    private void recordTaskSuccess(TaskSuccessEvent event) {
         if (event == null) {
             return;
         }
@@ -274,7 +439,7 @@ public final class WorkerObservability {
         }
     }
 
-    void recordTerminalFailure(TerminalFailureEvent event) {
+    private void recordTerminalFailure(TerminalFailureEvent event) {
         if (event == null) {
             return;
         }

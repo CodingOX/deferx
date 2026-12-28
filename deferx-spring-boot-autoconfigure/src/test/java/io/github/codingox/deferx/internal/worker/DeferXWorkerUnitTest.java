@@ -82,7 +82,7 @@ class DeferXWorkerUnitTest {
             throw new IllegalStateException("PRIVATE_NOTIFIER", new RuntimeException("PRIVATE_CAUSE"));
         }, event -> notified.countDown()));
 
-        Logger logger = (Logger) LoggerFactory.getLogger(DeferXWorker.class);
+        Logger logger = (Logger) LoggerFactory.getLogger("io.github.codingox.deferx.internal.worker");
         ListAppender<ILoggingEvent> logs = new ListAppender<>();
         logs.start();
         logger.addAppender(logs);

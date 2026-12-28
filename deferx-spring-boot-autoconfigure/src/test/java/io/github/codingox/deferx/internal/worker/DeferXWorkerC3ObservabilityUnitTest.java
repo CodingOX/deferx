@@ -159,8 +159,8 @@ class DeferXWorkerC3ObservabilityUnitTest {
 
         // 通过 WorkerObservability 验证 UNKNOWN 发现来源可独立计数
         WorkerObservability obs = new WorkerObservability();
-        obs.recordDiscovery(DiscoverySource.UNKNOWN);
-        obs.recordDiscovery(null);
+        obs.emitDiscovery(new DiscoveryEvent("db", 1, 1, 1, 0, List.of(), DiscoverySource.UNKNOWN, 1L));
+        obs.emitDiscovery(new DiscoveryEvent("db", 1, 1, 1, 0, List.of(), null, 2L));
         assertThat(obs.snapshot().discoveryCounts().get(DiscoverySource.UNKNOWN)).isEqualTo(2L);
     }
 
@@ -379,15 +379,15 @@ class DeferXWorkerC3ObservabilityUnitTest {
         UUID taskId = UUID.randomUUID();
         UUID token = UUID.randomUUID();
 
-        obs.recordHandoff(new HandoffEvent(
+        obs.emitHandoff(new HandoffEvent(
                 taskId, token, "ORDER_TIMEOUT", DiscoverySource.DB, HandoffOutcome.SKIPPED_DECODE_FAILED, null));
-        obs.recordHandoff(new HandoffEvent(
+        obs.emitHandoff(new HandoffEvent(
                 taskId, token, "ORDER_TIMEOUT", DiscoverySource.DB, HandoffOutcome.SKIPPED_OWNERSHIP_LOST, null));
-        obs.recordHandoff(new HandoffEvent(
+        obs.emitHandoff(new HandoffEvent(
                 taskId, token, "ORDER_TIMEOUT", DiscoverySource.DB, HandoffOutcome.SKIPPED_SHUTDOWN, null));
 
         // 模拟领取阶段事件（无监听退出事件）
-        obs.recordClaim(new ClaimStageEvent(
+        obs.emitClaimStage(new ClaimStageEvent(
                 taskId, token, "ORDER_TIMEOUT", DiscoverySource.DB, 100L, 20L,
                 DbOutcomeKind.COMMITTED, 500L, Instant.parse("2026-12-24T00:00:00Z"),
                 Instant.parse("2026-12-24T00:00:01Z"), 1000L, null));
@@ -403,9 +403,9 @@ class DeferXWorkerC3ObservabilityUnitTest {
         assertThat(beforeExit.listenerCounts()).isEmpty();
 
         // 监听实际退出后才累计
-        obs.recordListener(new ListenerEvent(
+        obs.emitListener(new ListenerEvent(
                 taskId, token, "ORDER_TIMEOUT", 1, 3, ListenerOutcome.SUCCESS, 12_000_000L));
-        obs.recordListener(new ListenerEvent(
+        obs.emitListener(new ListenerEvent(
                 taskId, token, "ORDER_TIMEOUT", 2, 3, ListenerOutcome.EXCEPTION, 28_000_000L));
 
         WorkerObservability.Snapshot afterExit = obs.snapshot();

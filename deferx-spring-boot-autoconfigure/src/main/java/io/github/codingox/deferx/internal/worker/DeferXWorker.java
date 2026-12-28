@@ -1,7 +1,6 @@
 package io.github.codingox.deferx.internal.worker;
 
 import io.github.codingox.deferx.DeferXContext;
-import io.github.codingox.deferx.DeferXTerminalFailureEvent;
 import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
 import io.github.codingox.deferx.TerminalFailureCategory;
 import io.github.codingox.deferx.TerminalFailureSubReason;
@@ -13,7 +12,6 @@ import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbCallEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoveryEvent;
@@ -119,8 +117,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
     private final DeferXRedisIndex redisIndex;
-    private volatile WorkerDiagnosticObserver diagnosticObserver = WorkerDiagnostics.NO_OP;
-    private volatile List<DeferXTerminalFailureNotifier> terminalFailureNotifiers = List.of();
     private final WorkerObservability observability = new WorkerObservability();
     private final Object monitor = new Object();
     private long redisWakeVersion;
@@ -234,8 +230,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 properties.getRetry().getMaxBackoff());
         this.eventCodec = eventCodec;
         this.redisIndex = redisIndex;
-        this.terminalFailureNotifiers = terminalFailureNotifiers == null
-                ? List.of() : List.copyOf(terminalFailureNotifiers);
+        this.observability.setTerminalFailureNotifiers(terminalFailureNotifiers);
         this.observability.setMetricsSink(metricsSink);
     }
 
@@ -243,7 +238,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * 注册公开「尽力而为」最终失败通知回调列表（传入 {@code null} 时视为空列表）。
      */
     public void setTerminalFailureNotifiers(List<DeferXTerminalFailureNotifier> notifiers) {
-        this.terminalFailureNotifiers = notifiers == null ? List.of() : List.copyOf(notifiers);
+        this.observability.setTerminalFailureNotifiers(notifiers);
     }
 
     /**
@@ -257,7 +252,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * 注册内部诊断观察者（传入 {@code null} 时回退为 {@link WorkerDiagnostics#NO_OP}）。
      */
     public void setDiagnosticObserver(WorkerDiagnosticObserver observer) {
-        this.diagnosticObserver = observer != null ? observer : WorkerDiagnostics.NO_OP;
+        this.observability.setDiagnosticObserver(observer);
     }
 
     /**
@@ -627,7 +622,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 ClaimedTask claimed = claimResult.value();
                 if (isGenerationClosed(generation)) {
                     // 本轮闸门已关或 Worker 已进入新世代：不向新池交接，任务交由 DB 租约恢复
-                    emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+                    emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                     break;
                 }
                 try {
@@ -645,7 +640,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     claimedCount++;
                 } catch (RejectedExecutionException ex) {
                     // 执行池正在关停拒绝接收：不再启动监听，由外层 finally 归还当前与剩余槽位
-                    emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+                    emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                     break;
                 }
             }
@@ -681,7 +676,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      */
     private DiscoveryBatch discoverDue(int availableSlotsBeforeReserve, int reserved) {
         if (redisIndex == null) {
-            notifyBeforeDiscoverSafely("db", reserved);
+            observability.notifyBeforeDiscover("db", reserved);
             List<UUID> due = queryDueIdsWithDiagnostics(reserved);
             long discoveredAtNanos = System.nanoTime();
             emitDiscovery("db", DiscoverySource.DB, discoveredAtNanos, availableSlotsBeforeReserve, reserved, due);
@@ -692,7 +687,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             // 先推进下次兜底时刻，避免本轮查空或异常时紧接着重复触发 DB 兜底
             nextDbFallbackNanos = nowNanos + scanInterval.toNanos();
             dbFallbackScans.incrementAndGet();
-            notifyBeforeDiscoverSafely("db-fallback", reserved);
+            observability.notifyBeforeDiscover("db-fallback", reserved);
             List<UUID> dbDue = queryDueIdsWithDiagnostics(reserved);
             if (!dbDue.isEmpty()) {
                 // 周期兜底命中 DB 任务时，清除陈旧的 REDIS_HEAD_DUE 标记，保留并发新写入的唤醒标记
@@ -702,14 +697,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                         availableSlotsBeforeReserve, reserved, dbDue);
                 return new DiscoveryBatch(dbDue, DiscoverySource.DB_FALLBACK, discoveredAtNanos);
             }
-            notifyBeforeDiscoverSafely("redis", reserved);
+            observability.notifyBeforeDiscover("redis", reserved);
             DiscoverySource redisSource = consumeRedisDiscoverySource();
             List<UUID> popped = popFromRedis(reserved);
             long discoveredAtNanos = System.nanoTime();
             emitDiscovery("redis", redisSource, discoveredAtNanos, availableSlotsBeforeReserve, reserved, popped);
             return new DiscoveryBatch(popped, redisSource, discoveredAtNanos);
         }
-        notifyBeforeDiscoverSafely("redis", reserved);
+        observability.notifyBeforeDiscover("redis", reserved);
         DiscoverySource redisSource = consumeRedisDiscoverySource();
         List<UUID> popped = popFromRedis(reserved);
         long redisDiscoveredAtNanos = System.nanoTime();
@@ -720,7 +715,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         nextDbFallbackNanos = System.nanoTime() + currentScanInterval().toNanos();
         dbFallbackScans.incrementAndGet();
-        notifyBeforeDiscoverSafely("db-fallback", reserved);
+        observability.notifyBeforeDiscover("db-fallback", reserved);
         List<UUID> dbDue = queryDueIdsWithDiagnostics(reserved);
         long discoveredAtNanos = System.nanoTime();
         emitDiscovery("db-fallback", DiscoverySource.DB_FALLBACK, discoveredAtNanos,
@@ -744,14 +739,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private void notifyBeforeDiscoverSafely(String source, int reserved) {
-        try {
-            diagnosticObserver.onBeforeDiscover(source, reserved);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onBeforeDiscover 回调异常", ex);
-        }
-    }
-
     private void emitDiscovery(
             String source,
             DiscoverySource discoverySource,
@@ -759,15 +746,9 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             int availableBeforeReserve,
             int reserved,
             List<UUID> ids) {
-        DiscoverySource normalized = discoverySource != null ? discoverySource : DiscoverySource.UNKNOWN;
-        observability.recordDiscovery(normalized);
-        try {
-            diagnosticObserver.onDiscovery(new DiscoveryEvent(
-                    source, availableBeforeReserve, reserved, reserved, ids.size(), List.copyOf(ids),
-                    normalized, discoveredAtNanos));
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onDiscovery 回调异常", ex);
-        }
+        observability.emitDiscovery(new DiscoveryEvent(
+                source, availableBeforeReserve, reserved, reserved, ids.size(), List.copyOf(ids),
+                discoverySource, discoveredAtNanos));
     }
 
     private List<UUID> queryDueIdsWithDiagnostics(int limit) {
@@ -869,7 +850,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     private List<UUID> unwrapReadOnlyIds(ReadIdsResult result) {
-        notifyDbCallSafely(result.dbCall());
+        observability.notifyDbCall(result.dbCall());
         if (result.failure() != null) {
             throw result.failure();
         }
@@ -877,7 +858,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     private <T> StoreTxResult<T> dispatchDbCall(StoreTxResult<T> result) {
-        notifyDbCallSafely(result.dbCall());
+        observability.notifyDbCall(result.dbCall());
         return result;
     }
 
@@ -936,7 +917,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         Long dueToClaimDbDelayMillis = (result.taskExecuteAt() != null && result.dbNowAfterLock() != null)
                 ? Duration.between(result.taskExecuteAt(), result.dbNowAfterLock()).toMillis()
                 : null;
-        emitClaimStageSafely(new ClaimStageEvent(
+        observability.emitClaimStage(new ClaimStageEvent(
                 taskId,
                 candidateToken,
                 result.eventType(),
@@ -955,14 +936,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private void executeClaimed(ClaimedTask claimed, ThreadPoolExecutor expectedGeneration) {
         if (isGenerationClosed(expectedGeneration)) {
             log.info("DeferX Worker 执行前已关停或切换世代，跳过监听交接: " + claimed.taskId());
-            emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+            emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
             return;
         }
         DeferXEventMetadata metadata = eventRegistry.findByTypeName(claimed.eventType());
         if (metadata == null) {
             log.warn("DeferX 未找到事件类型路由，跳过监听执行: taskId=" + claimed.taskId()
                     + ", eventType=" + claimed.eventType());
-            emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_ROUTE_MISSING, null);
+            emitHandoff(claimed, HandoffOutcome.SKIPPED_ROUTE_MISSING, null);
             applyFailureDecision(claimed, failurePolicy.decideRoutingFailure(claimed.attempts(), claimed.maxAttempts()));
             return;
         }
@@ -985,23 +966,23 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 log.warn("DeferX 任务载荷解码失败: taskId=" + claimed.taskId()
                         + ", eventType=" + claimed.eventType()
                         + ", reason=" + decodeDecision.lastError());
-                emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_DECODE_FAILED, null);
+                emitHandoff(claimed, HandoffOutcome.SKIPPED_DECODE_FAILED, null);
                 applyFailureDecision(claimed, decodeDecision);
                 return;
             }
             scheduleNextRenew(renewHandle);
             // 领取提交确认之后、监听入口计时之前触发，仅供受控注入交接等待
-            notifyBeforeHandoffSafely(claimed);
+            observability.notifyBeforeHandoff(claimed.taskId(), claimed.claimToken(), claimed.eventType());
             if (claimed.ownershipLost().get()) {
                 log.warn("DeferX 交接前已明确失权，跳过监听执行: " + claimed.taskId());
-                emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_OWNERSHIP_LOST, null);
+                emitHandoff(claimed, HandoffOutcome.SKIPPED_OWNERSHIP_LOST, null);
                 return;
             }
             // 在真实进入业务监听的接手点与 stop() 关闸之间加短临界区复核世代，
             // 杜绝关停或零预算重启后仍在排队/解码的任务首次进入业务监听。
             if (isGenerationClosed(expectedGeneration)) {
                 log.info("DeferX Worker 交接前已关停或切换世代，跳过监听执行: " + claimed.taskId());
-                emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+                emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                 return;
             }
             // 监听入口单调时钟必须采在 onBeforeHandoff 之后，确保交接等待只计入 HANDOFF
@@ -1010,7 +991,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             Long handoffNanos = committedAtNanos != null
                     ? Math.max(0L, listenerEnteredAtNanos - committedAtNanos)
                     : null;
-            emitHandoffSafely(claimed, HandoffOutcome.ENTERED, handoffNanos);
+            emitHandoff(claimed, HandoffOutcome.ENTERED, handoffNanos);
             // 领取事务已提交。监听不得包在任何 DeferX 事务内，以免占用回写连接。
             Throwable failure = invokeListener(metadata, event, claimed, listenerEnteredAtNanos);
             if (failure == null) {
@@ -1121,8 +1102,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             return;
         }
         if (write.terminalFailure() != null) {
-            // 仅 DB 确认提交 FAILED 后发射最终失败低基数计数与脱敏日志
-            emitTerminalFailureSafely(write.terminalFailure());
+            // 仅 DB 确认提交 FAILED 后发射最终失败低基数计数、脱敏日志与通知
+            observability.emitTerminalFailure(write.terminalFailure());
             return;
         }
         if (write.executeAt() != null && redisIndex != null) {
@@ -1149,13 +1130,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 method.invoke(metadata.listenerBean(), event);
             }
             long durationNanos = Math.max(0L, System.nanoTime() - listenerEnteredAtNanos);
-            emitListenerSafely(new ListenerEvent(
+            observability.emitListener(new ListenerEvent(
                     claimed.taskId(), claimed.claimToken(), claimed.eventType(),
                     claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.SUCCESS, durationNanos));
             return null;
         } catch (InvocationTargetException ex) {
             long durationNanos = Math.max(0L, System.nanoTime() - listenerEnteredAtNanos);
-            emitListenerSafely(new ListenerEvent(
+            observability.emitListener(new ListenerEvent(
                     claimed.taskId(), claimed.claimToken(), claimed.eventType(),
                     claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.EXCEPTION, durationNanos));
             Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
@@ -1228,7 +1209,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             return;
         }
-        emitTerminalFailureSafely(new TerminalFailureEvent(
+        observability.emitTerminalFailure(new TerminalFailureEvent(
                 claimed.taskId(),
                 claimed.claimToken(),
                 claimed.eventType(),
@@ -1261,7 +1242,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         Long scheduledToFinishedMillis = (scheduledAt != null && finishedAt != null)
                 ? Duration.between(scheduledAt, finishedAt).toMillis()
                 : null;
-        emitTaskSuccessSafely(new TaskSuccessEvent(
+        observability.emitTaskSuccess(new TaskSuccessEvent(
                 claimed.taskId(),
                 claimed.claimToken(),
                 claimed.eventType(),
@@ -1286,7 +1267,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         for (int attemptIndex = 1; attemptIndex <= MAX_WRITEBACK_ATTEMPTS; attemptIndex++) {
             result = attempt.get();
             DbOutcomeKind outcome = result.outcome();
-            emitWritebackSafely(new WritebackEvent(
+            observability.emitWriteback(new WritebackEvent(
                     claimed.taskId(),
                     claimed.claimToken(),
                     claimed.eventType(),
@@ -1344,120 +1325,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private void notifyDbCallSafely(DbCallEvent event) {
-        try {
-            diagnosticObserver.onDbCall(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX 诊断观察者回调异常", ex);
-        }
-    }
-
-    private void notifyBeforeHandoffSafely(ClaimedTask claimed) {
-        try {
-            diagnosticObserver.onBeforeHandoff(claimed.taskId(), claimed.claimToken(), claimed.eventType());
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onBeforeHandoff 回调异常", ex);
-        }
-    }
-
-    private void emitClaimStageSafely(ClaimStageEvent event) {
-        observability.recordClaim(event);
-        try {
-            diagnosticObserver.onClaimStage(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onClaimStage 回调异常", ex);
-        }
-    }
-
-    private void emitHandoffSafely(ClaimedTask claimed, HandoffOutcome outcome, Long durationNanos) {
-        HandoffEvent event = new HandoffEvent(
+    private void emitHandoff(ClaimedTask claimed, HandoffOutcome outcome, Long durationNanos) {
+        observability.emitHandoff(new HandoffEvent(
                 claimed.taskId(),
                 claimed.claimToken(),
                 claimed.eventType(),
                 claimed.trace().discoverySource(),
                 outcome,
-                durationNanos);
-        observability.recordHandoff(event);
-        try {
-            diagnosticObserver.onHandoff(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onHandoff 回调异常", ex);
-        }
-    }
-
-    private void emitListenerSafely(ListenerEvent event) {
-        observability.recordListener(event);
-        try {
-            diagnosticObserver.onListener(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onListener 回调异常", ex);
-        }
-    }
-
-    private void emitWritebackSafely(WritebackEvent event) {
-        observability.recordWriteback(event);
-        try {
-            diagnosticObserver.onWriteback(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onWriteback 回调异常", ex);
-        }
-    }
-
-    private void emitTaskSuccessSafely(TaskSuccessEvent event) {
-        observability.recordTaskSuccess(event);
-        try {
-            diagnosticObserver.onTaskSuccess(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onTaskSuccess 回调异常", ex);
-        }
-    }
-
-    private void emitTerminalFailureSafely(TerminalFailureEvent event) {
-        observability.recordTerminalFailure(event);
-        try {
-            diagnosticObserver.onTerminalFailure(event);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX onTerminalFailure 回调异常", ex);
-        }
-        // 仅在 DB 确认 COMMITTED 后于收尾线程同步触发公开回调；逐个隔离异常，绝不阻塞槽位释放或影响终态
-        List<DeferXTerminalFailureNotifier> notifiers = this.terminalFailureNotifiers;
-        if (event == null || notifiers.isEmpty()) {
-            return;
-        }
-        DeferXTerminalFailureEvent publicEvent = toPublicTerminalFailureEvent(event);
-        if (publicEvent == null) {
-            return;
-        }
-        for (DeferXTerminalFailureNotifier notifier : notifiers) {
-            if (notifier == null) {
-                continue;
-            }
-            try {
-                notifier.onTerminalFailure(publicEvent);
-            } catch (RuntimeException ex) {
-                log.warn("DeferX 最终失败通知回调异常（已隔离）: taskId=" + publicEvent.taskId()
-                        + ", eventType=" + publicEvent.eventType()
-                        + ", notifier=" + notifier.getClass().getName()
-                        + ", errorType=" + ex.getClass().getName());
-            }
-        }
-    }
-
-    private static DeferXTerminalFailureEvent toPublicTerminalFailureEvent(TerminalFailureEvent event) {
-        if (event.taskId() == null || event.category() == null
-                || event.subReason() == null || event.finishedAt() == null) {
-            log.warn("DeferX 跳过公开最终失败通知：内部事件缺少必需字段, taskId=" + event.taskId());
-            return null;
-        }
-        return new DeferXTerminalFailureEvent(
-                event.taskId(),
-                WorkerObservability.safeEventType(event.eventType()),
-                event.attempts(),
-                event.maxAttempts(),
-                event.category(),
-                event.subReason(),
-                event.lastError(),
-                event.finishedAt());
+                durationNanos));
     }
 
     private void releaseUnusedSlots(int count) {
@@ -1555,7 +1430,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     redisPopsAtLastIdle = redisPops.get();
                     lastRedisHeadWait = plan.headWait();
                 }
-                notifyIdleWaitEnteredSafely(waitMillis, slots.availablePermits());
+                observability.notifyIdleWaitEntered(waitMillis, slots.availablePermits());
                 boolean interrupted = false;
                 try {
                     monitor.wait(waitMillis);
@@ -1579,7 +1454,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 } else {
                     wakeReason = "SPURIOUS";
                 }
-                notifyIdleWaitExitedSafely(wakeReason, elapsedNanos);
+                observability.notifyIdleWaitExited(wakeReason, elapsedNanos);
                 if (redisIndex != null) {
                     boolean waitCompleted = elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(waitMillis)
                             || (plan.headWait() != null && System.currentTimeMillis() >= plan.headWait().score());
@@ -1595,22 +1470,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             } else if (redisIndex != null && observedWake != redisWakeVersion) {
                 pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
             }
-        }
-    }
-
-    private void notifyIdleWaitEnteredSafely(long waitMillis, int availableSlots) {
-        try {
-            diagnosticObserver.onIdleWaitEntered(waitMillis, availableSlots);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX 诊断观察者 onIdleWaitEntered 异常，已忽略", ex);
-        }
-    }
-
-    private void notifyIdleWaitExitedSafely(String wakeReason, long elapsedNanos) {
-        try {
-            diagnosticObserver.onIdleWaitExited(wakeReason, elapsedNanos);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX 诊断观察者 onIdleWaitExited 异常，已忽略", ex);
         }
     }
 
