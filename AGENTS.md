@@ -36,6 +36,16 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=PostgresBaselineProbeContainerTest
 ```
 
+## 设计与评审原则：框架责任边界
+
+> 框架保证自己能够控制的行为；对于无法控制的外部行为，提供隔离机制、可观测性、明确的接入契约和排查指引，而不是无限增加兜底逻辑。
+
+设计或评审故障处理方案时，先回答三个问题：
+
+1. **框架能保证什么？** 用代码落实，并用失败场景的回归测试证明。例如，Worker 能控制自己写入日志的内容，不能只提醒业务方别在异常中携带敏感信息。
+2. **外部行为失控时，影响能限制在哪里？** 说明资源上限、失败信号和剩余风险。例如，租约过期后框架能拒绝旧执行者回写，但不能保证业务线程已经退出（[ADR-0012](docs/adr/0012-worker-capacity-lease-and-shutdown.md)）。
+3. **接入方如何验证和排查？** 写清接入方需要设置的边界、可观察的信号和复验方法，更新[使用手册](docs/guides/usage-guide.md)或[接入审查护栏](skills/deferx-integration/references/review-guardrails.md)。新增重试、线程池或配置项前，先说明它能提供什么可验证的新保证，以及代价由谁承担。
+
 ## 架构与修改红线
 
 - **不重开已批准的 ADR**：ADR 标题下标注「已确认」的内容视为定案；待决项集中在 `docs/reviews/2026-12-23-v1-scope-alignment.md`。
