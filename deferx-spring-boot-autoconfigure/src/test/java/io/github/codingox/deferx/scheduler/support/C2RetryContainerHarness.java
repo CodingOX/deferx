@@ -932,7 +932,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         @DeferXListener(maxAttempts = LISTENER_MAX_ATTEMPTS, initialBackoff = "20s", maxBackoff = "60s")
         public void onTimeout(OrderTimeoutEvent event, DeferXContext context) {
             ListenerGate.invocations.incrementAndGet();
-            ListenerGate.executionId.set(context.executionId());
+            ListenerGate.executionId.set(context.taskId());
             ListenerGate.attempt.set(context.attempt());
             ListenerGate.maxAttempts.set(context.maxAttempts());
             awaitObservation(ListenerGate.entered, ListenerGate.release, ListenerGate.returned);
@@ -949,7 +949,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         @DeferXListener(maxAttempts = 1, initialBackoff = "20s", maxBackoff = "60s")
         public void onTimeout(Cap1TimeoutEvent event, DeferXContext context) {
             ListenerGate.invocations.incrementAndGet();
-            ListenerGate.executionId.set(context.executionId());
+            ListenerGate.executionId.set(context.taskId());
             ListenerGate.attempt.set(context.attempt());
             ListenerGate.maxAttempts.set(context.maxAttempts());
             awaitObservation(ListenerGate.entered, ListenerGate.release, ListenerGate.returned);
@@ -966,7 +966,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         @DeferXListener(maxAttempts = LISTENER_MAX_ATTEMPTS, initialBackoff = "20s", maxBackoff = "60s")
         public void onTimeout(NonRetryableTimeoutEvent event, DeferXContext context) {
             ListenerGate.invocations.incrementAndGet();
-            ListenerGate.executionId.set(context.executionId());
+            ListenerGate.executionId.set(context.taskId());
             ListenerGate.attempt.set(context.attempt());
             ListenerGate.maxAttempts.set(context.maxAttempts());
             awaitObservation(ListenerGate.entered, ListenerGate.release, ListenerGate.returned);
@@ -983,7 +983,7 @@ public final class C2RetryContainerHarness implements AutoCloseable {
         @DeferXListener(maxAttempts = LISTENER_MAX_ATTEMPTS, initialBackoff = "20s", maxBackoff = "60s")
         public void onTimeout(RetrySuccessEvent event, DeferXContext context) {
             int n = RetrySuccessGate.invocations.incrementAndGet();
-            RetrySuccessGate.executionIds.add(context.executionId());
+            RetrySuccessGate.executionIds.add(context.taskId());
             RetrySuccessGate.attempts.add(context.attempt());
             RetrySuccessGate.maxAttempts.add(context.maxAttempts());
             if (n == 1) {

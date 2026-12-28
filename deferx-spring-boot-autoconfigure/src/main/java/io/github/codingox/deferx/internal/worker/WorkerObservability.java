@@ -1,5 +1,7 @@
 package io.github.codingox.deferx.internal.worker;
 
+import io.github.codingox.deferx.TerminalFailureCategory;
+import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
@@ -9,9 +11,7 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcom
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerOutcome;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureCategory;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -310,7 +310,7 @@ public final class WorkerObservability {
                 + " maxAttempts=" + event.maxAttempts()
                 + " category=" + sanitizeToken(event.category())
                 + " subReason=" + sanitizeToken(event.subReason())
-                + " lastError=" + sanitizeToken(event.sanitizedLastError())
+                + " lastError=" + sanitizeToken(event.lastError())
                 + " finishedAt=" + sanitizeToken(event.finishedAt());
     }
 
@@ -378,7 +378,7 @@ public final class WorkerObservability {
         return Map.copyOf(copy);
     }
 
-    private static String safeEventType(String eventType) {
+    static String safeEventType(String eventType) {
         return eventType == null || eventType.isBlank() ? "UNKNOWN" : eventType;
     }
 

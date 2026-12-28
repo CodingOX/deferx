@@ -85,8 +85,8 @@ class DeferXObservabilityAndNotifierUnitTest {
         bridge.recordTaskSuccess("NO_LATENCY", null);
         bridge.recordTerminalFailure(
                 "ORDER_CLOSE",
-                WorkerDiagnostics.TerminalFailureCategory.ATTEMPTS_EXHAUSTED,
-                WorkerDiagnostics.TerminalFailureSubReason.LISTENER);
+                TerminalFailureCategory.ATTEMPTS_EXHAUSTED,
+                TerminalFailureSubReason.LISTENER);
 
         assertThat(registry.get("deferx.worker.discovery")
                 .tag("source", "DB").counter().count()).isEqualTo(1.0);
@@ -147,8 +147,8 @@ class DeferXObservabilityAndNotifierUnitTest {
             @Override
             public void recordTerminalFailure(
                     String eventType,
-                    WorkerDiagnostics.TerminalFailureCategory category,
-                    WorkerDiagnostics.TerminalFailureSubReason subReason) {
+                    TerminalFailureCategory category,
+                    TerminalFailureSubReason subReason) {
                 throw new RuntimeException("terminal metrics boom");
             }
         });
@@ -177,15 +177,15 @@ class DeferXObservabilityAndNotifierUnitTest {
         recordTerminal.setAccessible(true);
         recordTerminal.invoke(obs, new WorkerDiagnostics.TerminalFailureEvent(
                 UUID.randomUUID(), UUID.randomUUID(), "ALPHA", 2, 2,
-                WorkerDiagnostics.TerminalFailureCategory.NON_RETRYABLE,
-                WorkerDiagnostics.TerminalFailureSubReason.LISTENER,
+                TerminalFailureCategory.NON_RETRYABLE,
+                TerminalFailureSubReason.LISTENER,
                 "LISTENER:boom", now));
 
         assertThat(obs.snapshot().terminalFailureCounts().get(
                 new WorkerObservability.TerminalFailureCounterKey(
                         "ALPHA",
-                        WorkerDiagnostics.TerminalFailureCategory.NON_RETRYABLE,
-                        WorkerDiagnostics.TerminalFailureSubReason.LISTENER)))
+                        TerminalFailureCategory.NON_RETRYABLE,
+                        TerminalFailureSubReason.LISTENER)))
                 .isEqualTo(1L);
     }
 
@@ -218,8 +218,8 @@ class DeferXObservabilityAndNotifierUnitTest {
                 "ORDER_CLOSE",
                 5,
                 5,
-                WorkerDiagnostics.TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED,
-                WorkerDiagnostics.TerminalFailureSubReason.LEASE_EXPIRED,
+                TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED,
+                TerminalFailureSubReason.LEASE_EXPIRED,
                 "LEASE:expired",
                 finishedAt);
 
@@ -244,6 +244,22 @@ class DeferXObservabilityAndNotifierUnitTest {
                 .tag("category", "LEASE_EXPIRED_EXHAUSTED")
                 .tag("sub_reason", "LEASE_EXPIRED")
                 .counter().count()).isEqualTo(1.0);
+
+        // 空白 eventType 复用 WorkerObservability.safeEventType 归一为 UNKNOWN
+        captured.set(null);
+        emit.invoke(worker, new WorkerDiagnostics.TerminalFailureEvent(
+                taskId,
+                UUID.randomUUID(),
+                "   ",
+                1,
+                1,
+                TerminalFailureCategory.NON_RETRYABLE,
+                TerminalFailureSubReason.LISTENER,
+                null,
+                finishedAt));
+        assertThat(captured.get()).isNotNull();
+        assertThat(captured.get().eventType()).isEqualTo("UNKNOWN");
+        assertThat(captured.get().lastError()).isNull();
     }
 
     @Test

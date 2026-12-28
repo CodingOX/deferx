@@ -4,6 +4,8 @@ import io.github.codingox.deferx.DeferXContext;
 import io.github.codingox.deferx.DeferXTerminalFailureEvent;
 import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
 import io.github.codingox.deferx.NonRetryableDeferXException;
+import io.github.codingox.deferx.TerminalFailureCategory;
+import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
@@ -23,9 +25,7 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcom
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerOutcome;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureCategory;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WorkerDiagnosticObserver;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
 import org.apache.commons.logging.Log;
@@ -1360,8 +1360,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                             return TxDecision.committed(new TerminalFailureWrite(dbNow));
                         }));
         if (result.outcome() != DbOutcomeKind.COMMITTED || result.value() == null) {
-            log.warn("DeferX 最终失败回写未生效: taskId=" + claimed.taskId()
-                    + ", outcome=" + result.outcome(), result.error());
+            if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
+                log.warn("DeferX 最终失败回写未确认成功: taskId=" + claimed.taskId()
+                        + ", outcome=" + result.outcome(), result.error());
+            }
             return;
         }
         emitTerminalFailureSafely(new TerminalFailureEvent(
@@ -1712,34 +1714,15 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             log.warn("DeferX 跳过公开最终失败通知：内部事件缺少必需字段, taskId=" + event.taskId());
             return null;
         }
-        String eventType = event.eventType() == null || event.eventType().isBlank()
-                ? "UNKNOWN" : event.eventType();
         return new DeferXTerminalFailureEvent(
                 event.taskId(),
-                eventType,
+                WorkerObservability.safeEventType(event.eventType()),
                 event.attempts(),
                 event.maxAttempts(),
-                mapCategory(event.category()),
-                mapSubReason(event.subReason()),
-                event.sanitizedLastError(),
+                event.category(),
+                event.subReason(),
+                event.lastError(),
                 event.finishedAt());
-    }
-
-    private static io.github.codingox.deferx.TerminalFailureCategory mapCategory(TerminalFailureCategory category) {
-        return switch (category) {
-            case NON_RETRYABLE -> io.github.codingox.deferx.TerminalFailureCategory.NON_RETRYABLE;
-            case ATTEMPTS_EXHAUSTED -> io.github.codingox.deferx.TerminalFailureCategory.ATTEMPTS_EXHAUSTED;
-            case LEASE_EXPIRED_EXHAUSTED -> io.github.codingox.deferx.TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED;
-        };
-    }
-
-    private static io.github.codingox.deferx.TerminalFailureSubReason mapSubReason(TerminalFailureSubReason subReason) {
-        return switch (subReason) {
-            case LISTENER -> io.github.codingox.deferx.TerminalFailureSubReason.LISTENER;
-            case DECODE -> io.github.codingox.deferx.TerminalFailureSubReason.DECODE;
-            case ROUTE_MISSING -> io.github.codingox.deferx.TerminalFailureSubReason.ROUTE_MISSING;
-            case LEASE_EXPIRED -> io.github.codingox.deferx.TerminalFailureSubReason.LEASE_EXPIRED;
-        };
     }
 
     private void rollbackQuietly(TransactionStatus status) {
@@ -2143,7 +2126,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 String eventType,
                 int attempts,
                 int maxAttempts,
-                String sanitizedLastError,
+                String lastError,
                 TerminalFailureSubReason subReason,
                 Instant finishedAt) {
             return new RecoveryWrite(true, taskId, null, new TerminalFailureEvent(
@@ -2154,11 +2137,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     maxAttempts,
                     TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED,
                     subReason,
-                    sanitizedLastError,
+                    lastError,
                     finishedAt));
         }
     }
 
-    private record WorkerDeferXContext(UUID executionId, int attempt, int maxAttempts) implements DeferXContext {
+    private record WorkerDeferXContext(UUID taskId, int attempt, int maxAttempts) implements DeferXContext {
     }
 }

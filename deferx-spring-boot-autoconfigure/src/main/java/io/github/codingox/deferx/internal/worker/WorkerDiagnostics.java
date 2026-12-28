@@ -1,5 +1,7 @@
 package io.github.codingox.deferx.internal.worker;
 
+import io.github.codingox.deferx.TerminalFailureCategory;
+import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.jdbc.DeferXDbTimeouts;
 
 import java.time.Instant;
@@ -67,25 +69,6 @@ public final class WorkerDiagnostics {
     public enum ListenerOutcome {
         SUCCESS,
         EXCEPTION
-    }
-
-    /**
-     * 已确认提交的最终失败主分类。
-     */
-    public enum TerminalFailureCategory {
-        NON_RETRYABLE,
-        ATTEMPTS_EXHAUSTED,
-        LEASE_EXPIRED_EXHAUSTED
-    }
-
-    /**
-     * 已确认提交的最终失败低基数子原因。
-     */
-    public enum TerminalFailureSubReason {
-        LISTENER,
-        DECODE,
-        ROUTE_MISSING,
-        LEASE_EXPIRED
     }
 
     public record DbCallEvent(
@@ -214,7 +197,7 @@ public final class WorkerDiagnostics {
             int maxAttempts,
             TerminalFailureCategory category,
             TerminalFailureSubReason subReason,
-            String sanitizedLastError,
+            String lastError,
             Instant finishedAt
     ) {
     }

@@ -1,7 +1,6 @@
 package io.github.codingox.deferx;
 
 import java.time.Instant;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -16,7 +15,7 @@ import java.util.UUID;
  * @param executeAt   下一次可领取时间
  * @param attempts    已消耗的执行尝试次数
  * @param maxAttempts 最大尝试次数
- * @param remark      可选任务备注
+ * @param remark      可选任务备注，未填写时为 {@code null}
  *
  * @author CodingOX
  * @since 2026-12-23
@@ -28,5 +27,5 @@ public record DeferXSnapshot(
         Instant executeAt,
         int attempts,
         int maxAttempts,
-        Optional<String> remark) {
+        String remark) {
 }

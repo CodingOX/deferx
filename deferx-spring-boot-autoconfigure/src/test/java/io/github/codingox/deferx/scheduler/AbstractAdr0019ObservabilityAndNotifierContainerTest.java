@@ -237,13 +237,13 @@ abstract class AbstractAdr0019ObservabilityAndNotifierContainerTest {
                 e -> expiredId.equals(e.taskId()), EVENT_WAIT, "等待 LEASE_EXPIRED_EXHAUSTED 回调");
         assertThat(expiredEvt.category()).isEqualTo(TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED);
         assertThat(expiredEvt.subReason()).isEqualTo(TerminalFailureSubReason.LEASE_EXPIRED);
-        assertThat(expiredEvt.sanitizedLastError()).isEqualTo("LEASE:expired");
+        assertThat(expiredEvt.lastError()).isEqualTo("LEASE:expired");
 
         // 校验首回调抛异常未阻断次回调、未破坏终态、且脱敏无敏感字面量
         assertThat(NotifierState.throwingCalls.get()).isEqualTo(3);
         assertThat(NotifierState.received).hasSize(3);
         for (DeferXTerminalFailureEvent evt : NotifierState.received) {
-            assertThat(String.valueOf(evt.sanitizedLastError()))
+            assertThat(String.valueOf(evt.lastError()))
                     .doesNotContain(SECRET_PAYLOAD)
                     .doesNotContain(SECRET_BIZ_KEY)
                     .doesNotContain(SECRET_REMARK)

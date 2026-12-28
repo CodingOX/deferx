@@ -1,5 +1,7 @@
 package io.github.codingox.deferx.internal.worker;
 
+import io.github.codingox.deferx.TerminalFailureCategory;
+import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
@@ -7,9 +9,7 @@ import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureCategory;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureSubReason;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -75,7 +75,7 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
         assertThat(events).singleElement().satisfies(e -> {
             assertThat(e.category()).isEqualTo(TerminalFailureCategory.ATTEMPTS_EXHAUSTED);
             assertThat(e.subReason()).isEqualTo(TerminalFailureSubReason.ROUTE_MISSING);
-            assertThat(e.sanitizedLastError()).isEqualTo("ROUTE:missing");
+            assertThat(e.lastError()).isEqualTo("ROUTE:missing");
         });
         assertThat(logs).singleElement().satisfies(line -> {
             assertThat(line).contains("event=deferx.task.terminal_failed")
@@ -132,7 +132,7 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
         assertThat(decodeEvents).singleElement().satisfies(e -> {
             assertThat(e.category()).isEqualTo(TerminalFailureCategory.ATTEMPTS_EXHAUSTED);
             assertThat(e.subReason()).isEqualTo(TerminalFailureSubReason.DECODE);
-            assertThat(e.sanitizedLastError()).startsWith("DECODE:").doesNotContain("RAW_EX_MSG_SECRET");
+            assertThat(e.lastError()).startsWith("DECODE:").doesNotContain("RAW_EX_MSG_SECRET");
         });
         assertThat(decodeWorker.observabilitySnapshot().terminalFailureCounts().get(
                 new WorkerObservability.TerminalFailureCounterKey(
@@ -187,7 +187,7 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
         assertThat(events).singleElement().satisfies(e -> {
             assertThat(e.category()).isEqualTo(TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED);
             assertThat(e.subReason()).isEqualTo(TerminalFailureSubReason.ROUTE_MISSING);
-            assertThat(e.sanitizedLastError()).isEqualTo("ROUTE:missing");
+            assertThat(e.lastError()).isEqualTo("ROUTE:missing");
         });
         assertThat(logs).singleElement().satisfies(line -> assertThat(line)
                 .contains("category=LEASE_EXPIRED_EXHAUSTED")

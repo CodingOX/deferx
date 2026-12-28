@@ -16,7 +16,7 @@ import java.util.UUID;
  * @param maxAttempts 创建时固定的最大领取次数
  * @param category 最终失败主分类
  * @param subReason 最终失败低基数子原因
- * @param sanitizedLastError 已脱敏并限长的失败摘要，可为 {@code null}
+ * @param lastError 已脱敏并限长的失败摘要，不含原始异常消息或堆栈，可为 {@code null}
  * @param finishedAt DB 写入终态的时间
  * @author CodingOX
  * @since 2026-12-25
@@ -28,7 +28,7 @@ public record DeferXTerminalFailureEvent(
         int maxAttempts,
         TerminalFailureCategory category,
         TerminalFailureSubReason subReason,
-        String sanitizedLastError,
+        String lastError,
         Instant finishedAt
 ) {
 

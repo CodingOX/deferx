@@ -8,14 +8,14 @@ import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.ScheduleResult;
+import io.github.codingox.deferx.TerminalFailureCategory;
+import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureCategory;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerObservability;
 import io.github.codingox.deferx.probe.DualReplicaTestHarness;
 import io.github.codingox.deferx.scheduler.support.CommitFaultDataSource;
@@ -196,7 +196,7 @@ abstract class AbstractIssue14TerminalFailureDiagnosticsContainerTest {
                 e -> expiredId.equals(e.taskId()), EVENT_WAIT, "等待 LEASE_EXPIRED_EXHAUSTED 事件");
         assertThat(expiredEvt.category()).isEqualTo(TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED);
         assertThat(expiredEvt.subReason()).isEqualTo(TerminalFailureSubReason.LEASE_EXPIRED);
-        assertThat(expiredEvt.sanitizedLastError()).isEqualTo("LEASE:expired");
+        assertThat(expiredEvt.lastError()).isEqualTo("LEASE:expired");
 
         // 校验 findTerminalFailedById 完整且 DeferXScheduler.find() 返回 empty
         for (UUID id : List.of(exhaustedId, nonRetryId, expiredId)) {

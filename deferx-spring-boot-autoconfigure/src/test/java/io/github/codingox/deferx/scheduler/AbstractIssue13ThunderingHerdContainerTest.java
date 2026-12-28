@@ -784,7 +784,7 @@ abstract class AbstractIssue13ThunderingHerdContainerTest {
         @DeferXListener
         public void onHerdTask(HerdTaskEvent event, DeferXContext context) {
             fixture.entries.incrementAndGet();
-            fixture.executedIds.add(context.executionId());
+            fixture.executedIds.add(context.taskId());
         }
     }
 

@@ -1,12 +1,12 @@
 package io.github.codingox.deferx.internal.metrics;
 
+import io.github.codingox.deferx.TerminalFailureCategory;
+import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcome;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerOutcome;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureCategory;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureSubReason;
 import io.github.codingox.deferx.internal.worker.WorkerObservability;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;

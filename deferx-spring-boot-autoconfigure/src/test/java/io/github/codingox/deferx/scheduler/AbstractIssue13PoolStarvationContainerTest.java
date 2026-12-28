@@ -741,7 +741,7 @@ abstract class AbstractIssue13PoolStarvationContainerTest {
         @DeferXListener
         public void onTimeout(OrderTimeoutEvent event, DeferXContext context) {
             fixture.entries.incrementAndGet();
-            fixture.lastExecutionId.set(context.executionId());
+            fixture.lastExecutionId.set(context.taskId());
             fixture.lastAttempt.set(context.attempt());
             fixture.enteredNanos.compareAndSet(0L, System.nanoTime());
             fixture.entered.countDown();

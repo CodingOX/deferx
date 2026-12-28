@@ -11,13 +11,14 @@ import java.util.UUID;
 public interface DeferXContext {
 
     /**
-     * 跨重试稳定的任务 ID（{@code taskId}），可用于业务副作用幂等去重。
+     * 跨重试稳定的任务唯一 ID，可用于同任务重试的业务副作用幂等去重。
      *
-     * <p>区别于每轮领取更换的领取标识（{@code claimToken}）。</p>
+     * <p>与 {@link ScheduleResult.Created#taskId()}、{@link DeferXSnapshot#taskId()} 及
+     * {@link DeferXTerminalFailureEvent#taskId()} 为同一标识，区别于内部每轮领取更换的领取标识（{@code claimToken}）。</p>
      *
-     * @return 任务 ID（{@code taskId}）
+     * @return 任务 ID
      */
-    UUID executionId();
+    UUID taskId();
 
     /**
      * 当前尝试序号（从 1 开始递增）。

@@ -88,17 +88,30 @@ class TerminalFailureSpiContractTest {
                 TerminalFailureSubReason.LISTENER, null, now))
                 .isInstanceOf(IllegalArgumentException.class);
 
-        // 允许 sanitizedLastError 为 null
+        // 允许 lastError 为 null
         DeferXTerminalFailureEvent nullErr = new DeferXTerminalFailureEvent(
                 taskId, "EVT", 0, 0, TerminalFailureCategory.NON_RETRYABLE,
                 TerminalFailureSubReason.LISTENER, null, now);
-        assertThat(nullErr.sanitizedLastError()).isNull();
+        assertThat(nullErr.lastError()).isNull();
 
         Set<String> forbidden = Set.of("payload", "businesskey", "remark", "claimtoken", "exception");
         List<String> componentNames = Arrays.stream(DeferXTerminalFailureEvent.class.getRecordComponents())
                 .map(RecordComponent::getName)
                 .map(n -> n.toLowerCase(Locale.ROOT))
                 .toList();
-        assertThat(componentNames).noneMatch(forbidden::contains);
+        assertThat(componentNames)
+                .contains("lasterror")
+                .doesNotContain("sanitizedlasterror")
+                .noneMatch(forbidden::contains);
+
+        // DeferXSnapshot 与 DeferXTerminalFailureEvent 统一使用可空 String，不包 Optional
+        DeferXSnapshot nullRemark = new DeferXSnapshot(
+                taskId, ActiveTaskStatus.PENDING, now, now, 0, 3, null);
+        assertThat(nullRemark.remark()).isNull();
+        assertThat(Arrays.stream(DeferXContext.class.getMethods())
+                .map(java.lang.reflect.Method::getName)
+                .toList())
+                .contains("taskId", "attempt", "maxAttempts")
+                .doesNotContain("executionId");
     }
 }

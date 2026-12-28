@@ -57,7 +57,7 @@ abstract class AbstractIssue8SnapshotRescheduleCancelContainerTest {
             softly.assertThat(snapshot.executeAt()).isEqualTo(scheduledAt);
             softly.assertThat(snapshot.attempts()).isZero();
             softly.assertThat(snapshot.maxAttempts()).isEqualTo(5);
-            softly.assertThat(snapshot.remark()).contains("超时关单");
+            softly.assertThat(snapshot.remark()).isEqualTo("超时关单");
         });
 
         assertThat(Arrays.stream(DeferXSnapshot.class.getRecordComponents()).map(RecordComponent::getName))
@@ -97,7 +97,7 @@ abstract class AbstractIssue8SnapshotRescheduleCancelContainerTest {
             softly.assertThat(snapshot.executeAt()).isEqualTo(scheduledAt);
             softly.assertThat(snapshot.attempts()).isEqualTo(1);
             softly.assertThat(snapshot.maxAttempts()).isEqualTo(5);
-            softly.assertThat(snapshot.remark()).contains("处理中");
+            softly.assertThat(snapshot.remark()).isEqualTo("处理中");
         });
     }
 

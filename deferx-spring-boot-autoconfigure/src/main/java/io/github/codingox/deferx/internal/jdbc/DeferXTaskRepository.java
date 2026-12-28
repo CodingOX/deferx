@@ -1418,7 +1418,7 @@ public final class DeferXTaskRepository {
                 readInstant(rs, "execute_at"),
                 rs.getInt("attempts"),
                 rs.getInt("max_attempts"),
-                Optional.ofNullable(rs.getString("remark"))
+                rs.getString("remark")
         );
     }
 
