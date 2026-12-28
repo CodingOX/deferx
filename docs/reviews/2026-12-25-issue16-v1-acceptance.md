@@ -96,9 +96,9 @@
 
 1. **Spring Boot 3.1～3.4 中间小版本**：`NOT VERIFIED`（本轮仅实测 Boot `3.0.13` 与 `3.5.16`；历史仅做过极简 UUID 启动探针，不含完整 Starter 实库验收）。
 2. **Spring Boot 3.5.16 + Connector/J 9.x 对 MySQL 5.7.44**：`NOT VERIFIED`（Run 3/Run 4 显式排除 `mysql57`，官方支持矩阵下未测 9.x 驱动连接 5.7）。
-3. **W-02 / W-03 / C1 / C2 的 Redis 路径**：`NOT VERIFIED`（均仅在纯 DB 路径验证；Redis 故障与正常索引路径仅覆盖 `#5`、`#8`、`#10`、`#13`、`#14`、`#15` 各自子集）。
+3. **W-02 / W-03 / C1 / C2 的 Redis 路径**：`NOT VERIFIED`（历史 Run 5b 仅测纯 DB 路径；**W-02 过期恢复、C2 失败重试/终态失败与 C1 双向兼容发布的 Redis 6.2 路径已于 2026-12-28 补齐双库实测，见文末补充记录**；W-03 的 Redis 路径仍未单开验证）。
 4. **W-03 规格「附小对照：已开始的监听在关停窗口内完成或超时」的双库容器用例**：`NOT VERIFIED`（历史 Run 5b 时未单开容器切片；**已于 2026-12-28 补充实测通过，见文末补充核验记录**）。
-5. **`#13` 底层 TCP RST / 网络丢包与 `COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 容器提交未知**：`NOT VERIFIED`（容器侧通过 `CommitFaultDataSource` 抛出 `08006` 模拟 `CLAIM`/`RENEW`/`COMPLETE_SUCCESS`；其余两类回写重试仅 L1 覆盖）。
+5. **`#13` 底层 TCP RST / 网络丢包与 `COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 容器提交未知**：`NOT VERIFIED`（历史 Run 5b 容器侧仅覆盖 `CLAIM`/`RENEW`/`COMPLETE_SUCCESS`；**`COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 容器提交未知已于 2026-12-28 补齐双库实测，见文末补充记录**；底层 TCP RST / 网络丢包仍未模拟）。
 6. **Redis Cluster / 哨兵 / 托管代理 / Redis 5.0 实机**：`NOT VERIFIED`（仅实测单机 Redis `6.2.24`）。
 7. **本轮原生 `linux/x86_64` 全量复验**：`NOT VERIFIED`（本机为 Docker `29.8.2 aarch64`；MySQL `5.7.44` 为 `linux/amd64` 仿真执行，PG `15.20`、MySQL `8.0.45` 与 Redis `6.2.24` 均为 `linux/arm64`）。
 8. **历史与外部跟踪项**：
@@ -161,3 +161,5 @@
 ## 2026-12-28 后续补充核验记录（不改写历史 Run 5b 原表）
 
 - **W-03 附小对照（已开始监听在关停窗口内完成或超时）**：`VERIFIED`（纯 DB，MySQL `5.7.44` + PostgreSQL `15.20`，JDK `17.0.15`）。新增 `AbstractW03ShutdownInFlightListenerContainerTest` 及双库子类 `MySqlW03ShutdownInFlightListenerContainerTest`（`3/0/0/0`、`20.82s`）与 `PostgresW03ShutdownInFlightListenerContainerTest`（`3/0/0/0`、`13.83s`），覆盖窗口内续租完成、窗口超时停续租由 B 接管并验证旧 A 迟到写回被拒、超时边沿在途续租按最终 DB 租约恢复，详见 [2026-12-24-w03-verification.md](2026-12-24-w03-verification.md#2026-12-28-补充实测w-03-附小对照已开始监听在关停窗口内完成或超时)。
+- **`#13` 失败回写（`COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED`）双库容器提交未知**：`VERIFIED`（MySQL `5.7.44` + PostgreSQL `15.20`，JDK `17.0.15`）。扩展 `AbstractIssue13CommitUnknownContainerTest` 新增 4 条分支（已提交丢确认命中 `EXPLICIT_REFUSAL` 立即停止、未提交断连接同 `claimToken` 重试提交，核验 `last_error` 脱敏且监听仅执行 1 次），`MySqlIssue13CommitUnknownContainerTest`（`10/0/0/0`、`24.98s`）与 `PostgresIssue13CommitUnknownContainerTest`（`10/0/0/0`、`18.17s`）合计 `20/0/0/0` 全绿，详见 [2026-12-24-issue13-verification.md](2026-12-24-issue13-verification.md#2026-12-28-补充实测complete_retry_pending--complete_terminal_failed-双库容器提交未知)。
+- **W-02 过期恢复 / C2 失败重试与终态失败 / C1 双向兼容发布的 Redis 6.2 加速路径**：`VERIFIED`（MySQL `5.7.44` / PostgreSQL `15.20` × Redis `6.2.24` 单机，JDK `17.0.15`）。新增 `AbstractRedisPathW02C2C1ContainerTest` 及双库子类 `MySqlRedisPathW02C2C1ContainerTest`（`3/0/0/0`、`17.25s`）与 `PostgresRedisPathW02C2C1ContainerTest`（`3/0/0/0`、`6.91s`），在 `scan-interval=20s` 下通过 `DiscoveryEvent` 逐条证实重试与过期恢复回灌 ZSET 后均由 `REDIS_HEAD_DUE` / `REDIS_WAKE_OR_RECHECK` 快速弹出（非 DB 兜底），终态 ZSET 零残留，且 C1 V1↔V2 双向兼容与活跃唯一去重在 Redis 路径通过。
