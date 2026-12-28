@@ -6,6 +6,35 @@
 
 暂无新增内容；下一版本变更将在此记录。
 
+## [0.1.0] - 2026-12-28
+
+> **状态：待发布。** 首个正式版，包含 [`0.1.0-RC1`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0-RC1) 的全部能力。
+> 正式附注 Tag `v0.1.0` 指向本条目所在提交，触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)；`main` 源码保持 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。
+> Tag 推送时 `autoPublish=false`：Central Portal 校验通过后需手动点击 Publish。Maven Central 正式版本一经 Portal 发布即不可覆盖。
+
+相对 `0.1.0-RC1` 的增量：
+
+### Added
+- **Redisson 唤醒订阅**：`RedisConnectionFactory` 为 `RedissonConnectionFactory` 时，唤醒频道走原生 `RTopic`，无需另引 Lettuce 或新增配置项；Lettuce 路径保持不变。双库 × Redis 6.2 容器验收覆盖到期执行、W-02/C2/C1 与 W-03 关停跨越领取提交。
+- **可独立复制的接入 Skill**：`skills/deferx-integration/` 收成自包含闭包（接入步骤、注意点、排障、19 项配置、公开 API、双库权威 DDL），业务仓整目录复制即可，不再依赖本仓 `docs/`。
+- **公开契约 Javadoc**：补齐公开 API 注释，构建期排除 `internal` 包以实现零 Javadoc 警告。
+
+### Changed
+- 同步 Lettuce 与 Redisson 客户端兼容说明及验证边界（使用手册 / 运维手册）。
+- 补齐 Spring Boot 3.1～3.4 中间小版本，以及 Connector/J 9.x 连 MySQL 5.7.44 的验收记录（基于已发布 `0.1.0-RC1` 制品）。
+
+### Fixed
+- 续租失权单测在 `countDown` 与状态更新之间的竞态，避免偶发红灯。
+
+### 发布检查清单（0.1.0，待发布）
+
+- [ ] **正式 Tag 与 GitHub Release**：基于本条目所在提交创建并推送附注 Tag `v0.1.0`；GitHub Release 应为正式版（非 Pre-release）。
+- [ ] **版本替换、L1、签名与上传**：`release.yml` 将 reactor 替换为 `0.1.0` / `<tag>v0.1.0</tag>`，跑全量 L1，GPG 签名后上传 Central Portal（`autoPublish=false`，`waitUntil=validated`）。
+- [ ] **Central 手动 Publish**：Deployment 达 `validated` 后由发布人核对 4 个 POM + 9 个 JAR，再点击 Publish。
+- [ ] **repo1.maven.org 同步核验**：4 个 POM、9 个 JAR 及对应 `.sha1` 返回 `HTTP 200`；下载的 POM 含 `<tag>v0.1.0</tag>`。
+- [ ] **独立消费者验收**：全新空本地 Maven 仓库、`-Ddeferx.version=0.1.0` 跑 `examples/order-timeout-demo` 与 `examples/kotlin-demo` 双库容器测试。
+- [ ] **发布后收尾**：回填 Run / Job / Deployment ID，将本条目状态改为已发布。
+
 ## [0.1.0-RC1] - 2026-12-28
 
 > **状态：已发布（候选版 Pre-release）。**
