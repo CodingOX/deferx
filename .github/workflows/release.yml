@@ -120,8 +120,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "GitHub Release $TAG 已存在，跳过创建。"
+          elif [[ "$VERSION" =~ -([Aa][Ll][Pp][Hh][Aa]|[Bb][Ee][Tt][Aa]|[Rr][Cc]|[Mm])[0-9A-Za-z.-]*$ ]]; then
+            gh release create "$TAG" \
+              --title "DeferX $TAG" \
+              --prerelease \
+              --generate-notes
           else
             gh release create "$TAG" \
               --title "DeferX $TAG" \
