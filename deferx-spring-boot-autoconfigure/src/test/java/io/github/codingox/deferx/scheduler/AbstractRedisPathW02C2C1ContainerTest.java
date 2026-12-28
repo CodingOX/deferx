@@ -37,6 +37,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -51,6 +52,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -316,6 +318,149 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
     }
 
     /**
+     * 场景 4（W-03 Redis 路径）：副本 A 经 Redis 弹出后在领取提交前暂停并触发关停闸门关闭；
+     * 迟到提交消耗一次领取、不进入 A 监听、ZSET 无残留；租约到期后副本 B 恢复并经 Redis 回灌再领完成 SUCCESS。
+     */
+    @Test
+    void shouldSkipLateClaimHandoffOnShutdownAndRecoverViaRedisWithoutZsetResidue() throws Exception {
+        long orderId = 60021L;
+        insertOrders(orderId);
+
+        OrderListenerControl controlA = new OrderListenerControl();
+        OrderListenerControl controlB = new OrderListenerControl();
+        DiscoveryRecorder discoveriesA = new DiscoveryRecorder();
+        DiscoveryRecorder discoveriesB = new DiscoveryRecorder();
+        ClaimCommitGate claimGateA = new ClaimCommitGate();
+
+        ConfigurableApplicationContext replicaA = null;
+        ConfigurableApplicationContext replicaB = null;
+        Thread stopping = null;
+        try {
+            replicaA = startOrderReplica(
+                    controlA,
+                    discoveriesA,
+                    claimGateA,
+                    "--deferx.worker.enabled=true",
+                    "--deferx.worker.concurrency=1",
+                    "--deferx.worker.scan-interval=20s",
+                    "--deferx.worker.recovery-interval=60s",
+                    "--deferx.worker.shutdown-timeout=3s",
+                    "--deferx.execution.lease-duration=1800ms",
+                    "--deferx.execution.renew-interval=60s",
+                    "--deferx.execution.max-duration=30s",
+                    "--deferx.retry.max-attempts=3",
+                    "--deferx.retry.initial-backoff=700ms",
+                    "--deferx.retry.max-backoff=5s"
+            );
+            DeferXScheduler schedulerA = replicaA.getBean(DeferXScheduler.class);
+            DeferXWorker workerA = replicaA.getBean(DeferXWorker.class);
+            awaitRedisSubscribed(workerA, READY_WAIT);
+
+            claimGateA.armed.set(true);
+            UUID taskId = scheduleOrder(schedulerA, orderId);
+            DualReplicaTestHarness.awaitLatch(
+                    claimGateA.ready, READY_WAIT, "副本 A 经 Redis 发现并进入领取提交前屏障");
+
+            assertThat(controlA.entries.get())
+                    .as("关停闸门关闭前不得进入监听")
+                    .isZero();
+            assertThat(readTaskIndependent(taskId).status())
+                    .as("领取提交前独立连接仍应看到 PENDING")
+                    .isEqualTo(STATUS_PENDING);
+
+            // 先关闭 A 的关停闸门，再放行迟到领取提交
+            stopping = new Thread(workerA::stop, "w03-redis-stop-a");
+            stopping.start();
+            long stopDeadline = System.nanoTime() + READY_WAIT.toNanos();
+            while (workerA.isRunning() && System.nanoTime() < stopDeadline) {
+                tick(POLL_TICK);
+            }
+            assertThat(workerA.isRunning()).as("放行领取提交前 A 的关停闸门必须已关闭").isFalse();
+
+            claimGateA.armed.set(false);
+            claimGateA.allow.countDown();
+            stopping.join(TimeUnit.SECONDS.toMillis(8));
+
+            TaskRow afterLateCommit = readTaskIndependent(taskId);
+            assertThat(controlA.entries.get())
+                    .as("关停闸门关闭后的迟到提交不得在 A 进入监听")
+                    .isZero();
+            assertThat(afterLateCommit.status()).isEqualTo(STATUS_PROCESSING);
+            assertThat(afterLateCommit.attempts()).isEqualTo(1);
+            assertThat(afterLateCommit.claimToken()).isNotNull();
+            assertThat(afterLateCommit.leaseUntil()).isNotNull();
+            assertThat(redisScore(taskId))
+                    .as("Redis 弹出领取并迟到提交后 ZSET 不得残留成员")
+                    .isNull();
+            assertThat(discoveriesA.eventsContaining(taskId))
+                    .as("副本 A 首次发现必须来自 Redis 加速路径")
+                    .isNotEmpty()
+                    .allSatisfy(event -> {
+                        assertThat(event.source()).isEqualTo("redis");
+                        assertThat(event.discoverySource()).isIn(
+                                DiscoverySource.REDIS_WAKE_OR_RECHECK, DiscoverySource.REDIS_HEAD_DUE);
+                    });
+            UUID lateTokenA = afterLateCommit.claimToken();
+
+            // 启动独立副本 B（同 Redis 前缀、20s DB 兜底、高频恢复 200ms）
+            replicaB = startOrderReplica(
+                    controlB,
+                    discoveriesB,
+                    "--deferx.worker.enabled=true",
+                    "--deferx.worker.concurrency=1",
+                    "--deferx.worker.scan-interval=20s",
+                    "--deferx.worker.recovery-interval=200ms",
+                    "--deferx.worker.shutdown-timeout=3s",
+                    "--deferx.execution.lease-duration=5s",
+                    "--deferx.execution.renew-interval=2s",
+                    "--deferx.execution.max-duration=30s",
+                    "--deferx.retry.max-attempts=3",
+                    "--deferx.retry.initial-backoff=700ms",
+                    "--deferx.retry.max-backoff=5s"
+            );
+            DeferXWorker workerB = replicaB.getBean(DeferXWorker.class);
+            awaitRedisSubscribed(workerB, READY_WAIT);
+
+            // 租约到期 → B 恢复回 PENDING 并回灌 ZSET → B 经 Redis 弹出再领完成 SUCCESS
+            TaskRow finishedByB = awaitTaskStatus(taskId, STATUS_SUCCESS, Duration.ofSeconds(10));
+            assertThat(finishedByB.attempts()).isEqualTo(2);
+            assertThat(finishedByB.claimToken()).isNull();
+            assertThat(finishedByB.finishedAt()).isNotNull();
+            assertThat(finishedByB.lastError()).isEqualTo("LEASE:expired");
+            assertThat(readOrderClosed(orderId)).isEqualTo(1);
+            assertThat(controlB.entries.get()).isEqualTo(1);
+            assertThat(redisScore(taskId)).isNull();
+
+            List<DiscoveryEvent> bHits = discoveriesB.eventsContaining(taskId);
+            assertThat(bHits)
+                    .as("B 恢复回灌 ZSET 后，再领必须由 Redis 路径命中（绝非 20s DB 兜底）")
+                    .isNotEmpty()
+                    .allSatisfy(event -> {
+                        assertThat(event.source()).isEqualTo("redis");
+                        assertThat(event.discoverySource()).isIn(
+                                DiscoverySource.REDIS_WAKE_OR_RECHECK, DiscoverySource.REDIS_HEAD_DUE);
+                    });
+            assertThat(workerB.redisPopCount()).isGreaterThanOrEqualTo(1);
+
+            System.out.println("[" + label() + " W03-Redis] lateTokenA=" + lateTokenA
+                    + " bHits=" + bHits.stream().map(DiscoveryEvent::discoverySource).toList()
+                    + " finishedByB=" + finishedByB);
+        } finally {
+            claimGateA.armed.set(false);
+            claimGateA.allow.countDown();
+            if (stopping != null) {
+                stopping.join(TimeUnit.SECONDS.toMillis(2));
+            }
+            if (replicaB != null) {
+                replicaB.close();
+            }
+            if (replicaA != null) {
+                replicaA.close();
+            }
+        }
+    }
+
+    /**
      * 场景 3（C1 Redis 路径）：同一 {@code @DeferXType} 新增可选字段后，V1 投递 / V2 消费与 V2 投递 / V1 消费
      * 均在 Redis 加速路径下双向兼容通过，且活跃唯一去重与 ZSET 一致。
      */
@@ -509,8 +654,17 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
             OrderListenerControl control,
             DiscoveryRecorder recorder,
             String... extraArgs) {
+        return startOrderReplica(control, recorder, null, extraArgs);
+    }
+
+    private ConfigurableApplicationContext startOrderReplica(
+            OrderListenerControl control,
+            DiscoveryRecorder recorder,
+            ClaimCommitGate claimCommitGate,
+            String... extraArgs) {
         return runSpringApp(OrderRedisApp.class, new ReplicaBootstrap(
-                newReplicaDataSource(), redisHost(), redisPort(), recorder, control, null, null, null, null), extraArgs);
+                newReplicaDataSource(), redisHost(), redisPort(), recorder, control, claimCommitGate,
+                null, null, null, null), extraArgs);
     }
 
     private ConfigurableApplicationContext startCompatReplica(
@@ -522,7 +676,8 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
             CountDownLatch v2Latch,
             String... extraArgs) {
         return runSpringApp(appClass, new ReplicaBootstrap(
-                newReplicaDataSource(), redisHost(), redisPort(), recorder, null, v1Ref, v1Latch, v2Ref, v2Latch), extraArgs);
+                newReplicaDataSource(), redisHost(), redisPort(), recorder, null, null,
+                v1Ref, v1Latch, v2Ref, v2Latch), extraArgs);
     }
 
     private ConfigurableApplicationContext runSpringApp(
@@ -562,10 +717,37 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
             int redisPort,
             DiscoveryRecorder discoveryRecorder,
             OrderListenerControl orderControl,
+            ClaimCommitGate claimCommitGate,
             AtomicReference<CompatOrderEventV1> v1Ref,
             CountDownLatch v1Latch,
             AtomicReference<CompatOrderEventV2> v2Ref,
             CountDownLatch v2Latch) {
+    }
+
+    static final class ClaimCommitGate {
+        final AtomicBoolean armed = new AtomicBoolean(false);
+        final CountDownLatch ready = new CountDownLatch(1);
+        final CountDownLatch allow = new CountDownLatch(1);
+    }
+
+    static final class GatedTransactionManager extends DataSourceTransactionManager {
+        private final ClaimCommitGate gate;
+
+        GatedTransactionManager(DataSource dataSource, ClaimCommitGate gate) {
+            super(dataSource);
+            this.gate = gate;
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+            if (gate != null && gate.armed.get()
+                    && "deferx-worker".equals(Thread.currentThread().getName())) {
+                gate.ready.countDown();
+                DualReplicaTestHarness.awaitLatch(
+                        gate.allow, Duration.ofSeconds(20), "关停闸门关闭后放行领取提交");
+            }
+            super.doCommit(status);
+        }
     }
 
     /** 在 DeferXWorker 启动（SmartLifecycle.start）前挂载诊断观察者，确保首轮 Redis 发现零漏记。 */
@@ -701,7 +883,7 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
 
         @Bean
         PlatformTransactionManager transactionManager(DataSource ds) {
-            return new DataSourceTransactionManager(ds);
+            return new GatedTransactionManager(ds, bootstrap.claimCommitGate());
         }
 
         @Bean(destroyMethod = "destroy")
@@ -740,7 +922,7 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
 
         @Bean
         PlatformTransactionManager transactionManager(DataSource ds) {
-            return new DataSourceTransactionManager(ds);
+            return new GatedTransactionManager(ds, bootstrap.claimCommitGate());
         }
 
         @Bean(destroyMethod = "destroy")
@@ -779,7 +961,7 @@ abstract class AbstractRedisPathW02C2C1ContainerTest {
 
         @Bean
         PlatformTransactionManager transactionManager(DataSource ds) {
-            return new DataSourceTransactionManager(ds);
+            return new GatedTransactionManager(ds, bootstrap.claimCommitGate());
         }
 
         @Bean(destroyMethod = "destroy")
