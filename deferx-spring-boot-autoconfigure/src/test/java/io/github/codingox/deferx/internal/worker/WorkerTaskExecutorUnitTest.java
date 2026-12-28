@@ -560,11 +560,17 @@ class WorkerTaskExecutorUnitTest {
                     return FakeWorkerLeaseStore.refused(DbOperation.RENEW, id, token, EVENT_TYPE, "expired");
                 });
 
+        ClaimedTask claimed = claimedTask(EVENT_TYPE, "{\"value\":\"renew\"}", 1, 3, System.nanoTime());
         WorkerTaskExecutor executor = newExecutor(
                 store,
                 registryFor((event, ctx) -> {
                     try {
                         assertThat(renewRefused.await(3, TimeUnit.SECONDS)).isTrue();
+                        // countDown 位于 onRenewLease 返回前，需等待续租线程完成 EXPLICIT_REFUSAL 后的失权标记
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+                        while (!claimed.ownershipLost().get() && System.nanoTime() < deadline) {
+                            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                        }
                     } catch (InterruptedException ex) {
                         Thread.currentThread().interrupt();
                     }
@@ -580,7 +586,6 @@ class WorkerTaskExecutorUnitTest {
         executor.start();
         try {
             assertThat(executor.isRenewRemoveOnCancelEnabled()).isTrue();
-            ClaimedTask claimed = claimedTask(EVENT_TYPE, "{\"value\":\"renew\"}", 1, 3, System.nanoTime());
             executor.execute(claimed, () -> false);
 
             assertThat(claimed.ownershipLost().get())
