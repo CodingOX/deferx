@@ -238,11 +238,11 @@ public class DeferXAutoConfiguration {
 
                 @Bean
                 @ConditionalOnProperty(prefix = "deferx.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
-                io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription deferXRedisWakeSubscription(
+                io.github.codingox.deferx.internal.redis.DeferXWakeSubscription deferXRedisWakeSubscription(
                         ListableBeanFactory beans,
                         io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex index,
                         io.github.codingox.deferx.internal.worker.DeferXWorker worker) {
-                    return new io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription(
+                    return io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscriptionFactory.create(
                             redisFactory(beans), index.wakeChannel(), worker::signalRedisWake,
                             worker::signalRedisSubscribed);
                 }

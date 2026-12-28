@@ -2,7 +2,6 @@ package io.github.codingox.deferx.internal.redis;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.springframework.context.SmartLifecycle;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
@@ -16,7 +15,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
 /** A dedicated lifecycle keeps initial SUBSCRIBE and recovery outside application and Worker startup. */
-public final class DeferXRedisWakeSubscription implements SmartLifecycle {
+public final class DeferXRedisWakeSubscription implements DeferXWakeSubscription {
 
     private static final Log log = LogFactory.getLog(DeferXRedisWakeSubscription.class);
     private static final long RETRY_MS = 1000;

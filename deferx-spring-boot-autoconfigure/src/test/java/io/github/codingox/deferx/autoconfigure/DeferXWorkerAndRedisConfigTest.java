@@ -355,6 +355,110 @@ class DeferXWorkerAndRedisConfigTest {
         }
     }
 
+    @Test
+    void usesRedissonNativeWakeSubscriptionWhenFactoryIsRedissonConnectionFactory() {
+        org.redisson.api.RedissonClient redissonClient = org.mockito.Mockito.mock(org.redisson.api.RedissonClient.class);
+        org.redisson.api.RTopic topic = org.mockito.Mockito.mock(org.redisson.api.RTopic.class);
+        org.mockito.Mockito.when(redissonClient.getTopic(
+                "deferx:test:redisson:wake", org.redisson.client.codec.StringCodec.INSTANCE)).thenReturn(topic);
+        org.springframework.data.redis.connection.RedisConnection connection =
+                org.mockito.Mockito.mock(org.springframework.data.redis.connection.RedisConnection.class);
+        org.mockito.Mockito.when(connection.getNativeConnection()).thenReturn(redissonClient);
+        org.redisson.spring.data.connection.RedissonConnectionFactory redissonFactory =
+                org.mockito.Mockito.mock(org.redisson.spring.data.connection.RedissonConnectionFactory.class);
+        org.mockito.Mockito.when(redissonFactory.getConnection()).thenReturn(connection);
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withBean(RedisConnectionFactory.class, () -> redissonFactory)
+                .withPropertyValues(
+                        "deferx.redis.enabled=true",
+                        "deferx.redis.prefix=deferx:test:redisson",
+                        "deferx.worker.enabled=true",
+                        "deferx.cleanup.enabled=false"
+                )
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).isNull();
+                    var subscription = context.getBean(
+                            io.github.codingox.deferx.internal.redis.DeferXWakeSubscription.class);
+                    assertThat(subscription)
+                            .as("RedissonConnectionFactory 必须自动装配原生 RedissonDeferXWakeSubscription")
+                            .isInstanceOf(io.github.codingox.deferx.internal.redis.RedissonDeferXWakeSubscription.class);
+                    assertThat(context.getBeansOfType(
+                            io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription.class)).isEmpty();
+                });
+    }
+
+    @Test
+    void usesSpringDataWakeSubscriptionForStandardFactoryAndWhenRedissonClassesAbsent() {
+        // 场景 A：类路径存在 Redisson，但实际工厂不是 RedissonConnectionFactory
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withBean(RedisConnectionFactory.class, DeferXWorkerAndRedisConfigTest::stubRedisConnectionFactory)
+                .withPropertyValues(
+                        "deferx.redis.enabled=true",
+                        "deferx.redis.prefix=deferx:test:standard",
+                        "deferx.worker.enabled=true",
+                        "deferx.cleanup.enabled=false"
+                )
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).isNull();
+                    var subscription = context.getBean(
+                            io.github.codingox.deferx.internal.redis.DeferXWakeSubscription.class);
+                    assertThat(subscription)
+                            .isInstanceOf(io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription.class);
+                });
+
+        // 场景 B：类路径完全不含 org.redisson.* 时不得触发 ClassNotFoundException / NoClassDefFoundError
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withBean(RedisConnectionFactory.class, DeferXWorkerAndRedisConfigTest::stubRedisConnectionFactory)
+                .withClassLoader(new FilteredClassLoader("org.redisson"))
+                .withPropertyValues(
+                        "deferx.redis.enabled=true",
+                        "deferx.redis.prefix=deferx:test:no-redisson",
+                        "deferx.worker.enabled=true",
+                        "deferx.cleanup.enabled=false"
+                )
+                .run(context -> {
+                    assertThat(context.getStartupFailure())
+                            .as("类路径无 Redisson 时不得触发缺类异常")
+                            .isNull();
+                    var subscription = context.getBean(
+                            io.github.codingox.deferx.internal.redis.DeferXWakeSubscription.class);
+                    assertThat(subscription)
+                            .isInstanceOf(io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscription.class);
+                });
+    }
+
+    @Test
+    void failsStartupWhenRedissonConnectionFactoryCannotProvideRedissonClient() {
+        org.redisson.spring.data.connection.RedissonConnectionFactory brokenFactory =
+                org.mockito.Mockito.mock(org.redisson.spring.data.connection.RedissonConnectionFactory.class);
+        org.mockito.Mockito.when(brokenFactory.getConnection()).thenReturn(null);
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withBean(RedisConnectionFactory.class, () -> brokenFactory)
+                .withPropertyValues(
+                        "deferx.redis.enabled=true",
+                        "deferx.redis.prefix=deferx:test:broken-redisson",
+                        "deferx.worker.enabled=true",
+                        "deferx.cleanup.enabled=false"
+                )
+                .run(context -> {
+                    assertThat(context.getStartupFailure())
+                            .as("RedissonConnectionFactory 无法提取 RedissonClient 时必须快失败，不得静默退回 Spring Data Pub/Sub")
+                            .isNotNull();
+                    assertThat(hasCauseOfType(context.getStartupFailure(), IllegalStateException.class)).isTrue();
+                    assertThat(flattenMessages(context.getStartupFailure())).contains("RedissonClient");
+                });
+    }
+
     private static Throwable runExpectingFailure(Class<?> config, String... args) {
         SpringApplication app = new SpringApplication(config);
         app.setWebApplicationType(WebApplicationType.NONE);

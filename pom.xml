@@ -66,6 +66,10 @@
         <testcontainers.version>1.21.4</testcontainers.version>
         <!-- 应用侧生成 UUIDv7 任务 ID（ADR-0008），零传递依赖 -->
         <uuid-creator.version>6.1.1</uuid-creator.version>
+        <!-- 可选 Redisson 原生 RTopic 唤醒适配（仅 autoconfigure optional 编译与测试，Starter 绝不传递引入） -->
+        <redisson.version>3.52.0</redisson.version>
+        <!-- 测试期默认对齐 Boot 3.0 的 spring-data-redis；验证 Boot 3.5 时可用 -Dredisson-spring-data.artifactId=redisson-spring-data-35 -->
+        <redisson-spring-data.artifactId>redisson-spring-data-30</redisson-spring-data.artifactId>
         <!-- 发布附件：默认 verify/install/package 生命周期直接产出 -sources.jar 与 -javadoc.jar -->
         <maven-source-plugin.version>3.3.1</maven-source-plugin.version>
         <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
@@ -106,6 +110,17 @@
                 <groupId>com.github.f4b6a3</groupId>
                 <artifactId>uuid-creator</artifactId>
                 <version>${uuid-creator.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.redisson</groupId>
+                <artifactId>redisson</artifactId>
+                <version>${redisson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.redisson</groupId>
+                <artifactId>${redisson-spring-data.artifactId}</artifactId>
+                <version>${redisson.version}</version>
             </dependency>
 
             <dependency>
