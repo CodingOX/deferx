@@ -3,7 +3,6 @@ package io.github.codingox.deferx.internal.worker;
 import io.github.codingox.deferx.DeferXContext;
 import io.github.codingox.deferx.DeferXTerminalFailureEvent;
 import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
-import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.TerminalFailureCategory;
 import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
@@ -27,9 +26,9 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEv
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WorkerDiagnosticObserver;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
+import io.github.codingox.deferx.internal.worker.WorkerFailurePolicy.FailureDecision;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ReadIdsResult;
-import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RecoveryDecision;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RecoveryWrite;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RetryWrite;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.StoreTxResult;
@@ -46,7 +45,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
@@ -112,8 +110,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final Duration renewInterval;
     private final Duration maxDuration;
     private final Duration shutdownTimeout;
-    private final Duration defaultInitialBackoff;
-    private final Duration defaultMaxBackoff;
+    private final WorkerFailurePolicy failurePolicy;
     private final Semaphore slots;
     private final ConcurrentMap<UUID, RenewLeaseHandle> inFlight = new ConcurrentHashMap<>();
     /** 纯 DB 候选因锁等待/SQL 异常领取失败后的有界短期避让表（taskId -> 避让截止单调时钟纳秒），防止队头锁死饿死后续任务。 */
@@ -225,14 +222,16 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         this.offlineScanInterval = resolveScanInterval(properties, null);
         this.recoveryInterval = properties.getWorker().getRecoveryInterval();
         this.leaseDuration = properties.getExecution().getLeaseDuration();
-        this.defaultInitialBackoff = properties.getRetry().getInitialBackoff();
-        this.defaultMaxBackoff = properties.getRetry().getMaxBackoff();
         this.renewInterval = properties.getExecution().getRenewInterval();
         this.maxDuration = properties.getExecution().getMaxDuration();
         this.shutdownTimeout = properties.getWorker().getShutdownTimeout();
         this.slots = new Semaphore(this.concurrency);
         this.leaseStore = Objects.requireNonNull(leaseStore, "leaseStore 不能为空");
         this.eventRegistry = eventRegistry;
+        this.failurePolicy = new WorkerFailurePolicy(
+                eventRegistry,
+                properties.getRetry().getInitialBackoff(),
+                properties.getRetry().getMaxBackoff());
         this.eventCodec = eventCodec;
         this.redisIndex = redisIndex;
         this.terminalFailureNotifiers = terminalFailureNotifiers == null
@@ -964,7 +963,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             log.warn("DeferX 未找到事件类型路由，跳过监听执行: taskId=" + claimed.taskId()
                     + ", eventType=" + claimed.eventType());
             emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_ROUTE_MISSING, null);
-            completeRoutingFailure(claimed);
+            applyFailureDecision(claimed, failurePolicy.decideRoutingFailure(claimed.attempts(), claimed.maxAttempts()));
             return;
         }
         // 先按本轮领取登记轻量续租句柄（不含载荷），避免解码停顿期间被同任务新领取覆盖后续续租表项
@@ -980,12 +979,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                         metadata.keyDescriptor(),
                         claimed.businessKey());
             } catch (RuntimeException ex) {
+                FailureDecision decodeDecision = failurePolicy.decideDecodeFailure(
+                        metadata, claimed.attempts(), claimed.maxAttempts(), ex);
                 // 仅输出脱敏分类与任务元信息，避免异常消息或堆栈泄露原始 business_key/载荷片段
                 log.warn("DeferX 任务载荷解码失败: taskId=" + claimed.taskId()
                         + ", eventType=" + claimed.eventType()
-                        + ", reason=" + DeferXLastErrorSanitizer.decodeFailure(ex));
+                        + ", reason=" + decodeDecision.lastError());
                 emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_DECODE_FAILED, null);
-                completeDecodeFailure(claimed, metadata, ex);
+                applyFailureDecision(claimed, decodeDecision);
                 return;
             }
             scheduleNextRenew(renewHandle);
@@ -1016,7 +1017,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 completeSuccess(claimed);
                 return;
             }
-            completeOrdinaryFailure(claimed, metadata, failure);
+            applyFailureDecision(claimed, failurePolicy.decideListenerFailure(
+                    metadata, claimed.attempts(), claimed.maxAttempts(), failure));
         } finally {
             // 立即取消本轮在途续租定时任务并清理队列引用，防止已完成任务的定时闭包长期滞留
             renewHandle.finish();
@@ -1102,31 +1104,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * 纯内存过期恢复决策：本地查找路由与退避参数，不做任何 I/O 或业务回调。
-     */
-    private RecoveryDecision decideRecovery(String eventType, int attempts, int maxAttempts) {
-        DeferXEventMetadata metadata = eventRegistry.findByTypeName(eventType);
-        // 无路由记 ROUTE:missing；有路由宕机恢复记 LEASE:expired，均不进监听。
-        String lastError = metadata == null
-                ? DeferXLastErrorSanitizer.routeMissing()
-                : DeferXLastErrorSanitizer.leaseExpired();
-        if (attempts >= maxAttempts) {
-            TerminalFailureSubReason subReason = metadata == null
-                    ? TerminalFailureSubReason.ROUTE_MISSING
-                    : TerminalFailureSubReason.LEASE_EXPIRED;
-            return RecoveryDecision.fail(lastError, subReason);
-        }
-        Duration initial = metadata != null ? metadata.resolvedInitialBackoff() : defaultInitialBackoff;
-        Duration max = metadata != null ? metadata.resolvedMaxBackoff() : defaultMaxBackoff;
-        return RecoveryDecision.retry(computeBackoff(attempts, initial, max), lastError);
-    }
-
-    /**
      * 短事务锁主键后另采 DB 时间：token 未变且租约已过期才恢复；不改 attempts。
      */
     private void recoverOne(UUID taskId) {
         StoreTxResult<RecoveryWrite> result = dispatchDbCall(
-                leaseStore.recoverExpired(taskId, this::decideRecovery));
+                leaseStore.recoverExpired(taskId, failurePolicy::decideRecovery));
         if (result.outcome() != DbOutcomeKind.COMMITTED) {
             if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
                 log.warn("DeferX 过期恢复未确认成功: taskId=" + taskId
@@ -1151,42 +1133,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
         }
         wake();
-    }
-
-    /**
-     * 封顶指数退避，无抖动。{@code attempts} 为已消耗次数（首次过期恢复为 1 → initialBackoff）。
-     */
-    private static Duration computeBackoff(int attempts, Duration initial, Duration max) {
-        Duration boundedInitial = initial == null ? Duration.ZERO : initial;
-        Duration boundedMax = max == null ? boundedInitial : max;
-        if (boundedInitial.compareTo(boundedMax) > 0) {
-            boundedMax = boundedInitial;
-        }
-        // 普通失败和过期恢复共享此计算。不能先转毫秒，否则 0.5ms 从第二轮起仍会变成零。
-        // 每次最多翻倍到上限；用剩余额度比较，避免乘法溢出，也不依赖位移宽度。
-        Duration delay = boundedInitial;
-        if (delay.isZero()) {
-            return delay;
-        }
-        for (int round = 1; round < attempts && delay.compareTo(boundedMax) < 0; round++) {
-            if (delay.compareTo(boundedMax.minus(delay)) >= 0) {
-                delay = boundedMax;
-                break;
-            }
-            delay = delay.multipliedBy(2);
-        }
-
-        // DB 裁决时间已对齐毫秒；只在最终结果仍有尾数时向上补齐，不能提前触发下一轮。
-        int remainder = delay.getNano() % 1_000_000;
-        if (remainder == 0) {
-            return delay;
-        }
-        try {
-            return delay.plusNanos(1_000_000 - remainder);
-        } catch (ArithmeticException overflow) {
-            // 极限 Duration 的下一毫秒不可表示，沿用原有的溢出封顶保护。
-            return boundedMax;
-        }
     }
 
     private Throwable invokeListener(
@@ -1224,71 +1170,17 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * 普通可重试失败：仍持有本轮 token 且租约未过期时写回 PENDING，
-     * 按当前监听封顶指数退避后移 execute_at，不改 attempts。
+     * 将统一失败裁决分派到重试回写或最终失败回写（同轮回写仍受本轮 token、租约和有界重试保护）。
      */
-    private void completeOrdinaryFailure(
-            ClaimedTask claimed, DeferXEventMetadata metadata, Throwable failure) {
-        String lastError = DeferXLastErrorSanitizer.listenerFailure(failure);
-        if (isNonRetryable(failure)) {
-            completeTerminalFailure(
-                    claimed, lastError,
-                    TerminalFailureCategory.NON_RETRYABLE,
-                    TerminalFailureSubReason.LISTENER);
-            return;
+    private void applyFailureDecision(ClaimedTask claimed, FailureDecision decision) {
+        if (decision instanceof FailureDecision.Retry retry) {
+            completeRetryPending(claimed, retry.backoff(), retry.lastError());
+        } else if (decision instanceof FailureDecision.TerminalFail fail) {
+            completeTerminalFailure(claimed, fail.lastError(), fail.category(), fail.subReason());
         }
-        if (claimed.attempts() >= claimed.maxAttempts()) {
-            completeTerminalFailure(
-                    claimed, lastError,
-                    TerminalFailureCategory.ATTEMPTS_EXHAUSTED,
-                    TerminalFailureSubReason.LISTENER);
-            return;
-        }
-        completeRetryPending(
-                claimed,
-                lastError,
-                metadata.resolvedInitialBackoff(),
-                metadata.resolvedMaxBackoff());
     }
 
-    /**
-     * 有路由但载荷无法解码：不进监听，按当前监听 overlay 退避写 PENDING；额度耗尽则 FAILED。
-     */
-    private void completeDecodeFailure(
-            ClaimedTask claimed, DeferXEventMetadata metadata, Throwable failure) {
-        String lastError = DeferXLastErrorSanitizer.decodeFailure(failure);
-        if (claimed.attempts() >= claimed.maxAttempts()) {
-            completeTerminalFailure(
-                    claimed, lastError,
-                    TerminalFailureCategory.ATTEMPTS_EXHAUSTED,
-                    TerminalFailureSubReason.DECODE);
-            return;
-        }
-        completeRetryPending(
-                claimed,
-                lastError,
-                metadata.resolvedInitialBackoff(),
-                metadata.resolvedMaxBackoff());
-    }
-
-    /**
-     * 领取后找不到事件路由：不进监听，按全局退避写 PENDING；额度耗尽则 FAILED。
-     */
-    private void completeRoutingFailure(ClaimedTask claimed) {
-        String lastError = DeferXLastErrorSanitizer.routeMissing();
-        if (claimed.attempts() >= claimed.maxAttempts()) {
-            completeTerminalFailure(
-                    claimed, lastError,
-                    TerminalFailureCategory.ATTEMPTS_EXHAUSTED,
-                    TerminalFailureSubReason.ROUTE_MISSING);
-            return;
-        }
-        completeRetryPending(claimed, lastError, defaultInitialBackoff, defaultMaxBackoff);
-    }
-
-    private void completeRetryPending(
-            ClaimedTask claimed, String lastError, Duration initial, Duration max) {
-        Duration backoff = computeBackoff(claimed.attempts(), initial, max);
+    private void completeRetryPending(ClaimedTask claimed, Duration backoff, String lastError) {
         StoreTxResult<RetryWrite> result = retryWriteback(
                 claimed,
                 DbOperation.COMPLETE_RETRY_PENDING,
@@ -1346,23 +1238,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 subReason,
                 lastError,
                 result.value().finishedAt()));
-    }
-
-    /**
-     * 沿 cause 链识别显式不可重试异常；AOP 代理可能再包一层。
-     */
-    private static boolean isNonRetryable(Throwable failure) {
-        // cause 可能回指前面的异常。按身份去重，不调用业务异常的 equals/hashCode；
-        // 只要尚未命中显式标记，遇到重复节点就交回普通失败分支按行额度裁决。
-        IdentityHashMap<Throwable, Boolean> visited = new IdentityHashMap<>();
-        Throwable current = failure;
-        while (current != null && visited.put(current, Boolean.TRUE) == null) {
-            if (current instanceof NonRetryableDeferXException) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     /**

@@ -609,66 +609,6 @@ class DeferXWorkerUnitTest {
                 assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN));
     }
 
-    /** 退避先指数倍增再封顶，最后才向上对齐到双库共同支持的毫秒刻度（经由 scheduleRetry 接缝验证）。 */
-    @Test
-    void shouldDoubleBeforeRoundingBackoffToDatabaseMillis() throws Exception {
-        Duration half = Duration.ofNanos(500_000);
-        Duration minute = Duration.ofMinutes(1);
-        assertThat(captureRetryBackoff(2, half, minute))
-                .as("0.5ms × 2 不得截断为零")
-                .isEqualTo(Duration.ofMillis(1));
-        assertThat(captureRetryBackoff(1, half, minute)).isEqualTo(Duration.ofMillis(1));
-        assertThat(captureRetryBackoff(3, half, minute)).isEqualTo(Duration.ofMillis(2));
-        assertThat(captureRetryBackoff(3, Duration.ofNanos(750_000), Duration.ofNanos(1_500_000)))
-                .as("先封顶 1.5ms，再向上对齐")
-                .isEqualTo(Duration.ofMillis(2));
-        assertThat(captureRetryBackoff(5, Duration.ofSeconds(10), minute)).isEqualTo(minute);
-        assertThat(captureRetryBackoff(Integer.MAX_VALUE - 1, half, minute)).isEqualTo(minute);
-    }
-
-    private static Duration captureRetryBackoff(int attempts, Duration initial, Duration max) throws Exception {
-        UUID taskId = UUID.randomUUID();
-        AtomicBoolean claimed = new AtomicBoolean(false);
-        CountDownLatch retryCalled = new CountDownLatch(1);
-        DeferXEventCodec codec = new DeferXEventCodec();
-        String payload = codec.encode(new TestEvent("backoff"), null);
-
-        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
-                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
-                .onClaim((id, token, lease, maxDur) -> {
-                    if (!claimed.compareAndSet(false, true)) {
-                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
-                    }
-                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
-                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, attempts, Integer.MAX_VALUE),
-                            "TEST_UNIT");
-                })
-                .onScheduleRetry((id, token, backoff, lastError) -> {
-                    retryCalled.countDown();
-                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_RETRY_PENDING, id, token,
-                            new RetryWrite(id, Instant.parse("2026-12-28T00:00:01Z")), "TEST_UNIT");
-                });
-
-        DeferXEventRegistry registry = new DeferXEventRegistry();
-        TestEventListener listener = new TestEventListener(event -> {
-            throw new RuntimeException("trigger retry");
-        });
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "backoffListener",
-                TestEventListener.class.getMethod("onEvent", TestEvent.class), false,
-                Integer.MAX_VALUE, initial, max));
-
-        DeferXWorker worker = new DeferXWorker(
-                store, registry, newProperties(1, Duration.ofMillis(20), Duration.ofSeconds(1)), codec, null);
-        worker.start();
-        try {
-            assertThat(retryCalled.await(5, TimeUnit.SECONDS)).isTrue();
-        } finally {
-            worker.stop();
-        }
-        return store.retryCalls().get(0).backoff();
-    }
-
     @Test
     void shouldNotBusySpinWhenAllCandidatesFailToClaim() throws InterruptedException {
         UUID candidateId = UUID.randomUUID();
