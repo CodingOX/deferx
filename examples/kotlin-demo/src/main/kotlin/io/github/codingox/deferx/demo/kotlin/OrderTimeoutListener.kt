@@ -9,7 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** 监听器实际收到的内容：同时记录重建后的完整事件与只读上下文。 */
 data class ObservedOrderTimeout(
     val event: OrderTimeoutEvent,
-    val executionId: UUID,
+    val taskId: UUID,
     val attempt: Int,
     val maxAttempts: Int,
 )
@@ -27,7 +27,7 @@ class OrderTimeoutListener {
         observed.add(
             ObservedOrderTimeout(
                 event = event,
-                executionId = context.executionId(),
+                taskId = context.taskId(),
                 attempt = context.attempt(),
                 maxAttempts = context.maxAttempts(),
             )

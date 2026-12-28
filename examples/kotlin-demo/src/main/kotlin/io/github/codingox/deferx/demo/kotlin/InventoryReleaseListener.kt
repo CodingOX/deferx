@@ -9,7 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** 库存释放监听器实际收到的内容。 */
 data class ObservedInventoryRelease(
     val event: InventoryReleaseEvent,
-    val executionId: UUID,
+    val taskId: UUID,
     val attempt: Int,
     val maxAttempts: Int,
 )
@@ -27,7 +27,7 @@ class InventoryReleaseListener {
         observed.add(
             ObservedInventoryRelease(
                 event = event,
-                executionId = context.executionId(),
+                taskId = context.taskId(),
                 attempt = context.attempt(),
                 maxAttempts = context.maxAttempts(),
             )

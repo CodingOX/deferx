@@ -77,10 +77,10 @@ public class BenchTaskListener {
         }
 
         if (cfg.idempotentLedgerEnabled()) {
-            // 使用跨重试稳定的 executionId（即 taskId）作为台账主键保证幂等去重
+            // 使用跨重试稳定的 taskId 作为台账主键保证幂等去重
             jdbcTemplate.update(
                     databaseSupport.insertLedgerIdempotentSql(),
-                    context.executionId().toString(),
+                    context.taskId().toString(),
                     eventType,
                     batchId,
                     seq,

@@ -273,7 +273,7 @@ abstract class AbstractKotlinDemoContainerTest {
             val snapshot = scheduler.find(OrderTimeoutEvent::class.java, event.orderNo)
             assertThat(snapshot).isPresent()
             assertThat(snapshot.get().taskId()).isEqualTo(createdTaskId)
-            assertThat(snapshot.get().remark()).contains("kotlin-order-s1")
+            assertThat(snapshot.get().remark()).isEqualTo("kotlin-order-s1")
             assertThat(snapshot.get().status()).isEqualTo(ActiveTaskStatus.PENDING)
             assertThat(snapshot.get().attempts()).isZero()
 
@@ -307,7 +307,7 @@ abstract class AbstractKotlinDemoContainerTest {
             assertThat(observed.event.shippingAddress).isEqualTo(event.shippingAddress)
             assertThat(observed.event.occurredAt).isEqualTo(Instant.parse("2026-12-26T08:15:30.123456789Z"))
             assertThat(observed.event.customerNote).isNull()
-            assertThat(observed.executionId).isEqualTo(taskId)
+            assertThat(observed.taskId).isEqualTo(taskId)
             assertThat(observed.attempt).isEqualTo(1)
             assertThat(observed.maxAttempts).isEqualTo(3)
             awaitUntil({ scheduler.find(taskId).isEmpty }, 10_000, "等待任务成功完成进入终态")
@@ -422,7 +422,7 @@ abstract class AbstractKotlinDemoContainerTest {
             assertThat(snapshot).isPresent()
             assertThat(snapshot.get().taskId()).isEqualTo(createdTaskId)
             assertThat(snapshot.get().status()).isEqualTo(ActiveTaskStatus.PENDING)
-            assertThat(snapshot.get().remark()).contains("kotlin-order-s3-original")
+            assertThat(snapshot.get().remark()).isEqualTo("kotlin-order-s3-original")
             assertThat(listener.observedOrderTimeouts()).isEmpty()
             createdTaskId
         }
@@ -442,7 +442,7 @@ abstract class AbstractKotlinDemoContainerTest {
             assertThat(observed.event).isNotEqualTo(competingEvent)
             assertThat(observed.event.amountInCents).isEqualTo(129950L)
             assertThat(observed.event.customerNote).isEqualTo("original-payload-must-win")
-            assertThat(observed.executionId).isEqualTo(originalTaskId)
+            assertThat(observed.taskId).isEqualTo(originalTaskId)
 
             awaitUntil({ scheduler.find(originalTaskId).isEmpty }, 10_000, "等待原始任务完成进入终态")
             assertThat(listener.observedOrderTimeouts().count { it.event.orderNo == orderNo }).isEqualTo(1)
@@ -495,7 +495,7 @@ abstract class AbstractKotlinDemoContainerTest {
             assertThat(snapshot).isPresent()
             assertThat(snapshot.get().taskId()).isEqualTo(createdTaskId)
             assertThat(snapshot.get().status()).isEqualTo(ActiveTaskStatus.PENDING)
-            assertThat(snapshot.get().remark()).contains("kotlin-inventory-s4")
+            assertThat(snapshot.get().remark()).isEqualTo("kotlin-inventory-s4")
             assertThat(persistedBusinessKey(createdTaskId)).isEqualTo("0f8fad5b-d9cb-469f-a165-70867728950e")
             assertThat(countTasksByBusinessKey(reservationId.toString())).isEqualTo(1)
 
@@ -530,12 +530,12 @@ abstract class AbstractKotlinDemoContainerTest {
             assertThat(observedFirst.event).isEqualTo(event)
             assertThat(observedFirst.event).isNotEqualTo(competing)
             assertThat(observedFirst.event.quantity).isEqualTo(7)
-            assertThat(observedFirst.executionId).isEqualTo(taskId)
+            assertThat(observedFirst.taskId).isEqualTo(taskId)
             assertThat(observedFirst.attempt).isEqualTo(1)
             assertThat(observedFirst.maxAttempts).isEqualTo(2)
             assertThat(observedOther.event).isEqualTo(otherEvent)
             assertThat(observedOther.event.reason).isEqualTo("second-reservation")
-            assertThat(observedOther.executionId).isEqualTo(otherTaskId)
+            assertThat(observedOther.taskId).isEqualTo(otherTaskId)
 
             awaitUntil(
                 { scheduler.find(taskId).isEmpty && scheduler.find(otherTaskId).isEmpty },
@@ -613,7 +613,7 @@ abstract class AbstractKotlinDemoContainerTest {
             )
             val observed = listener.observedOrderTimeouts().single { it.event.orderNo == orderNo }
             assertThat(observed.event).isEqualTo(event)
-            assertThat(observed.executionId).isEqualTo(taskId)
+            assertThat(observed.taskId).isEqualTo(taskId)
             val scheduler = consumer.getBean(DeferXScheduler::class.java)
             awaitUntil({ scheduler.find(taskId).isEmpty }, 10_000, "等待任务成功完成进入终态")
             assertThat(listener.observedOrderTimeouts().count { it.event.orderNo == orderNo }).isEqualTo(1)

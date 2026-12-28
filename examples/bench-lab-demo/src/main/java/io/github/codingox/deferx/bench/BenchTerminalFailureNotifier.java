@@ -87,7 +87,7 @@ public class BenchTerminalFailureNotifier implements DeferXTerminalFailureNotifi
                 event.maxAttempts(),
                 event.category().name(),
                 event.subReason().name(),
-                event.sanitizedLastError(),
+                event.lastError(),
                 event.finishedAt().toString()
         );
         // 异步投递，确保 Worker 收尾线程零阻塞
@@ -157,7 +157,7 @@ public class BenchTerminalFailureNotifier implements DeferXTerminalFailureNotifi
             int maxAttempts,
             String category,
             String subReason,
-            String sanitizedLastError,
+            String lastError,
             String finishedAt
     ) {
     }

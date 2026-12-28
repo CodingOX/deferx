@@ -66,7 +66,7 @@ public class OrderTimeoutListener {
         InvocationContext hookCtx = new InvocationContext(
                 "demo.order.timeout",
                 event.orderNo(),
-                context.executionId(),
+                context.taskId(),
                 context.attempt(),
                 context.maxAttempts(),
                 enteredNano
@@ -117,7 +117,7 @@ public class OrderTimeoutListener {
         }
         jdbcTemplate.update(
                 "INSERT INTO demo_order_close_ledger (execution_id, order_no, attempt) VALUES (?, ?, ?)",
-                context.executionId().toString(),
+                context.taskId().toString(),
                 event.orderNo(),
                 context.attempt()
         );
@@ -136,7 +136,7 @@ public class OrderTimeoutListener {
         InvocationContext hookCtx = new InvocationContext(
                 "demo.order.exhaust",
                 event.orderNo(),
-                context.executionId(),
+                context.taskId(),
                 context.attempt(),
                 context.maxAttempts(),
                 System.nanoTime()

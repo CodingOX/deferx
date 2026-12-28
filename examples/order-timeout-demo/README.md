@@ -54,7 +54,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 21.0.11) mvn -B -f examples/order-timeout-
   3. 延期改期防提前执行；
   4. 支付取消后不触发关单；
   5. 到期复核三分支（未支付关单、已支付跳过、DB 到期时间已后移跳过）；
-  6. 监听抛瞬时异常回滚后的幂等重试（跨重试 `executionId` 稳定、`claim_token` 更换）；
+  6. 监听抛瞬时异常回滚后的幂等重试（跨重试 `context.taskId()` 稳定、`claim_token` 更换）；
   7. 最终失败（`NonRetryableDeferXException` 与重试额度耗尽，脱敏 `last_error`）。
 
 ## 建模注意事项（`reschedule` 与载荷不可变性）
