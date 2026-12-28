@@ -147,7 +147,7 @@ Starter **不自动建表**，也不执行任何 DDL 迁移；接入方迁移流
 **灰度启用步骤**
 
 1. 确认基线稳定：先以默认 `deferx.redis.enabled=false` 纯 DB 运行，记录吞吐、积压、`EXPLICIT_REFUSAL` 与 DB 水位。
-2. 准备 Redis（6.2.x 为最低验收目标，共享实例必须按应用+环境隔离前缀），确认应用内只有一个可用的 `RedisConnectionFactory`（多候选需 `@Primary`，否则启动失败）。
+2. 准备 Redis（6.2.x 为最低验收目标，共享实例必须按应用+环境隔离前缀），确认应用内只有一个可用的 `RedisConnectionFactory`（多候选需 `@Primary`，否则启动失败）。客户端兼容性：单机 Redis 6.2 下已验证 Lettuce 与 Redisson（`redisson-spring-data-30/35:3.52.0`）；当容器内唯一工厂为 `RedissonConnectionFactory` 时，DeferX 仍经 `StringRedisTemplate` 执行 ZSET/Lua 索引，但唤醒订阅自动切换为原生 `RedissonClient.getTopic(<prefix>:wake, StringCodec.INSTANCE)`，避免经 `RedissonConnectionFactory` 使用 `RedisMessageListenerContainer`；Jedis 及 Redis 集群/哨兵拓扑尚未实测。
 3. 配置前缀：显式 `deferx.redis.prefix`（推荐）或确保 `spring.application.name` 与唯一激活 profile 可可靠解析；同组所有副本前缀完全一致，滚动发布期间不变更。
 4. 灰度开启：先把一个副本设为 `deferx.redis.enabled=true`，其余副本保持纯 DB 或逐个切为同前缀；注意 `scan-interval` 未显式配置时该副本默认从 `1s` 切为 `10s`。观察 `deferx_worker_discovery_total{source=~"REDIS_WAKE_OR_RECHECK|REDIS_HEAD_DUE|DB_FALLBACK"}`、写回/领取结果与业务积压。
 5. 全量开启并保留 DB 兜底扫描（正常模式仍每 `scan-interval` 查一次 DB；Redis 只是加速）。
@@ -237,6 +237,7 @@ Starter **不自动建表**，也不执行任何 DDL 迁移；接入方迁移流
 | `deferx.cleanup.interval` / `success-retention` / `cancelled-retention` 等 `必须至少为 1ms`；`deferx.cleanup.failed-retention 必须为至少 1ms 的时长或 never` | 清理配置非法、为空或小于 1ms | 使用正时长（如 `30d`），失败保留期可为 `never`；不要填 `0`/负值 |
 | `DeferX Redis 加速已启用 (deferx.redis.enabled=true)，但当前类路径缺少必需的 Spring Data Redis 依赖` | 开了 Redis 但缺 `spring-boot-starter-data-redis` 或依赖被排除 | 引入 Redis 依赖，或设 `deferx.redis.enabled=false` 保持纯 DB |
 | `deferx.redis.enabled=true 需要唯一可选的 RedisConnectionFactory；候选：[...]` | 没有或有多个 `RedisConnectionFactory` Bean | 提供唯一工厂/标 `@Primary`，或关闭 Redis 加速 |
+| `检测到 RedissonConnectionFactory，但无法获取底层 RedissonClient` / `提取底层 RedissonClient 失败` | 注入了 `RedissonConnectionFactory` 但未初始化或无法取得底层 `RedissonClient`（拒绝静默回退至 Spring Data Pub/Sub） | 确认 `RedissonConnectionFactory` 已完成初始化并绑定有效 `RedissonClient`，且类路径存在 `org.redisson.api.RedissonClient` |
 | `Redis 加速需要有效的 deferx.redis.prefix，或明确的应用名和唯一激活环境` | 启用 Redis 时既未显式配置前缀，又无法从 `spring.application.name` + 唯一 profile 可靠生成 | 显式配置同组一致的 `deferx.redis.prefix`，或规范应用名与唯一环境标识 |
 | `DeferX 检测到多个非 @Primary MeterRegistry Bean，已跳过自动指标桥接`（`WARN`，不阻断启动） | 存在多个未标 `@Primary` 的 `MeterRegistry` | 如需要指标，保留唯一 `MeterRegistry` 或标 `@Primary`；否则忽略但会没有指标输出（非启动失败） |
 | 应用启动正常但所有 `DeferXScheduler` 调用都抛 `IllegalStateException` 含 `deferx.enabled=false` | 本实例全局关闭 | 设计如此：禁用分支保留可注入 Bean 但拒绝所有调用（含 `find`），不探测 DB/Redis；按需调整 `deferx.enabled` |
@@ -250,4 +251,4 @@ Starter **不自动建表**，也不执行任何 DDL 迁移；接入方迁移流
 
 - **已实测依据（来自仓库评审报告，本文不重跑压测）**：双库容量/冲突/Redis 断网恢复/清理步长数字来自 [`2026-12-26-x86-64-backlog-and-chaos-benchmark.md`](../reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md) 与 [`2026-12-26-issue27-backlog-optimization-and-rebenchmark.md`](../reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)；历史 P0 已由 `#27` 修复，不再作为现状描述。
 - **VERIFIED（本次文档交付验证）**：只读 SQL 在隔离临时容器（MySQL 8.0.45 / PostgreSQL 15.20，加载仓内权威 DDL，合成夹具）真实执行与 `EXPLAIN` 索引核对；文档链接与锚点检查；19 项配置与配置清单/源码/metadata 对照；Prometheus 规则语法与代表性单测、Grafana JSON 解析；详见 [观测资产包 README](observability/README.md#7-验证状态清单)。
-- **NOT VERIFIED**：真实业务监听器下的日容量与延迟、生产级 Redis 集群/高可用拓扑（实测为单机 Redis 6.2.24）、跨版本滚动发布中的 C1 破坏性变更演练、人工补偿流程的实际业务演练；这些需接入方按自身系统验证后再上线。
+- **NOT VERIFIED**：真实业务监听器下的日容量与延迟、Jedis 客户端及生产级 Redis 集群/哨兵高可用拓扑（实测为单机 Redis 6.2.24 搭配 Lettuce 与 Redisson 3.52.0）、跨版本滚动发布中的 C1 破坏性变更演练、人工补偿流程的实际业务演练；这些需接入方按自身系统验证后再上线。

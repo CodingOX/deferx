@@ -211,5 +211,5 @@ deferx:
     enabled: false
 ```
 
-- JDBC 连接池属于应用配置（Spring Boot/HikariCP），不是 `deferx.*`。如需启用 Redis，应用自行加入依赖并提供唯一匹配的连接工厂、应用与环境隔离的前缀；DB 仍兜底。Micrometer 需类路径依赖及应用 `MeterRegistry` Bean。
+- JDBC 连接池属于应用配置（Spring Boot/HikariCP），不是 `deferx.*`。如需启用 Redis，应用自行加入依赖并提供唯一匹配的连接工厂（已验证 Lettuce 与 Redisson；使用 `RedissonConnectionFactory` 时唤醒订阅透明走原生 `RTopic`，无需额外引入 Lettuce 或配置项）、应用与环境隔离的前缀；DB 仍兜底。Micrometer 需类路径依赖及应用 `MeterRegistry` Bean。
 - 执行接入工程的编译与代理校验，在隔离的目标方言库中验证事务提交/回滚、活跃重复、幂等更新与改期。把 JVM 和数据库默认时区设为非 UTC，确认连接初始化后仍使用 UTC，并复验截止时间前不更新、到期后更新。上述片段不是完整应用；可运行工程及容器矩阵见 [Java 示例](../../../examples/order-timeout-demo/README.md) / [Kotlin 示例](../../../examples/kotlin-demo/README.md)。流量、连接池与清理预算用目标环境和真实监听器验证，见 [运维排障手册](../../../docs/guides/operations-guide.md)。

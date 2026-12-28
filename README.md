@@ -15,7 +15,7 @@ DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 
 - **仅对活跃任务去重**：标记 `@DeferXKey` 后，同一「事件类型 + 业务标识」至多存在一条活跃任务；进入终态（成功 / 取消 / 最终失败）后标识自动释放，可再次创建。
 - **双库一致契约，无中心调度**：基于 MySQL 与 PostgreSQL 的共同能力实现（单表 `deferx_task`），不引入 Leader、`SKIP LOCKED` 或额外待执行队列；全实例平等参与领取、续租与过期恢复。
 - **有界重试与租约保护**：支持全局与监听级重试策略（`maxAttempts` 创建时固定，退避按裁决副本计算）；显式抛出 `NonRetryableDeferXException` 直接进入最终失败；关停不提前释放已领取任务的执行权。
-- **可选 Redis 低延迟唤醒**：默认关闭纯 DB 运行；显式启用 `deferx.redis.enabled=true` 后，Redis 仅传递唤醒信号，不承载业务载荷与可靠性语义。
+- **可选 Redis 低延迟唤醒**：默认关闭纯 DB 运行；显式启用 `deferx.redis.enabled=true` 后，Redis 仅传递唤醒信号，不承载业务载荷与可靠性语义。已验证 Lettuce 与 Redisson（检测到 `RedissonConnectionFactory` 时唤醒订阅自动走原生 `RTopic`，对接入方透明且不新增依赖/配置）。
 - **可选观测桥接与最终失败通知 SPI**：存在 Micrometer `MeterRegistry` 时自动桥接低基数指标；支持注册 `DeferXTerminalFailureNotifier` 获取终态提交后的脱敏回调。
 
 ## 适用场景与边界（不做什么）
@@ -45,7 +45,7 @@ DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 
 </dependency>
 ```
 
-> Starter 不强制传递引入 `spring-jdbc`、`spring-data-redis` 或 `micrometer-core`。业务侧需自行提供数据源与事务管理器（例如 `spring-boot-starter-jdbc`）；仅在启用 Redis 加速时再引入 Redis 依赖，仅在需要导出指标时引入 Micrometer。
+> Starter 不强制传递引入 `spring-jdbc`、`spring-data-redis`、`redisson` 或 `micrometer-core`。业务侧需自行提供数据源与事务管理器（例如 `spring-boot-starter-jdbc`）；仅在启用 Redis 加速时再引入 Redis 依赖（Lettuce 或 Redisson），仅在需要导出指标时引入 Micrometer。
 
 ### 2. 初始化数据库表
 

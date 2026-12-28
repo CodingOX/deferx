@@ -193,7 +193,7 @@ public class DeferXNotifierConfig {
 | # | 配置键 | 默认值 | 约束与说明 |
 | --- | --- | --- | --- |
 | 1 | `deferx.enabled` | `true` | 全局开关，优先于全部子开关。设为 `false` 时仍保留可注入的 `DeferXScheduler` Bean，但所有方法（含 `find`）抛 `IllegalStateException` 明确提示 `deferx.enabled=false`；不探测 DB/Redis、不扫描监听、不启动任何后台线程 |
-| 2 | `deferx.redis.enabled` | `false` | 仅显式 `true` 时启用 Redis 低延迟唤醒加速；复用应用已有唯一 `RedisConnectionFactory`。为 `true` 但缺依赖/缺工厂/前缀无法确定时启动失败，不静默降级；启用后 Redis 仍只是加速器，DB 兜底永不移除 |
+| 2 | `deferx.redis.enabled` | `false` | 仅显式 `true` 时启用 Redis 低延迟唤醒加速；复用应用已有唯一 `RedisConnectionFactory`（已验证 Lettuce 与 Redisson；检测到 `RedissonConnectionFactory` 时唤醒订阅自动改走原生 `RedissonClient.getTopic(..., StringCodec.INSTANCE)`，绕开 Spring Data Pub/Sub，零额外配置）。为 `true` 但缺依赖/缺工厂/前缀无法确定时启动失败，不静默降级；启用后 Redis 仍只是加速器，DB 兜底永不移除 |
 | 3 | `deferx.redis.prefix` | 未配置时尝试自动生成 `deferx:<环境>:<应用名>` | 仅当 Starter 与 Redis 都启用时解析。显式非空值优先；未配置时只有 `spring.application.name` 与唯一激活 profile 均可靠（匹配 `[A-Za-z0-9._-]+`）才自动生成，否则启动失败。ZSET 为 `<prefix>:queue`，唤醒频道为 `<prefix>:wake`；同组副本前缀必须一致，滚动发布不改名 |
 | 4 | `deferx.worker.enabled` | `true` | 本实例是否领取、执行与回收过期租约。`false` 时调度 API 仍可用，仅不消费不恢复；至少要有其他副本承担消费 |
 | 5 | `deferx.worker.concurrency` | `4` | 每实例本地执行槽数，须 `>= 1`。多副本合计槽数受下游并发与连接池余量约束；满载不预领 |
