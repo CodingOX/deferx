@@ -41,8 +41,23 @@ RED 失败点：`stop()` 对循环线程 `interrupt()`，测试侧 `doCommit` �
 
 ## 明确未验证
 
-- 规格「附小对照：已开始的监听在关停窗口内完成或超时」——工单正文三条验收未单列，本轮未另开切片
+- ~~规格「附小对照：已开始的监听在关停窗口内完成或超时」~~（已于 2026-12-28 补齐双库实测，见下文补充记录）
 - Redis 路径下的 W-03
 - R-01～R-04（`#15`）已另文记录，见 [R-01～R-04 核验记录](./2026-12-24-w01-r01-r04-verification.md)；Redis 故障矩阵（`#10`）
 - 独立复评通过：W03-01～06 均为 fixed；残留 W03-07 P2（L1 用固定 150ms 等待新循环入槽，不是生产漏唤醒）
 - 同实例关停超时后再 start 的双库容器对照未开；W03-01/05/06 仅 L1
+
+## 2026-12-28 补充实测：W-03 附小对照（已开始监听在关停窗口内完成或超时）
+
+- **范围与命令**（JDK `17.0.15`，加载权威 `deferx-mysql.sql` / `deferx-postgresql.sql`，零生产代码与 DDL 改动）：
+  ```bash
+  JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -B -Pcontainer-test \
+    -pl deferx-spring-boot-autoconfigure -am \
+    -Dsurefire.failIfNoSpecifiedTests=false \
+    -Dtest=MySqlW03ShutdownInFlightListenerContainerTest,PostgresW03ShutdownInFlightListenerContainerTest
+  ```
+- **实测结果**：MySQL `5.7.44`（Connector/J `8.0.33`）`3/0/0/0`（`20.82s`），PostgreSQL `15.20`（PGJDBC `42.5.4`）`3/0/0/0`（`13.83s`），合计 `6/0/0/0`（退出码 `0`）。
+- **覆盖场景**（共享抽象基类 `AbstractW03ShutdownInFlightListenerContainerTest`）：
+  1. 关停窗口内完成：预算内继续续租推进 `lease_until`、拒绝领取新任务、监听完成后正常写回 `SUCCESS`；
+  2. 关停窗口耗尽超时：停止发起新续租、不主动缩短租约或改回 `PENDING`，租约实际到期后由独立副本 B 恢复退避并再领至 `SUCCESS`（`attempts=2`），旧 A 迟到退出写回被 DB 栅栏拒绝且不污染 `finished_at`；
+  3. 关停超时边沿在途续租提交：拦截首次 `deferx-worker-renew-*` 提交至 `stop()` 返回后落地，核验副本 B 在旧租约已过但新租约未到期间拒绝提前恢复，严格等 DB 最终 `lease_until` 到期后才恢复退避并完成 `SUCCESS`。

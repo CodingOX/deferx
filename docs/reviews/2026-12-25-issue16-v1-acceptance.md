@@ -97,7 +97,7 @@
 1. **Spring Boot 3.1～3.4 中间小版本**：`NOT VERIFIED`（本轮仅实测 Boot `3.0.13` 与 `3.5.16`；历史仅做过极简 UUID 启动探针，不含完整 Starter 实库验收）。
 2. **Spring Boot 3.5.16 + Connector/J 9.x 对 MySQL 5.7.44**：`NOT VERIFIED`（Run 3/Run 4 显式排除 `mysql57`，官方支持矩阵下未测 9.x 驱动连接 5.7）。
 3. **W-02 / W-03 / C1 / C2 的 Redis 路径**：`NOT VERIFIED`（均仅在纯 DB 路径验证；Redis 故障与正常索引路径仅覆盖 `#5`、`#8`、`#10`、`#13`、`#14`、`#15` 各自子集）。
-4. **W-03 规格「附小对照：已开始的监听在关停窗口内完成或超时」的双库容器用例**：`NOT VERIFIED`（未单开容器切片）。
+4. **W-03 规格「附小对照：已开始的监听在关停窗口内完成或超时」的双库容器用例**：`NOT VERIFIED`（历史 Run 5b 时未单开容器切片；**已于 2026-12-28 补充实测通过，见文末补充核验记录**）。
 5. **`#13` 底层 TCP RST / 网络丢包与 `COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 容器提交未知**：`NOT VERIFIED`（容器侧通过 `CommitFaultDataSource` 抛出 `08006` 模拟 `CLAIM`/`RENEW`/`COMPLETE_SUCCESS`；其余两类回写重试仅 L1 覆盖）。
 6. **Redis Cluster / 哨兵 / 托管代理 / Redis 5.0 实机**：`NOT VERIFIED`（仅实测单机 Redis `6.2.24`）。
 7. **本轮原生 `linux/x86_64` 全量复验**：`NOT VERIFIED`（本机为 Docker `29.8.2 aarch64`；MySQL `5.7.44` 为 `linux/amd64` 仿真执行，PG `15.20`、MySQL `8.0.45` 与 Redis `6.2.24` 均为 `linux/arm64`）。
@@ -155,3 +155,9 @@
 ### 4. `F4` 早期 `run-meta.txt` `java -version` 说明
 
 6 份早期 `run-meta.txt`（`core-l1-and-build`、`demo-java17-boot30`、`full-l2-java17-boot30`、`cleanup-race-fix`、`full-l2-java17-boot30-rerun`、`core-l1-post-fix`）采集时调用了未限定路径的 `java -version`，因此打印了系统默认 JDK `21.0.11`；实际运行 JVM 均已通过同文件 `java_home`、`mvn -version`（前 5 份除 `cleanup-race-fix`）及 XML 属性 `java.version="17.0.15"` 核实确为 Eclipse Temurin `17.0.15`。原历史 `run-meta.txt` 保持不改写；后续 Run 2b / Run 3b / Run 4b 已统一改用 `"$JAVA_HOME/bin/java" -version` 采集，输出与目标 JVM 完全一致。
+
+---
+
+## 2026-12-28 后续补充核验记录（不改写历史 Run 5b 原表）
+
+- **W-03 附小对照（已开始监听在关停窗口内完成或超时）**：`VERIFIED`（纯 DB，MySQL `5.7.44` + PostgreSQL `15.20`，JDK `17.0.15`）。新增 `AbstractW03ShutdownInFlightListenerContainerTest` 及双库子类 `MySqlW03ShutdownInFlightListenerContainerTest`（`3/0/0/0`、`20.82s`）与 `PostgresW03ShutdownInFlightListenerContainerTest`（`3/0/0/0`、`13.83s`），覆盖窗口内续租完成、窗口超时停续租由 B 接管并验证旧 A 迟到写回被拒、超时边沿在途续租按最终 DB 租约恢复，详见 [2026-12-24-w03-verification.md](2026-12-24-w03-verification.md#2026-12-28-补充实测w-03-附小对照已开始监听在关停窗口内完成或超时)。
