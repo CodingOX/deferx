@@ -3,8 +3,9 @@ package io.github.codingox.deferx.demo.kotlin
 import io.github.codingox.deferx.DeferXContext
 import io.github.codingox.deferx.DeferXListener
 import org.springframework.stereotype.Component
+import java.util.ArrayDeque
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 
 /** 监听器实际收到的内容：同时记录重建后的完整事件与只读上下文。 */
 data class ObservedOrderTimeout(
@@ -16,23 +17,40 @@ data class ObservedOrderTimeout(
 
 /**
  * 订单超时监听器：同步 public、返回 Unit（JVM void），由真实 Starter Worker 回调。
+ *
+ * <p>示例监听器仅保留最近有界窗口（{@link #MAX_OBSERVED_RECORDS}）用于演示/测试断言，
+ * 避免长期运行时在内存中无界堆积消费事件。</p>
  */
 @Component
 class OrderTimeoutListener {
 
-    private val observed = CopyOnWriteArrayList<ObservedOrderTimeout>()
+    private val lock = Any()
+    private val observed = ArrayDeque<ObservedOrderTimeout>()
+    private val totalCount = AtomicLong()
 
     @DeferXListener(maxAttempts = 3, initialBackoff = "200ms", maxBackoff = "1s")
     fun onOrderTimeout(event: OrderTimeoutEvent, context: DeferXContext) {
-        observed.add(
-            ObservedOrderTimeout(
-                event = event,
-                taskId = context.taskId(),
-                attempt = context.attempt(),
-                maxAttempts = context.maxAttempts(),
+        totalCount.incrementAndGet()
+        synchronized(lock) {
+            while (observed.size >= MAX_OBSERVED_RECORDS) {
+                observed.removeFirst()
+            }
+            observed.addLast(
+                ObservedOrderTimeout(
+                    event = event,
+                    taskId = context.taskId(),
+                    attempt = context.attempt(),
+                    maxAttempts = context.maxAttempts(),
+                )
             )
-        )
+        }
     }
 
-    fun observedOrderTimeouts(): List<ObservedOrderTimeout> = observed.toList()
+    fun observedOrderTimeouts(): List<ObservedOrderTimeout> = synchronized(lock) { observed.toList() }
+
+    fun totalObservedCount(): Long = totalCount.get()
+
+    companion object {
+        const val MAX_OBSERVED_RECORDS = 1_000
+    }
 }

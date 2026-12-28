@@ -16,10 +16,12 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -40,10 +42,14 @@ public class OrderTimeoutListener {
     private static final Logger log = LoggerFactory.getLogger(OrderTimeoutListener.class);
     private static final DateTimeFormatter MYSQL_READ_UTC =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS");
+    /** 仅保留最近有界消费记录供演示与测试断言，避免长期运行时无界增长。 */
+    static final int MAX_RECORDED_INVOCATIONS = 1_000;
 
     private final JdbcTemplate jdbcTemplate;
     private volatile Boolean isMySql;
-    private final List<InvocationRecord> invocations = new CopyOnWriteArrayList<>();
+    private final Object invocationsLock = new Object();
+    private final Deque<InvocationRecord> invocations = new ArrayDeque<>();
+    private final AtomicLong totalInvocationCount = new AtomicLong();
 
     private volatile Consumer<InvocationContext> timeoutEnterHook = ctx -> {
     };
@@ -167,25 +173,40 @@ public class OrderTimeoutListener {
         };
         exhaustHook = ctx -> {
         };
-        invocations.clear();
+        synchronized (invocationsLock) {
+            invocations.clear();
+        }
+        totalInvocationCount.set(0L);
     }
 
     public List<InvocationRecord> invocationsFor(String orderNo) {
-        return invocations.stream()
-                .filter(rec -> rec.orderNo().equals(orderNo))
-                .toList();
+        synchronized (invocationsLock) {
+            return invocations.stream()
+                    .filter(rec -> rec.orderNo().equals(orderNo))
+                    .toList();
+        }
+    }
+
+    public long totalInvocationCount() {
+        return totalInvocationCount.get();
     }
 
     private void record(InvocationContext ctx, String outcome) {
-        invocations.add(new InvocationRecord(
-                ctx.eventType(),
-                ctx.orderNo(),
-                ctx.executionId(),
-                ctx.attempt(),
-                ctx.maxAttempts(),
-                ctx.enteredNano(),
-                outcome
-        ));
+        totalInvocationCount.incrementAndGet();
+        synchronized (invocationsLock) {
+            while (invocations.size() >= MAX_RECORDED_INVOCATIONS) {
+                invocations.removeFirst();
+            }
+            invocations.addLast(new InvocationRecord(
+                    ctx.eventType(),
+                    ctx.orderNo(),
+                    ctx.executionId(),
+                    ctx.attempt(),
+                    ctx.maxAttempts(),
+                    ctx.enteredNano(),
+                    outcome
+            ));
+        }
     }
 
     private long queryDbNowMs() {

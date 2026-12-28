@@ -12,7 +12,7 @@ services:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deferx_demo}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-deferx_root_demo}
     ports:
-      - "${MYSQL_PORT:-3306}:3306"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${MYSQL_PORT:-3306}:3306"
     volumes:
       # 直接挂载仓库权威 DDL，不复制方言副本
       - ../../docs/sql/deferx-mysql.sql:/docker-entrypoint-initdb.d/01-deferx.sql:ro
@@ -31,7 +31,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USERNAME:-deferx_demo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-deferx_demo}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       # 直接挂载仓库权威 DDL，不复制方言副本
       - ../../docs/sql/deferx-postgresql.sql:/docker-entrypoint-initdb.d/01-deferx.sql:ro
@@ -47,7 +47,7 @@ services:
     profiles: ["redis"]
     command: ["redis-server", "--appendonly", "no"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -62,7 +62,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-mysql,db-only}
       BENCH_INSTANCE_ID: app-1
+      SERVER_ADDRESS: "0.0.0.0"
       SERVER_PORT: "8080"
+      BENCH_ALLOW_RESET: ${BENCH_ALLOW_RESET:-false}
       MYSQL_URL: ${MYSQL_URL:-jdbc:mysql://mysql:3306/deferx_bench?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&useSSL=false&allowPublicKeyRetrieval=true}
       MYSQL_USERNAME: ${MYSQL_USERNAME:-deferx_demo}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deferx_demo}
@@ -76,7 +78,7 @@ services:
       DEFERX_CLEANUP_ENABLED: ${DEFERX_CLEANUP_ENABLED:-false}
       HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-20}
     ports:
-      - "${APP1_PORT:-8081}:8080"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${APP1_PORT:-8081}:8080"
     restart: unless-stopped
 
   app-2:
@@ -87,7 +89,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-mysql,db-only}
       BENCH_INSTANCE_ID: app-2
+      SERVER_ADDRESS: "0.0.0.0"
       SERVER_PORT: "8080"
+      BENCH_ALLOW_RESET: ${BENCH_ALLOW_RESET:-false}
       MYSQL_URL: ${MYSQL_URL:-jdbc:mysql://mysql:3306/deferx_bench?useUnicode=true&characterEncoding=UTF-8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&useSSL=false&allowPublicKeyRetrieval=true}
       MYSQL_USERNAME: ${MYSQL_USERNAME:-deferx_demo}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-deferx_demo}
@@ -101,7 +105,7 @@ services:
       DEFERX_CLEANUP_ENABLED: ${DEFERX_CLEANUP_ENABLED:-false}
       HIKARI_MAX_POOL_SIZE: ${HIKARI_MAX_POOL_SIZE:-20}
     ports:
-      - "${APP2_PORT:-8082}:8080"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${APP2_PORT:-8082}:8080"
     restart: unless-stopped
 
   prometheus:
@@ -111,7 +115,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -124,7 +128,7 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-deferx_demo}
       GF_USERS_ALLOW_SIGN_UP: "false"
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "${BENCH_BIND_HOST:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro

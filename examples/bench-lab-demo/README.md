@@ -112,11 +112,13 @@ curl -sS http://localhost:8081/api/bench/stats | jq
 # 读取当前控制参数
 curl -sS http://localhost:8081/api/bench/control | jq
 
-# 清空 deferx_task 与 bench_execution_ledger，默认同步重置本副本通知器内存计数
+# 清空 deferx_task 与 bench_execution_ledger（需在启动靶场时显式设置 BENCH_ALLOW_RESET=true，默认返回 403）
 curl -sS -X DELETE 'http://localhost:8081/api/bench/reset?resetCounters=true' | jq
 ```
 
 ## 安全与脱敏说明
 
+- `docker-compose.yml` 所有宿主机端口默认仅绑定 `127.0.0.1`（可通过 `BENCH_BIND_HOST` 覆盖），独立 Fat JAR 默认 `server.address=127.0.0.1`，禁止直接暴露至不可信网络。
+- `DELETE /api/bench/reset` 默认关闭（`bench.allow-reset=false`），仅在独立本地压测库按需通过 `BENCH_ALLOW_RESET=true` 开启，切勿连接共享业务库。
 - `docker-compose.yml` 仅使用本地示例占位口令 `deferx_demo`，生产或共享环境务必通过环境变量覆盖。
 - `BenchTerminalFailureNotifier` 仅记录脱敏后的 `DeferXTerminalFailureEvent`（不含业务载荷、业务键或 `claimToken`），并通过有界异步队列避免阻塞 Worker 收尾线程。

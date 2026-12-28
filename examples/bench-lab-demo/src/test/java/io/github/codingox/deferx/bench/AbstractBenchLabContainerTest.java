@@ -41,6 +41,7 @@ import static org.assertj.core.api.Assertions.fail;
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
+                "bench.allow-reset=true",
                 "management.prometheus.metrics.export.enabled=true",
                 "deferx.worker.enabled=true",
                 "deferx.worker.concurrency=4",

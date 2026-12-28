@@ -3,6 +3,7 @@ package io.github.codingox.deferx.bench;
 import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.ScheduleResult;
 import org.springframework.core.env.Environment;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -239,14 +240,21 @@ public class BenchController {
     }
 
     @DeleteMapping("/reset")
-    public ResetResponse reset(
+    public ResponseEntity<?> reset(
             @RequestParam(name = "resetCounters", defaultValue = "true") boolean resetCounters) {
+        // 默认关闭高危全表清空能力，必须由运行侧显式配置 bench.allow-reset=true 才允许执行
+        boolean allowReset = environment.getProperty("bench.allow-reset", Boolean.class, false);
+        if (!allowReset) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "error", "全表重置接口默认关闭，请仅在独立本地靶场显式开启 bench.allow-reset=true（或环境变量 BENCH_ALLOW_RESET=true）"
+            ));
+        }
         int deletedTasks = jdbcTemplate.update("DELETE FROM deferx_task");
         int deletedLedger = jdbcTemplate.update("DELETE FROM bench_execution_ledger");
         if (resetCounters) {
             failureNotifier.resetMemoryCounters();
         }
-        return new ResetResponse(deletedTasks, deletedLedger, resetCounters);
+        return ResponseEntity.ok(new ResetResponse(deletedTasks, deletedLedger, resetCounters));
     }
 
     private static ResponseEntity<Map<String, String>> badRequest(String message) {

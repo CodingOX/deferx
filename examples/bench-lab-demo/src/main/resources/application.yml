@@ -1,5 +1,11 @@
 server:
+  # 独立 Fat JAR 默认仅监听本机回环地址；Compose 容器内部通过 SERVER_ADDRESS=0.0.0.0 覆盖并由宿主端口绑定 127.0.0.1
+  address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8080}
+
+bench:
+  # 高危全表清空接口 DELETE /api/bench/reset 默认关闭，仅在本地压测或容器测试显式开启
+  allow-reset: ${BENCH_ALLOW_RESET:false}
 
 spring:
   application:
