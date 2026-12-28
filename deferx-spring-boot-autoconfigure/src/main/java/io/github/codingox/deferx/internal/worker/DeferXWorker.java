@@ -96,6 +96,9 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private static final int INTERNAL_CANDIDATE_LIMIT = 32;
     private static final long MAX_EMPTY_CLAIM_BACKOFF_MS = 200L;
     private static final long MIN_REDIS_DISCOVERY_RETRY_MS = 1000L;
+    private static final int MAX_LOCK_BACKOFF_ENTRIES = 64;
+    private static final long MIN_LOCK_BACKOFF_MS = 50L;
+    private static final long MAX_LOCK_BACKOFF_MS = 10_000L;
     private static final int MAX_WRITEBACK_ATTEMPTS = 3;
     private static final long[] WRITEBACK_RETRY_BACKOFF_MS = {150L, 300L};
     private static final long MIN_WRITEBACK_RETRY_WINDOW_MS = 1_000L;
@@ -114,6 +117,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final Duration defaultMaxBackoff;
     private final Semaphore slots;
     private final ConcurrentMap<UUID, RenewLeaseHandle> inFlight = new ConcurrentHashMap<>();
+    /** 纯 DB 候选因锁等待/SQL 异常领取失败后的有界短期避让表（taskId -> 避让截止单调时钟纳秒），防止队头锁死饿死后续任务。 */
+    private final ConcurrentMap<UUID, Long> claimLockCooldowns = new ConcurrentHashMap<>();
     private final DeferXTaskRepository taskRepository;
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
@@ -128,6 +133,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     // 在 monitor 锁保护下记录下一次 Redis 弹出的精确唤醒来源
     private DiscoverySource pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
     private final Object lifecycleLock = new Object();
+    /** 仅保护关停闸门与执行池世代读写，绝不在其内部阻塞等待线程或 IO，避免与 stop() 互锁。 */
+    private final Object handoffGateLock = new Object();
     private final AtomicInteger fullLoadSkips = new AtomicInteger();
     private final AtomicInteger redisPops = new AtomicInteger();
     private final AtomicInteger dbFallbackScans = new AtomicInteger();
@@ -301,7 +308,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             if (running) {
                 return;
             }
-            running = true;
+            claimLockCooldowns.clear();
             synchronized (monitor) {
                 pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
             }
@@ -309,7 +316,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             redisDiscoveryAvailable = true;
             redisDiscoveryRetryAtNanos = 0L;
             ThreadPoolExecutor generation = newExecPool();
-            execPool = generation;
+            synchronized (handoffGateLock) {
+                running = true;
+                execPool = generation;
+            }
             renewScheduler = newRenewScheduler();
             recoveryScheduler = newRecoveryScheduler();
             recoveryScheduler.scheduleWithFixedDelay(
@@ -368,12 +378,15 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     public void stop() {
         synchronized (lifecycleLock) {
             long deadlineNanos = System.nanoTime() + shutdownTimeout.toNanos();
-            running = false;
+            ThreadPoolExecutor pool;
+            synchronized (handoffGateLock) {
+                running = false;
+                pool = execPool;
+                execPool = null;
+            }
             wake();
             Thread thread = loopThread;
             loopThread = null;
-            ThreadPoolExecutor pool = execPool;
-            execPool = null;
             if (thread != null) {
                 // 关停只关闸门并唤醒循环，不打断领取线程：进行中的领取事务必须提交，
                 // 否则已占用的 attempts/租约会回滚，迟到提交无法按 W-03 消耗一次领取。
@@ -539,8 +552,9 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             remaining -= unused;
         }
         if (due.isEmpty()) {
-            // 空查归还未用槽后进入扫描等待，不能因此自唤醒空转
-            awaitIdle(waitForNextHead(observedAck), observedWake);
+            // 空查归还未用槽后进入扫描等待，不能因此自唤醒空转；若存在避让中的队头，则在避让到期时及时回探
+            IdlePlan idlePlan = capIdlePlanByLockCooldown(waitForNextHead(observedAck));
+            awaitIdle(idlePlan, observedWake);
             return;
         }
 
@@ -560,6 +574,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 TxResult<ClaimedTask> claimResult = claim(
                         taskId, discovered.source(), discovered.discoveredAtNanos());
                 if (claimResult.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL) {
+                    claimLockCooldowns.remove(taskId);
                     // 纯 DB 多副本头部撞锁时，仅对尚未尝试的剩余候选一次性打散以降低连续冲突率；
                     // 无冲突场景与单副本严格保持原 FIFO 顺序。
                     if (canShuffleOnContention && !shuffledOnContention) {
@@ -573,6 +588,9 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 if (claimResult.outcome() != DbOutcomeKind.COMMITTED || claimResult.value() == null) {
                     // 连接获取失败、锁超时/SQL 异常或提交未知都不是“明确失权”；
                     // 归还本地槽位且绝不启动监听或回退尝试计数
+                    if (claimResult.outcome() == DbOutcomeKind.DB_LOCK_OR_SQL_FAILED) {
+                        recordClaimLockCooldown(taskId);
+                    }
                     hadClaimError = true;
                     releaseUnusedSlots(1);
                     remaining--;
@@ -580,8 +598,9 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                             + ", outcome=" + claimResult.outcome(), claimResult.error());
                     continue;
                 }
+                claimLockCooldowns.remove(taskId);
                 ClaimedTask claimed = claimResult.value();
-                if (!running || execPool != generation) {
+                if (isGenerationClosed(generation)) {
                     // 本轮闸门已关或 Worker 已进入新世代：不向新池交接，任务交由 DB 租约恢复
                     emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                     break;
@@ -589,7 +608,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 try {
                     generation.execute(() -> {
                         try {
-                            executeClaimed(claimed);
+                            executeClaimed(claimed, generation);
                         } catch (Throwable ex) {
                             log.warn("DeferX 执行已领取任务失败: " + claimed.taskId(), ex);
                         } finally {
@@ -611,9 +630,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
         }
 
-        // 候选非空但本轮零领取时必须短暂退避/等待，杜绝 0ms 热空转打满 CPU 与连接池
+        // 候选非空但本轮零领取时必须短暂退避/等待，杜绝 0ms 热空转打满 CPU 与连接池；
+        // 若刚把锁超时的队头记入避让表，下一轮可跳过队头继续消费后续任务，因此无需整段等待 scanInterval。
         if (running && claimedCount == 0) {
-            Duration backoff = hadClaimError
+            Duration backoff = hadClaimError && claimLockCooldowns.isEmpty()
                     ? scanInterval
                     : Duration.ofMillis(Math.min(Math.max(1L, scanInterval.toMillis()), MAX_EMPTY_CLAIM_BACKOFF_MS));
             awaitIdle(backoff);
@@ -732,7 +752,100 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     private List<UUID> queryDueIdsWithDiagnostics(int limit) {
-        return callReadOnlyQuery(DbOperation.DISCOVER_DUE, () -> taskRepository.listDueTaskIds(limit));
+        long nowNanos = System.nanoTime();
+        int activeCooldowns = pruneAndCountLockCooldowns(nowNanos);
+        if (activeCooldowns == 0) {
+            return callReadOnlyQuery(DbOperation.DISCOVER_DUE, () -> taskRepository.listDueTaskIds(limit));
+        }
+        int fetchLimit = Math.min(INTERNAL_CANDIDATE_LIMIT, Math.max(limit, limit + activeCooldowns));
+        List<UUID> raw = callReadOnlyQuery(DbOperation.DISCOVER_DUE, () -> taskRepository.listDueTaskIds(fetchLimit));
+        if (raw.isEmpty()) {
+            return raw;
+        }
+        List<UUID> filtered = new ArrayList<>(Math.min(limit, raw.size()));
+        for (UUID id : raw) {
+            Long cooldownUntil = claimLockCooldowns.get(id);
+            if (cooldownUntil != null && cooldownUntil - nowNanos > 0L) {
+                continue;
+            }
+            filtered.add(id);
+            if (filtered.size() >= limit) {
+                break;
+            }
+        }
+        return filtered;
+    }
+
+    private long claimLockBackoffNanos() {
+        long ms = Math.min(MAX_LOCK_BACKOFF_MS, Math.max(MIN_LOCK_BACKOFF_MS, scanInterval.toMillis() * 3L));
+        return TimeUnit.MILLISECONDS.toNanos(ms);
+    }
+
+    private void recordClaimLockCooldown(UUID taskId) {
+        long nowNanos = System.nanoTime();
+        pruneAndCountLockCooldowns(nowNanos);
+        if (claimLockCooldowns.size() >= MAX_LOCK_BACKOFF_ENTRIES && !claimLockCooldowns.containsKey(taskId)) {
+            UUID oldestId = null;
+            long earliestExpiry = Long.MAX_VALUE;
+            for (var entry : claimLockCooldowns.entrySet()) {
+                if (oldestId == null || entry.getValue() - earliestExpiry < 0L) {
+                    oldestId = entry.getKey();
+                    earliestExpiry = entry.getValue();
+                }
+            }
+            if (oldestId != null) {
+                claimLockCooldowns.remove(oldestId);
+            }
+        }
+        claimLockCooldowns.put(taskId, nowNanos + claimLockBackoffNanos());
+    }
+
+    private int pruneAndCountLockCooldowns(long nowNanos) {
+        if (claimLockCooldowns.isEmpty()) {
+            return 0;
+        }
+        int active = 0;
+        for (var entry : claimLockCooldowns.entrySet()) {
+            if (entry.getValue() - nowNanos <= 0L) {
+                claimLockCooldowns.remove(entry.getKey(), entry.getValue());
+            } else {
+                active++;
+            }
+        }
+        return active;
+    }
+
+    private IdlePlan capIdlePlanByLockCooldown(IdlePlan basePlan) {
+        if (claimLockCooldowns.isEmpty()) {
+            return basePlan;
+        }
+        long nowNanos = System.nanoTime();
+        long minRemainingNanos = Long.MAX_VALUE;
+        for (var entry : claimLockCooldowns.entrySet()) {
+            long rem = entry.getValue() - nowNanos;
+            if (rem <= 0L) {
+                claimLockCooldowns.remove(entry.getKey(), entry.getValue());
+            } else if (rem < minRemainingNanos) {
+                minRemainingNanos = rem;
+            }
+        }
+        if (minRemainingNanos == Long.MAX_VALUE) {
+            return basePlan;
+        }
+        Duration cooldownWait = Duration.ofMillis(Math.max(1L, TimeUnit.NANOSECONDS.toMillis(minRemainingNanos)));
+        if (cooldownWait.compareTo(basePlan.timeout()) < 0) {
+            return new IdlePlan(cooldownWait, basePlan.headWait(), basePlan.headDueBounded());
+        }
+        return basePlan;
+    }
+
+    private boolean isGenerationClosed(ThreadPoolExecutor expectedGeneration) {
+        if (expectedGeneration == null) {
+            return false;
+        }
+        synchronized (handoffGateLock) {
+            return !running || execPool != expectedGeneration;
+        }
     }
 
     private List<UUID> callReadOnlyQuery(DbOperation op, java.util.function.Supplier<List<UUID>> query) {
@@ -878,6 +991,15 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     private void executeClaimed(ClaimedTask claimed) {
+        executeClaimed(claimed, null);
+    }
+
+    private void executeClaimed(ClaimedTask claimed, ThreadPoolExecutor expectedGeneration) {
+        if (isGenerationClosed(expectedGeneration)) {
+            log.info("DeferX Worker 执行前已关停或切换世代，跳过监听交接: " + claimed.taskId());
+            emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+            return;
+        }
         DeferXEventMetadata metadata = eventRegistry.findByTypeName(claimed.eventType());
         if (metadata == null) {
             log.warn("DeferX 未找到事件类型路由，跳过监听执行: taskId=" + claimed.taskId()
@@ -913,6 +1035,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             if (claimed.ownershipLost().get()) {
                 log.warn("DeferX 交接前已明确失权，跳过监听执行: " + claimed.taskId());
                 emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_OWNERSHIP_LOST, null);
+                return;
+            }
+            // 在真实进入业务监听的接手点与 stop() 关闸之间加短临界区复核世代，
+            // 杜绝关停或零预算重启后仍在排队/解码的任务首次进入业务监听。
+            if (isGenerationClosed(expectedGeneration)) {
+                log.info("DeferX Worker 交接前已关停或切换世代，跳过监听执行: " + claimed.taskId());
+                emitHandoffSafely(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                 return;
             }
             // 监听入口单调时钟必须采在 onBeforeHandoff 之后，确保交接等待只计入 HANDOFF
