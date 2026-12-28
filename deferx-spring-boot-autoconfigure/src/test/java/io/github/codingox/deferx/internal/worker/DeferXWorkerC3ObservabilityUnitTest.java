@@ -165,6 +165,67 @@ class DeferXWorkerC3ObservabilityUnitTest {
     }
 
     @Test
+    void shouldRecordEmptyRedisDiscoveryBeforeDbFallback() throws Exception {
+        CountDownLatch idleEntered = new CountDownLatch(1);
+        List<DiscoveryEvent> discoveries = new CopyOnWriteArrayList<>();
+        DeferXProperties props = newProperties();
+        // 首轮 Redis 空查转入 DB 兜底后即进入等待，由诊断回调结束用例，无需等待扫描周期。
+        props.getWorker().setScanInterval(Duration.ofMinutes(1));
+        DeferXRedisIndex emptyRedis = new DeferXRedisIndex() {
+            @Override
+            public void enqueue(UUID taskId, long executeAtEpochMillis) {
+            }
+
+            @Override
+            public List<UUID> popDue(long cutoffEpochMillis, int batch) {
+                return List.of();
+            }
+
+            @Override
+            public void remove(UUID taskId) {
+            }
+
+            @Override
+            public Long headEpochMillis() {
+                return null;
+            }
+        };
+        DeferXWorker worker = new DeferXWorker(new FakeWorkerLeaseStore(),
+                new DeferXEventRegistry(), props, new DeferXEventCodec(), emptyRedis);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDiscovery(DiscoveryEvent event) {
+                discoveries.add(event);
+            }
+
+            @Override
+            public void onIdleWaitEntered(long waitMillis, int availableSlots) {
+                idleEntered.countDown();
+            }
+        });
+
+        worker.start();
+        try {
+            assertThat(idleEntered.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            worker.stop();
+        }
+
+        assertThat(discoveries).extracting(DiscoveryEvent::source)
+                .containsExactly("redis", "db-fallback");
+        assertThat(discoveries).extracting(DiscoveryEvent::discoverySource)
+                .containsExactly(DiscoverySource.REDIS_WAKE_OR_RECHECK, DiscoverySource.DB_FALLBACK);
+        assertThat(discoveries).allSatisfy(event -> {
+            assertThat(event.returnedCount()).isZero();
+            assertThat(event.candidateIds()).isEmpty();
+            assertThat(event.discoveredAtNanos()).isNotNull();
+        });
+        assertThat(worker.observabilitySnapshot().discoveryCounts())
+                .containsEntry(DiscoverySource.REDIS_WAKE_OR_RECHECK, 1L)
+                .containsEntry(DiscoverySource.DB_FALLBACK, 1L);
+    }
+
+    @Test
     void shouldNotLabelTruncatedHeadWaitAsRedisHeadDue() throws Exception {
         CountDownLatch truncatedIdleExited = new CountDownLatch(1);
         CountDownLatch redisDiscoveryAfterIdle = new CountDownLatch(1);

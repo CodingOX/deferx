@@ -1,5 +1,9 @@
 package io.github.codingox.deferx.internal.worker;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.DeserializationContext;
 import com.fasterxml.jackson.databind.JsonDeserializer;
@@ -23,6 +27,7 @@ import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RetryWrite;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.TerminalFailureWrite;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
@@ -52,6 +57,54 @@ import static org.assertj.core.api.Assertions.assertThat;
  * @since 2026-12-23
  */
 class DeferXWorkerUnitTest {
+
+    @Test
+    void shouldRedactListenerAndNotifierWarningsWithoutLosingFailureContext() throws Exception {
+        UUID taskId = UUID.randomUUID();
+        AtomicBoolean claimed = new AtomicBoolean();
+        CountDownLatch notified = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("PRIVATE_PAYLOAD"), null);
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    claimed.set(true);
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onMarkTerminalFailed((id, token, lastError) -> FakeWorkerLeaseStore.committed(
+                        DbOperation.COMPLETE_TERMINAL_FAILED, id, token,
+                        new TerminalFailureWrite(Instant.now()), "TEST_UNIT"));
+        DeferXWorker worker = new DeferXWorker(store, registryForTestEvent(event -> {
+            throw new NonRetryableDeferXException("PRIVATE_LISTENER");
+        }), newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(2)), codec, null);
+        worker.setTerminalFailureNotifiers(List.of(event -> {
+            throw new IllegalStateException("PRIVATE_NOTIFIER", new RuntimeException("PRIVATE_CAUSE"));
+        }, event -> notified.countDown()));
+
+        Logger logger = (Logger) LoggerFactory.getLogger(DeferXWorker.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            worker.start();
+            assertThat(notified.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            worker.stop();
+            logger.detachAppender(logs);
+            logs.stop();
+        }
+        assertThat(logs.list).filteredOn(e -> e.getLevel() == Level.WARN)
+                .allSatisfy(e -> {
+                    assertThat(e.getThrowableProxy()).isNull();
+                    assertThat(e.getFormattedMessage()).contains(taskId.toString(), "TEST_UNIT")
+                            .doesNotContain("PRIVATE_");
+                })
+                .extracting(ILoggingEvent::getFormattedMessage)
+                .satisfiesExactly(
+                        m -> assertThat(m).contains("监听执行失败", "NonRetryableDeferXException"),
+                        m -> assertThat(m).contains("最终失败通知回调异常", "IllegalStateException"));
+    }
 
     @Test
     void shouldIsolateObserverRuntimeExceptionWithoutFlippingOutcomeOrRetrying() throws Exception {

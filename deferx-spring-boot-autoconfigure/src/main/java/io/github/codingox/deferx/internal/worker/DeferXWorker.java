@@ -713,10 +713,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         notifyBeforeDiscoverSafely("redis", reserved);
         DiscoverySource redisSource = consumeRedisDiscoverySource();
         List<UUID> popped = popFromRedis(reserved);
+        long redisDiscoveredAtNanos = System.nanoTime();
+        // Redis 空查同样发射发现事件，确保来源归因不依赖本轮是否先进入周期 DB 兜底。
+        emitDiscovery("redis", redisSource, redisDiscoveredAtNanos, availableSlotsBeforeReserve, reserved, popped);
         if (!popped.isEmpty()) {
-            long discoveredAtNanos = System.nanoTime();
-            emitDiscovery("redis", redisSource, discoveredAtNanos, availableSlotsBeforeReserve, reserved, popped);
-            return new DiscoveryBatch(popped, redisSource, discoveredAtNanos);
+            return new DiscoveryBatch(popped, redisSource, redisDiscoveredAtNanos);
         }
         nextDbFallbackNanos = System.nanoTime() + currentScanInterval().toNanos();
         dbFallbackScans.incrementAndGet();
@@ -1212,7 +1213,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     claimed.taskId(), claimed.claimToken(), claimed.eventType(),
                     claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.EXCEPTION, durationNanos));
             Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-            log.warn("DeferX 监听执行失败: " + claimed.taskId(), cause);
+            // 原始异常只用于失败分类；消息、cause 和 suppressed 都可能含业务数据。
+            log.warn("DeferX 监听执行失败: taskId=" + claimed.taskId()
+                    + ", eventType=" + claimed.eventType()
+                    + ", errorType=" + cause.getClass().getName());
             return cause;
         } catch (IllegalAccessException ex) {
             throw new IllegalStateException("无法调用 DeferX 监听方法: " + metadata.invocableMethod(), ex);
@@ -1558,7 +1562,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             } catch (RuntimeException ex) {
                 log.warn("DeferX 最终失败通知回调异常（已隔离）: taskId=" + publicEvent.taskId()
                         + ", eventType=" + publicEvent.eventType()
-                        + ", notifier=" + notifier.getClass().getName(), ex);
+                        + ", notifier=" + notifier.getClass().getName()
+                        + ", errorType=" + ex.getClass().getName());
             }
         }
     }
