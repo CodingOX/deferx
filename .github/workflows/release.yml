@@ -1,0 +1,125 @@
+name: Release to Maven Central
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（例如 0.1.0-RC1，不带前缀 v）'
+        required: true
+        type: string
+      auto_publish:
+        description: '校验通过后是否自动在 Central Portal 发布（首次建议 false，人工确认）'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: maven-central-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 签名并上传至 Maven Central
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: 解析发布版本号与发布策略
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${{ github.event.inputs.version }}"
+            AUTO_PUBLISH="${{ github.event.inputs.auto_publish }}"
+          else
+            RAW_VERSION="${GITHUB_REF_NAME}"
+            AUTO_PUBLISH="false"
+          fi
+          VERSION="${RAW_VERSION#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::非法发布版本号: $VERSION"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "auto_publish=$AUTO_PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "准备发布版本: $VERSION (tag=v$VERSION, auto_publish=$AUTO_PUBLISH)"
+
+      - name: 配置 Temurin JDK 17、Central 凭据与 GPG
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+
+      - name: 统一替换 reactor 4 个 POM 版本号与 SCM Tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          mvn -B -ntp versions:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
+          if [ "${{ github.event_name }}" = "push" ]; then
+            for pom in pom.xml deferx-core/pom.xml deferx-spring-boot-autoconfigure/pom.xml deferx-spring-boot-starter/pom.xml; do
+              python3 - "$pom" "$TAG" <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          tag = sys.argv[2]
+          text = path.read_text(encoding="utf-8")
+          updated = text.replace("<tag>HEAD</tag>", f"<tag>{tag}</tag>")
+          path.write_text(updated, encoding="utf-8")
+          PY
+            done
+          fi
+
+      - name: 执行 L1 测试、GPG 签名并上传至 Maven Central
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          mvn -B -ntp clean deploy \
+            -P oss-release \
+            -Dcentral.autoPublish="${{ steps.meta.outputs.auto_publish }}" \
+            -Dcentral.waitUntil=validated
+
+      - name: 写入运行摘要
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Maven Central 发布任务"
+            echo "- 版本：\`${{ steps.meta.outputs.version }}\`"
+            echo "- 触发方式：\`${{ github.event_name }}\`"
+            echo "- autoPublish：\`${{ steps.meta.outputs.auto_publish }}\`（若为 false，请在 Sonatype Central Portal 确认 4 个 POM + 9 个 JAR 后手动点击 Publish）"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 创建 GitHub Release（仅 Tag 推送）
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "GitHub Release $TAG 已存在，跳过创建。"
+          else
+            gh release create "$TAG" \
+              --title "DeferX $TAG" \
+              --generate-notes
+          fi
