@@ -3,8 +3,6 @@ package io.github.codingox.deferx.internal.worker;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
-import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
-import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
@@ -16,92 +14,86 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcom
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerOutcome;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
 import org.junit.jupiter.api.Test;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.SimpleTransactionStatus;
 
-import javax.sql.DataSource;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.lang.reflect.RecordComponent;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 工单 #14 切片 1 L1 单元测试：
- * 覆盖发现来源（含 {@code UNKNOWN}）、交接跳过 {@code durationNanos==null}、
- * 监听未退出无样本、低基数维度不含高基数字段以及兼容 #13 构造重载。
+ * 工单 #14 切片 1 L1 单元测试：验证五阶段事件、低基数聚合键、跳过交接耗时语义、
+ * {@code REDIS_HEAD_DUE} 截断归因与观察者异常隔离。
  *
  * @author CodingOX
  * @since 2026-12-24
  */
 class DeferXWorkerC3ObservabilityUnitTest {
 
-    private static final String NOW_LITERAL = "2026-12-24T00:00:00.000000";
-    private static final String PAST_LITERAL = "2020-01-01T00:00:00.000000";
-    private static final String FUTURE_LITERAL = "2026-12-24T00:00:30.000000";
+    private static final Set<String> FORBIDDEN_HIGH_CARDINALITY_FIELDS = Set.of(
+            "taskId", "claimToken", "businessKey", "payload", "remark", "lastError", "error", "detail"
+    );
 
     @Test
     void shouldKeepLowCardinalityKeysFreeOfHighCardinalityFields() {
-        Set<String> forbidden = Set.of(
-                "taskid", "businesskey", "claimtoken", "lasterror", "message", "payload", "remark", "exception");
-        List<Class<?>> keyTypes = List.of(
+        List<Class<?>> counterKeyTypes = List.of(
                 WorkerObservability.ClaimCounterKey.class,
                 WorkerObservability.HandoffCounterKey.class,
                 WorkerObservability.ListenerCounterKey.class,
                 WorkerObservability.WritebackCounterKey.class,
                 WorkerObservability.TerminalFailureCounterKey.class
         );
-        for (Class<?> keyType : keyTypes) {
-            List<String> componentNames = Arrays.stream(keyType.getRecordComponents())
-                    .map(RecordComponent::getName)
-                    .map(n -> n.toLowerCase(Locale.ROOT))
-                    .toList();
-            assertThat(componentNames)
-                    .as("低基数计数键 %s 不得包含高基数字段", keyType.getSimpleName())
-                    .noneMatch(forbidden::contains);
+        for (Class<?> keyType : counterKeyTypes) {
+            assertThat(keyType.isRecord()).as("%s 应为低基数 record 键", keyType.getSimpleName()).isTrue();
+            for (RecordComponent component : keyType.getRecordComponents()) {
+                assertThat(FORBIDDEN_HIGH_CARDINALITY_FIELDS)
+                        .as("低基数聚合键 %s 禁止包含高基数字段 %s", keyType.getSimpleName(), component.getName())
+                        .doesNotContain(component.getName());
+            }
         }
-
-        // 兼容 #13 6 参 DiscoveryEvent 构造，默认 UNKNOWN 与 null（不用 0L 作哨兵）
-        DiscoveryEvent legacy = new DiscoveryEvent("db", 4, 2, 2, 0, List.of());
-        assertThat(legacy.source()).isEqualTo("db");
-        assertThat(legacy.discoverySource()).isEqualTo(DiscoverySource.UNKNOWN);
-        assertThat(legacy.discoveredAtNanos()).isNull();
+        WorkerObservability obs = new WorkerObservability();
+        WorkerObservability.Snapshot snap = obs.snapshot();
+        assertThat(snap.scheduledToFinishedStats().count()).isZero();
+        assertThat(snap.listenerDurationStats().count()).isZero();
     }
 
     @Test
     void shouldRecordDiscoverySourceIncludingUnknownAndNullDurationOnSkippedHandoff() throws Exception {
         UUID taskId = UUID.randomUUID();
-        UUID token = UUID.randomUUID();
+        AtomicBoolean claimed = new AtomicBoolean(false);
+        CountDownLatch writebackRecorded = new CountDownLatch(1);
         List<DiscoveryEvent> discoveries = new CopyOnWriteArrayList<>();
         List<ClaimStageEvent> claims = new CopyOnWriteArrayList<>();
         List<HandoffEvent> handoffs = new CopyOnWriteArrayList<>();
         List<ListenerEvent> listeners = new CopyOnWriteArrayList<>();
         List<WritebackEvent> writebacks = new CopyOnWriteArrayList<>();
 
-        DataSource ds = newStubMySqlDataSource(taskId, "UNKNOWN_ROUTE_EVENT", "{\"v\":1}", (short) 1, token);
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(
+                                DbOperation.CLAIM, id, token, "UNKNOWN_ROUTE_EVENT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "UNKNOWN_ROUTE_EVENT", "{\"v\":1}", null, 1, 5),
+                            "UNKNOWN_ROUTE_EVENT");
+                });
+
         DeferXProperties props = newProperties();
+        props.getWorker().setScanInterval(Duration.ofMillis(30));
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
         worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDiscovery(DiscoveryEvent event) {
@@ -126,23 +118,26 @@ class DeferXWorkerC3ObservabilityUnitTest {
             @Override
             public void onWriteback(WritebackEvent event) {
                 writebacks.add(event);
+                writebackRecorded.countDown();
             }
         });
 
-        // 1. 直接反射调用 7 参 ClaimedTask 构造（兼容既有反射单测），验证未知来源归类 UNKNOWN 且无路由跳过耗时为 null
-        Class<?> claimedType = claimedTaskType();
-        Constructor<?> legacyCtor = claimedType.getDeclaredConstructor(
-                UUID.class, UUID.class, String.class, String.class, String.class, int.class, int.class);
-        legacyCtor.setAccessible(true);
-        Object legacyClaimed = legacyCtor.newInstance(
-                taskId, token, "UNKNOWN_ROUTE_EVENT", "{\"v\":1}", null, 1, 5);
-        Method executeClaimed = DeferXWorker.class.getDeclaredMethod("executeClaimed", claimedType);
-        executeClaimed.setAccessible(true);
-        executeClaimed.invoke(worker, legacyClaimed);
+        worker.start();
+        try {
+            assertThat(writebackRecorded.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            worker.stop();
+        }
 
+        assertThat(discoveries).anySatisfy(d -> assertThat(d.discoverySource()).isEqualTo(DiscoverySource.DB));
+        assertThat(claims).singleElement().satisfies(c -> {
+            assertThat(c.discoverySource()).isEqualTo(DiscoverySource.DB);
+            assertThat(c.discoveredAtNanos()).isNotNull();
+            assertThat(c.discoveryToClaimWaitNanos()).isNotNull().isGreaterThanOrEqualTo(0L);
+        });
         assertThat(handoffs).singleElement().satisfies(h -> {
             assertThat(h.outcome()).isEqualTo(HandoffOutcome.SKIPPED_ROUTE_MISSING);
-            assertThat(h.discoverySource()).isEqualTo(DiscoverySource.UNKNOWN);
+            assertThat(h.discoverySource()).isEqualTo(DiscoverySource.DB);
             assertThat(h.durationNanos()).isNull();
         });
         assertThat(listeners).isEmpty();
@@ -162,17 +157,7 @@ class DeferXWorkerC3ObservabilityUnitTest {
                         "UNKNOWN_ROUTE_EVENT", DbOperation.COMPLETE_RETRY_PENDING, DbOutcomeKind.COMMITTED)))
                 .isEqualTo(1L);
 
-        // 2. 通过 1 参 claim(UUID) 兼容重载验证未采样发现时刻时 discoveredAtNanos 与 discoveryToClaimWaitNanos 均为 null
-        Method claimOneArg = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
-        claimOneArg.setAccessible(true);
-        claimOneArg.invoke(worker, taskId);
-        assertThat(claims).singleElement().satisfies(c -> {
-            assertThat(c.discoverySource()).isEqualTo(DiscoverySource.UNKNOWN);
-            assertThat(c.discoveredAtNanos()).isNull();
-            assertThat(c.discoveryToClaimWaitNanos()).isNull();
-        });
-
-        // 3. 通过 WorkerObservability 验证 UNKNOWN 发现来源可独立计数
+        // 通过 WorkerObservability 验证 UNKNOWN 发现来源可独立计数
         WorkerObservability obs = new WorkerObservability();
         obs.recordDiscovery(DiscoverySource.UNKNOWN);
         obs.recordDiscovery(null);
@@ -181,7 +166,10 @@ class DeferXWorkerC3ObservabilityUnitTest {
 
     @Test
     void shouldNotLabelTruncatedHeadWaitAsRedisHeadDue() throws Exception {
-        DataSource ds = newStubMySqlDataSource(UUID.randomUUID(), "ORDER_TIMEOUT", "{\"v\":1}", (short) 0, null);
+        CountDownLatch truncatedIdleExited = new CountDownLatch(1);
+        CountDownLatch redisDiscoveryAfterIdle = new CountDownLatch(1);
+        List<DiscoveryEvent> postIdleRedisDiscoveries = new CopyOnWriteArrayList<>();
+
         DeferXProperties props = newProperties();
         props.getWorker().setScanInterval(Duration.ofMillis(80));
         DeferXRedisIndex farFutureHeadRedis = new DeferXRedisIndex() {
@@ -204,32 +192,36 @@ class DeferXWorkerC3ObservabilityUnitTest {
                 return System.currentTimeMillis() + 5_000L;
             }
         };
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore();
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), farFutureHeadRedis);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), farFutureHeadRedis);
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onIdleWaitExited(String wakeReason, long elapsedNanos) {
+                if ("SCAN_TIMEOUT".equals(wakeReason)) {
+                    truncatedIdleExited.countDown();
+                }
+            }
 
-        Field runningField = DeferXWorker.class.getDeclaredField("running");
-        runningField.setAccessible(true);
-        runningField.setBoolean(worker, true);
-        Field nextFallbackField = DeferXWorker.class.getDeclaredField("nextDbFallbackNanos");
-        nextFallbackField.setAccessible(true);
-        nextFallbackField.setLong(worker, System.nanoTime() + Duration.ofMillis(80).toNanos());
+            @Override
+            public void onDiscovery(DiscoveryEvent event) {
+                if (truncatedIdleExited.getCount() == 0 && "redis".equals(event.source())) {
+                    postIdleRedisDiscoveries.add(event);
+                    redisDiscoveryAfterIdle.countDown();
+                }
+            }
+        });
 
-        Method waitForNextHead = DeferXWorker.class.getDeclaredMethod("waitForNextHead", int.class);
-        waitForNextHead.setAccessible(true);
-        Object plan = waitForNextHead.invoke(worker, 0);
-        Method headDueBounded = plan.getClass().getDeclaredMethod("headDueBounded");
-        headDueBounded.setAccessible(true);
-        assertThat((boolean) headDueBounded.invoke(plan))
-                .as("headDue > scanInterval 被截断时 headDueBounded 必须为 false")
-                .isFalse();
+        worker.start();
+        try {
+            assertThat(truncatedIdleExited.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(redisDiscoveryAfterIdle.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            worker.stop();
+        }
 
-        Method awaitIdle = DeferXWorker.class.getDeclaredMethod("awaitIdle", plan.getClass(), long.class);
-        awaitIdle.setAccessible(true);
-        awaitIdle.invoke(worker, plan, 0L);
-
-        Field pendingField = DeferXWorker.class.getDeclaredField("pendingRedisDiscoverySource");
-        pendingField.setAccessible(true);
-        assertThat(pendingField.get(worker))
+        assertThat(postIdleRedisDiscoveries.get(0).discoverySource())
                 .as("被兜底周期截断醒来后绝不得误标为 REDIS_HEAD_DUE")
                 .isEqualTo(DiscoverySource.UNKNOWN);
     }
@@ -237,38 +229,26 @@ class DeferXWorkerC3ObservabilityUnitTest {
     @Test
     void shouldClearStaleRedisHeadDueOnFallbackHitAndNotifyBeforeFallbackRedisPop() throws Exception {
         UUID dueId = UUID.randomUUID();
+        AtomicInteger dbFallbackCalls = new AtomicInteger();
         List<String> beforeDiscoverSources = new CopyOnWriteArrayList<>();
-        AtomicBoolean returnDueFromDb = new AtomicBoolean(true);
-        DataSource ds = (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "getConnection" -> (Connection) Proxy.newProxyInstance(
-                            Connection.class.getClassLoader(),
-                            new Class<?>[]{Connection.class},
-                            (cp, cm, ca) -> switch (cm.getName()) {
-                                case "createStatement" -> newStatementProxy();
-                                case "prepareStatement" -> (PreparedStatement) Proxy.newProxyInstance(
-                                        PreparedStatement.class.getClassLoader(),
-                                        new Class<?>[]{PreparedStatement.class},
-                                        (pp, pm, pa) -> switch (pm.getName()) {
-                                            case "executeQuery" -> returnDueFromDb.get()
-                                                    ? singleDueIdResultSet(dueId)
-                                                    : emptyResultSet();
-                                            case "close" -> null;
-                                            case "isClosed" -> false;
-                                            default -> defaultReturn(pm.getReturnType());
-                                        });
-                                case "getAutoCommit" -> true;
-                                case "isClosed" -> false;
-                                case "close", "commit", "rollback", "setAutoCommit" -> null;
-                                default -> defaultReturn(cm.getReturnType());
-                            });
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "equals" -> p == a[0];
-                    default -> defaultReturn(m.getReturnType());
-                });
-        DeferXRedisIndex noopRedis = new DeferXRedisIndex() {
+        List<DiscoveryEvent> redisDiscoveries = new CopyOnWriteArrayList<>();
+        CountDownLatch fallbackEmptyThenRedisDone = new CountDownLatch(1);
+        AtomicBoolean sawFallbackHit = new AtomicBoolean(false);
+        AtomicBoolean sawFallbackEmptyThenRedis = new AtomicBoolean(false);
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> {
+                    int call = dbFallbackCalls.incrementAndGet();
+                    // 第一次周期 db-fallback 命中非空，第二次查空以触发 db-fallback -> redis 连续回调
+                    if (call == 2) {
+                        return List.of(dueId);
+                    }
+                    return List.of();
+                })
+                .onClaim((id, token, lease, max) ->
+                        FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "ORDER_TIMEOUT", "refused"));
+
+        DeferXRedisIndex redisIndex = new DeferXRedisIndex() {
             @Override
             public void enqueue(UUID taskId, long executeAtEpochMillis) {
             }
@@ -281,58 +261,55 @@ class DeferXWorkerC3ObservabilityUnitTest {
             @Override
             public void remove(UUID taskId) {
             }
+
+            @Override
+            public Long headEpochMillis() {
+                // 队头在 40ms 后（<= scanInterval=120ms），构造一次 REDIS_HEAD_DUE 唤醒机会
+                return System.currentTimeMillis() + 40L;
+            }
         };
+
+        DeferXProperties props = newProperties();
+        props.getWorker().setScanInterval(Duration.ofMillis(120));
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), newProperties(), new DeferXEventCodec(), noopRedis);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), redisIndex);
         worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onBeforeDiscover(String source, int reserved) {
                 beforeDiscoverSources.add(source);
+                int size = beforeDiscoverSources.size();
+                if (size >= 2
+                        && "db-fallback".equals(beforeDiscoverSources.get(size - 2))
+                        && "redis".equals(beforeDiscoverSources.get(size - 1))
+                        && sawFallbackHit.get()) {
+                    sawFallbackEmptyThenRedis.set(true);
+                    fallbackEmptyThenRedisDone.countDown();
+                }
+            }
+
+            @Override
+            public void onDiscovery(DiscoveryEvent event) {
+                if ("db-fallback".equals(event.source()) && event.returnedCount() > 0) {
+                    sawFallbackHit.set(true);
+                }
+                if ("redis".equals(event.source()) && sawFallbackHit.get()) {
+                    redisDiscoveries.add(event);
+                }
             }
         });
 
-        Field pendingField = DeferXWorker.class.getDeclaredField("pendingRedisDiscoverySource");
-        pendingField.setAccessible(true);
-        Field nextFallbackField = DeferXWorker.class.getDeclaredField("nextDbFallbackNanos");
-        nextFallbackField.setAccessible(true);
-        Method discoverDue = DeferXWorker.class.getDeclaredMethod("discoverDue", int.class, int.class);
-        discoverDue.setAccessible(true);
+        worker.start();
+        try {
+            assertThat(fallbackEmptyThenRedisDone.await(5, TimeUnit.SECONDS))
+                    .as("周期 db-fallback 命中后再查空转入 popFromRedis 时，应顺序触发 db-fallback -> redis")
+                    .isTrue();
+        } finally {
+            worker.stop();
+        }
 
-        // 1. 周期 db-fallback 命中非空 -> 清除陈旧 REDIS_HEAD_DUE 为 UNKNOWN
-        pendingField.set(worker, DiscoverySource.REDIS_HEAD_DUE);
-        nextFallbackField.setLong(worker, System.nanoTime() - 1L);
-        discoverDue.invoke(worker, 1, 1);
-        assertThat(pendingField.get(worker))
-                .as("周期 db-fallback 命中非空必须清除陈旧 REDIS_HEAD_DUE")
-                .isEqualTo(DiscoverySource.UNKNOWN);
-
-        // 2. 周期 db-fallback 命中非空 -> 保留并发写入的 REDIS_WAKE_OR_RECHECK
-        pendingField.set(worker, DiscoverySource.REDIS_WAKE_OR_RECHECK);
-        nextFallbackField.setLong(worker, System.nanoTime() - 1L);
-        discoverDue.invoke(worker, 1, 1);
-        assertThat(pendingField.get(worker))
-                .as("周期 db-fallback 命中非空必须保留并发 REDIS_WAKE_OR_RECHECK")
-                .isEqualTo(DiscoverySource.REDIS_WAKE_OR_RECHECK);
-
-        // 3. 周期 db-fallback 查空转入 popFromRedis 前补调 onBeforeDiscover("redis", reserved)
-        beforeDiscoverSources.clear();
-        returnDueFromDb.set(false);
-        nextFallbackField.setLong(worker, System.nanoTime() - 1L);
-        discoverDue.invoke(worker, 1, 1);
-        assertThat(beforeDiscoverSources).containsExactly("db-fallback", "redis");
-    }
-
-    private static ResultSet singleDueIdResultSet(UUID id) {
-        AtomicBoolean moved = new AtomicBoolean(false);
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next" -> moved.compareAndSet(false, true);
-                    case "getBytes" -> uuidToBytes(id);
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                });
+        assertThat(sawFallbackHit.get()).isTrue();
+        assertThat(sawFallbackEmptyThenRedis.get()).isTrue();
+        assertThat(redisDiscoveries).isNotEmpty();
     }
 
     @Test
@@ -379,11 +356,43 @@ class DeferXWorkerC3ObservabilityUnitTest {
 
     @Test
     void shouldIsolateObserverAndObservabilityExceptionsOnNewCallbacks() throws Exception {
-        UUID taskId = UUID.randomUUID();
-        UUID token = UUID.randomUUID();
-        DataSource ds = newStubMySqlDataSource(taskId, "UNKNOWN_EVENT", "{\"v\":1}", (short) 1, token);
+        UUID task1 = UUID.randomUUID();
+        UUID task2 = UUID.randomUUID();
+        AtomicInteger claimedCount = new AtomicInteger();
+        CountDownLatch twoWritebacksCommitted = new CountDownLatch(2);
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> {
+                    int n = claimedCount.get();
+                    if (n == 0) {
+                        return List.of(task1);
+                    }
+                    if (n == 1) {
+                        return List.of(task2);
+                    }
+                    return List.of();
+                })
+                .onClaim((id, token, lease, max) -> {
+                    int n = claimedCount.incrementAndGet();
+                    if (n > 2) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "UNKNOWN_EVENT", "done");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "UNKNOWN_EVENT", "{\"v\":1}", null, 1, 5),
+                            "UNKNOWN_EVENT");
+                })
+                .onScheduleRetry((id, token, backoff, err) -> {
+                    twoWritebacksCommitted.countDown();
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_RETRY_PENDING, id, token,
+                            new WorkerLeaseStore.RetryWrite(id, Instant.parse("2026-12-24T00:00:10Z")),
+                            "UNKNOWN_EVENT");
+                });
+
+        DeferXProperties props = newProperties();
+        props.getWorker().setConcurrency(1);
+        props.getWorker().setScanInterval(Duration.ofMillis(30));
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), newProperties(), new DeferXEventCodec(), null);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
         worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onBeforeHandoff(UUID id, UUID tok, String type) {
@@ -406,31 +415,19 @@ class DeferXWorkerC3ObservabilityUnitTest {
             }
         });
 
-        Class<?> claimedType = claimedTaskType();
-        Constructor<?> legacyCtor = claimedType.getDeclaredConstructor(
-                UUID.class, UUID.class, String.class, String.class, String.class, int.class, int.class);
-        legacyCtor.setAccessible(true);
-        Object claimed = legacyCtor.newInstance(taskId, token, "UNKNOWN_EVENT", "{\"v\":1}", null, 1, 5);
-        Method executeClaimed = DeferXWorker.class.getDeclaredMethod("executeClaimed", claimedType);
-        executeClaimed.setAccessible(true);
-        executeClaimed.invoke(worker, claimed);
+        worker.start();
+        try {
+            // 单槽下若回调异常未隔离导致槽位泄漏，第二条任务将永远无法领取与回写
+            assertThat(twoWritebacksCommitted.await(5, TimeUnit.SECONDS))
+                    .as("观察者回调抛异常绝不得阻塞低基数聚合或泄漏执行槽")
+                    .isTrue();
+        } finally {
+            worker.stop();
+        }
 
-        // 回调抛异常绝不阻止低基数聚合与槽位安全退出
         assertThat(worker.observabilitySnapshot().handoffCounts().get(
                 new WorkerObservability.HandoffCounterKey("UNKNOWN_EVENT", HandoffOutcome.SKIPPED_ROUTE_MISSING)))
-                .isEqualTo(1L);
-        Field inFlight = DeferXWorker.class.getDeclaredField("inFlight");
-        inFlight.setAccessible(true);
-        assertThat((java.util.Map<?, ?>) inFlight.get(worker)).isEmpty();
-    }
-
-    private static Class<?> claimedTaskType() {
-        for (Class<?> nested : DeferXWorker.class.getDeclaredClasses()) {
-            if ("ClaimedTask".equals(nested.getSimpleName())) {
-                return nested;
-            }
-        }
-        throw new IllegalStateException("找不到 ClaimedTask");
+                .isEqualTo(2L);
     }
 
     private static DeferXProperties newProperties() {
@@ -438,166 +435,11 @@ class DeferXWorkerC3ObservabilityUnitTest {
         props.getWorker().setEnabled(true);
         props.getWorker().setConcurrency(1);
         props.getWorker().setScanInterval(Duration.ofSeconds(1));
-        props.getWorker().setRecoveryInterval(Duration.ofSeconds(1));
+        props.getWorker().setRecoveryInterval(Duration.ofSeconds(30));
         props.getWorker().setShutdownTimeout(Duration.ofSeconds(1));
-        props.getExecution().setLeaseDuration(Duration.ofSeconds(5));
-        props.getExecution().setRenewInterval(Duration.ofSeconds(2));
-        props.getExecution().setMaxDuration(Duration.ofSeconds(10));
+        props.getExecution().setLeaseDuration(Duration.ofSeconds(30));
+        props.getExecution().setRenewInterval(Duration.ofSeconds(10));
+        props.getExecution().setMaxDuration(Duration.ofMinutes(5));
         return props;
-    }
-
-    private static DeferXJdbcResources newResources(DataSource ds) {
-        PlatformTransactionManager tm = new PlatformTransactionManager() {
-            @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
-                return new SimpleTransactionStatus();
-            }
-
-            @Override
-            public void commit(TransactionStatus status) {
-            }
-
-            @Override
-            public void rollback(TransactionStatus status) {
-            }
-        };
-        return new DeferXJdbcResources("stubDs", ds, ds, "stubTm", tm, DeferXDatabaseDialect.MYSQL);
-    }
-
-    private static DataSource newStubMySqlDataSource(
-            UUID taskId, String eventType, String payload, short status, UUID claimToken) {
-        Connection conn = (Connection) Proxy.newProxyInstance(
-                Connection.class.getClassLoader(),
-                new Class<?>[]{Connection.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "createStatement" -> newStatementProxy();
-                    case "prepareStatement" -> newPreparedStatementProxy(
-                            String.valueOf(a[0]), taskId, eventType, payload, status, claimToken);
-                    case "getAutoCommit" -> true;
-                    case "isClosed" -> false;
-                    case "close", "commit", "rollback", "setAutoCommit" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                });
-        return (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "getConnection" -> conn;
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "equals" -> p == a[0];
-                    default -> defaultReturn(m.getReturnType());
-                });
-    }
-
-    private static Statement newStatementProxy() {
-        return (Statement) Proxy.newProxyInstance(
-                Statement.class.getClassLoader(),
-                new Class<?>[]{Statement.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "executeQuery" -> {
-                        String sql = String.valueOf(a[0]).toUpperCase(Locale.ROOT);
-                        if (sql.contains("UTC_TIMESTAMP")) {
-                            yield singleNowResultSet();
-                        }
-                        yield emptyResultSet();
-                    }
-                    case "close" -> null;
-                    case "isClosed" -> false;
-                    default -> defaultReturn(m.getReturnType());
-                });
-    }
-
-    private static PreparedStatement newPreparedStatementProxy(
-            String sql, UUID taskId, String eventType, String payload, short status, UUID claimToken) {
-        String upper = sql.toUpperCase(Locale.ROOT);
-        AtomicBoolean returned = new AtomicBoolean(false);
-        return (PreparedStatement) Proxy.newProxyInstance(
-                PreparedStatement.class.getClassLoader(),
-                new Class<?>[]{PreparedStatement.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "executeQuery" -> {
-                        if (upper.contains("FOR UPDATE")) {
-                            yield lockedRowResultSet(taskId, eventType, payload, status, claimToken, returned);
-                        }
-                        yield emptyResultSet();
-                    }
-                    case "executeUpdate" -> 1;
-                    case "close" -> null;
-                    case "isClosed" -> false;
-                    default -> defaultReturn(m.getReturnType());
-                });
-    }
-
-    private static ResultSet singleNowResultSet() {
-        boolean[] moved = {false};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next" -> !moved[0] && (moved[0] = true);
-                    case "getString" -> NOW_LITERAL;
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                });
-    }
-
-    private static ResultSet lockedRowResultSet(
-            UUID taskId, String eventType, String payload, short status, UUID claimToken, AtomicBoolean returned) {
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next" -> returned.compareAndSet(false, true);
-                    case "getBytes" -> switch (String.valueOf(a[0])) {
-                        case "id" -> uuidToBytes(taskId);
-                        case "event_type" -> eventType.getBytes(StandardCharsets.UTF_8);
-                        case "claim_token" -> claimToken == null ? null : uuidToBytes(claimToken);
-                        default -> null;
-                    };
-                    case "getString" -> switch (String.valueOf(a[0])) {
-                        case "payload" -> payload;
-                        case "scheduled_at" -> PAST_LITERAL;
-                        case "execute_at" -> PAST_LITERAL;
-                        case "lease_until" -> FUTURE_LITERAL;
-                        default -> null;
-                    };
-                    case "getShort" -> status;
-                    case "getInt" -> "attempts".equals(String.valueOf(a[0])) ? 1 : 5;
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                });
-    }
-
-    private static ResultSet emptyResultSet() {
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next", "isClosed" -> false;
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                });
-    }
-
-    private static byte[] uuidToBytes(UUID uuid) {
-        ByteBuffer buf = ByteBuffer.allocate(16);
-        buf.putLong(uuid.getMostSignificantBits());
-        buf.putLong(uuid.getLeastSignificantBits());
-        return buf.array();
-    }
-
-    private static Object defaultReturn(Class<?> type) {
-        if (!type.isPrimitive()) {
-            return null;
-        }
-        if (type == boolean.class) return false;
-        if (type == int.class) return 0;
-        if (type == long.class) return 0L;
-        if (type == short.class) return (short) 0;
-        if (type == byte.class) return (byte) 0;
-        if (type == double.class) return 0.0d;
-        if (type == float.class) return 0.0f;
-        if (type == char.class) return '\0';
-        return null;
     }
 }

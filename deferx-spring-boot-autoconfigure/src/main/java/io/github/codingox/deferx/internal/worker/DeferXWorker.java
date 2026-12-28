@@ -10,7 +10,6 @@ import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
-import io.github.codingox.deferx.internal.jdbc.DeferXDbTimeouts;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
@@ -28,28 +27,28 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEv
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WorkerDiagnosticObserver;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ReadIdsResult;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RecoveryDecision;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RecoveryWrite;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RetryWrite;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.StoreTxResult;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.TerminalFailureWrite;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
-import org.springframework.jdbc.CannotGetJdbcConnectionException;
-import org.springframework.transaction.CannotCreateTransactionException;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.UnexpectedRollbackException;
-import org.springframework.transaction.support.DefaultTransactionDefinition;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.sql.SQLException;
-import java.sql.SQLTransientConnectionException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -119,11 +118,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final ConcurrentMap<UUID, RenewLeaseHandle> inFlight = new ConcurrentHashMap<>();
     /** 纯 DB 候选因锁等待/SQL 异常领取失败后的有界短期避让表（taskId -> 避让截止单调时钟纳秒），防止队头锁死饿死后续任务。 */
     private final ConcurrentMap<UUID, Long> claimLockCooldowns = new ConcurrentHashMap<>();
-    private final DeferXTaskRepository taskRepository;
+    private final WorkerLeaseStore leaseStore;
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
     private final DeferXRedisIndex redisIndex;
-    private final PlatformTransactionManager transactionManager;
     private volatile WorkerDiagnosticObserver diagnosticObserver = WorkerDiagnostics.NO_OP;
     private volatile List<DeferXTerminalFailureNotifier> terminalFailureNotifiers = List.of();
     private final WorkerObservability observability = new WorkerObservability();
@@ -191,6 +189,35 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             DeferXRedisIndex redisIndex,
             List<DeferXTerminalFailureNotifier> terminalFailureNotifiers,
             WorkerObservability.MetricsSink metricsSink) {
+        this(new JdbcWorkerLeaseStore(resources, taskRepository),
+                eventRegistry, properties, eventCodec, redisIndex,
+                terminalFailureNotifiers, metricsSink);
+    }
+
+    /**
+     * 包私有构造器：注入 {@link WorkerLeaseStore} 内部接缝，供同包行为测试以 Fake 替代 JDBC。
+     */
+    DeferXWorker(
+            WorkerLeaseStore leaseStore,
+            DeferXEventRegistry eventRegistry,
+            DeferXProperties properties,
+            DeferXEventCodec eventCodec,
+            DeferXRedisIndex redisIndex) {
+        this(leaseStore, eventRegistry, properties, eventCodec, redisIndex,
+                List.of(), WorkerObservability.MetricsSink.NO_OP);
+    }
+
+    /**
+     * 包私有完整构造器：注入 {@link WorkerLeaseStore}、公开通知回调与指标桥接出口。
+     */
+    DeferXWorker(
+            WorkerLeaseStore leaseStore,
+            DeferXEventRegistry eventRegistry,
+            DeferXProperties properties,
+            DeferXEventCodec eventCodec,
+            DeferXRedisIndex redisIndex,
+            List<DeferXTerminalFailureNotifier> terminalFailureNotifiers,
+            WorkerObservability.MetricsSink metricsSink) {
         validateProperties(properties);
         this.enabled = properties.getWorker().isEnabled();
         this.concurrency = properties.getWorker().getConcurrency();
@@ -204,11 +231,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         this.maxDuration = properties.getExecution().getMaxDuration();
         this.shutdownTimeout = properties.getWorker().getShutdownTimeout();
         this.slots = new Semaphore(this.concurrency);
-        this.taskRepository = taskRepository;
+        this.leaseStore = Objects.requireNonNull(leaseStore, "leaseStore 不能为空");
         this.eventRegistry = eventRegistry;
         this.eventCodec = eventCodec;
         this.redisIndex = redisIndex;
-        this.transactionManager = resources.transactionManager();
         this.terminalFailureNotifiers = terminalFailureNotifiers == null
                 ? List.of() : List.copyOf(terminalFailureNotifiers);
         this.observability.setMetricsSink(metricsSink);
@@ -571,7 +597,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 if (!running || execPool != generation) {
                     break;
                 }
-                TxResult<ClaimedTask> claimResult = claim(
+                StoreTxResult<ClaimedTask> claimResult = claim(
                         taskId, discovered.source(), discovered.discoveredAtNanos());
                 if (claimResult.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL) {
                     claimLockCooldowns.remove(taskId);
@@ -654,13 +680,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * Redis 模式下按 {@code scanInterval} 保留独立 DB 兜底扫描机会，防止持续 Redis 流量饿死 DB 补偿；
      * 未到 DB 兜底周期时优先走 Redis Lua 弹出，为空或异常再回退 {@code listDueTaskIds}。
      */
-    /**
-     * 兼容既有反射单测的 1 参发现重载。
-     */
-    private List<UUID> discoverDue(int reserved) {
-        return discoverDue(reserved, reserved).ids();
-    }
-
     private DiscoveryBatch discoverDue(int availableSlotsBeforeReserve, int reserved) {
         if (redisIndex == null) {
             notifyBeforeDiscoverSafely("db", reserved);
@@ -755,10 +774,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         long nowNanos = System.nanoTime();
         int activeCooldowns = pruneAndCountLockCooldowns(nowNanos);
         if (activeCooldowns == 0) {
-            return callReadOnlyQuery(DbOperation.DISCOVER_DUE, () -> taskRepository.listDueTaskIds(limit));
+            return unwrapReadOnlyIds(leaseStore.listDueTaskIds(limit));
         }
         int fetchLimit = Math.min(INTERNAL_CANDIDATE_LIMIT, Math.max(limit, limit + activeCooldowns));
-        List<UUID> raw = callReadOnlyQuery(DbOperation.DISCOVER_DUE, () -> taskRepository.listDueTaskIds(fetchLimit));
+        List<UUID> raw = unwrapReadOnlyIds(leaseStore.listDueTaskIds(fetchLimit));
         if (raw.isEmpty()) {
             return raw;
         }
@@ -834,7 +853,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         Duration cooldownWait = Duration.ofMillis(Math.max(1L, TimeUnit.NANOSECONDS.toMillis(minRemainingNanos)));
         if (cooldownWait.compareTo(basePlan.timeout()) < 0) {
-            return new IdlePlan(cooldownWait, basePlan.headWait(), basePlan.headDueBounded());
+            // 锁冷却提前截短等待后，实际唤醒原因不再是 Redis 队头到期，必须清除 headDueBounded 防止误归因
+            return new IdlePlan(cooldownWait, basePlan.headWait(), false);
         }
         return basePlan;
     }
@@ -848,29 +868,17 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private List<UUID> callReadOnlyQuery(DbOperation op, java.util.function.Supplier<List<UUID>> query) {
-        long startNanos = System.nanoTime();
-        DeferXDbTimeouts.DbTimeoutSnapshot snapshot = taskRepository.readOnlyQueryTimeoutSnapshot();
-        List<UUID> ids = null;
-        RuntimeException failure = null;
-        try {
-            ids = query.get();
-        } catch (RuntimeException ex) {
-            failure = ex;
+    private List<UUID> unwrapReadOnlyIds(ReadIdsResult result) {
+        notifyDbCallSafely(result.dbCall());
+        if (result.failure() != null) {
+            throw result.failure();
         }
-        if (failure == null) {
-            notifyDbCallSafely(new DbCallEvent(
-                    op, null, null, DbOutcomeKind.COMMITTED, false,
-                    System.nanoTime() - startNanos, null, null, snapshot, "rows=" + ids.size()));
-            return ids;
-        }
-        DbOutcomeKind outcome = isConnectionAcquisitionFailure(failure)
-                ? DbOutcomeKind.CONNECTION_ACQUISITION_FAILED
-                : DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-        notifyDbCallSafely(new DbCallEvent(
-                op, null, null, outcome, false,
-                System.nanoTime() - startNanos, null, null, snapshot, summarizeError(failure)));
-        throw failure;
+        return result.ids();
+    }
+
+    private <T> StoreTxResult<T> dispatchDbCall(StoreTxResult<T> result) {
+        notifyDbCallSafely(result.dbCall());
+        return result;
     }
 
     private List<UUID> popFromRedis(int reserved) {
@@ -895,81 +903,35 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * 兼容既有反射单测的 1 参领取重载；未传入发现上下文时按 {@link DiscoverySource#UNKNOWN} 与 {@code null} 采样时刻记录。
+     * 短事务领取：通过 {@link WorkerLeaseStore} 锁主键并采样 DB 时间裁决领取，提交后再补齐本轮执行上下文。
      */
-    private TxResult<ClaimedTask> claim(UUID taskId) {
-        return claim(taskId, DiscoverySource.UNKNOWN, null);
-    }
-
-    /**
-     * 短事务领取：先锁主键，再新语句采样 DB 时间，条件满足才写入 PROCESSING。
-     */
-    private TxResult<ClaimedTask> claim(UUID taskId, DiscoverySource discoverySource, Long discoveredAtNanos) {
+    private StoreTxResult<ClaimedTask> claim(UUID taskId, DiscoverySource discoverySource, Long discoveredAtNanos) {
         DiscoverySource normalizedSource = discoverySource != null ? discoverySource : DiscoverySource.UNKNOWN;
         Long discoveryToClaimWaitNanos = discoveredAtNanos != null
                 ? Math.max(0L, System.nanoTime() - discoveredAtNanos)
                 : null;
         UUID candidateToken = UUID.randomUUID();
-        TxResult<ClaimedTask> result = executeShortTx(DbOperation.CLAIM, taskId, candidateToken, ctx -> {
-            var locked = taskRepository.lockByIdForUpdate(taskId);
-            if (locked.isEmpty()) {
-                ctx.setDetail("row-missing");
-                return TxDecision.refused();
-            }
-            DeferXTaskRepository.LockedTaskRow row = locked.get();
-            ctx.setEventType(row.eventType());
-            ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryWorkerDbNow();
-            ctx.setDbNowAfterLock(dbNow);
-            if (row.status() != DeferXTaskRepository.STATUS_PENDING) {
-                ctx.setDetail("status-not-pending");
-                return TxDecision.refused();
-            }
-            if (row.executeAt().isAfter(dbNow)) {
-                ctx.setDetail("not-due");
-                return TxDecision.refused();
-            }
-            if (row.attempts() >= row.maxAttempts()) {
-                ctx.setDetail("attempts-exhausted");
-                return TxDecision.refused();
-            }
-            int newAttempts = row.attempts() + 1;
-            Instant leaseUntil = dbNow.plus(leaseDuration);
-            Instant executionDeadline = dbNow.plus(maxDuration);
-            if (leaseUntil.isAfter(executionDeadline)) {
-                leaseUntil = executionDeadline;
-            }
-            ctx.markWriteStarted();
-            boolean updated = taskRepository.markClaimed(
-                    taskId, newAttempts, candidateToken, dbNow, leaseUntil, executionDeadline);
-            if (!updated) {
-                ctx.setDetail("update-zero-rows");
-                return TxDecision.refused();
-            }
-            return TxDecision.committed(new ClaimedTask(
-                    taskId,
-                    candidateToken,
+        StoreTxResult<ClaimedRow> raw = dispatchDbCall(
+                leaseStore.claim(taskId, candidateToken, leaseDuration, maxDuration));
+        StoreTxResult<ClaimedTask> result;
+        if (raw.outcome() == DbOutcomeKind.COMMITTED && raw.value() != null) {
+            ClaimedRow row = raw.value();
+            RoundTrace trace = new RoundTrace(normalizedSource, discoveredAtNanos, raw.committedAtNanos());
+            ClaimedTask claimed = new ClaimedTask(
+                    row.taskId(),
+                    row.claimToken(),
                     row.eventType(),
                     row.payload(),
                     row.businessKey(),
-                    newAttempts,
+                    row.attempts(),
                     row.maxAttempts(),
                     new AtomicBoolean(false),
-                    new RoundTrace(normalizedSource, discoveredAtNanos, null)
-            ));
-        });
-        // 提交确认时刻置于事务 try/catch 外；若 COMMITTED 则补齐同进程单调时钟起点供 HANDOFF 使用
-        if (result.outcome() == DbOutcomeKind.COMMITTED && result.value() != null) {
-            ClaimedTask raw = result.value();
-            RoundTrace trace = new RoundTrace(normalizedSource, discoveredAtNanos, result.committedAtNanos());
-            result = TxResult.committed(
-                    raw.withTrace(trace),
-                    result.durationNanos(),
-                    result.committedAtNanos(),
-                    result.eventType(),
-                    result.taskExecuteAt(),
-                    result.dbNowAfterLock(),
-                    result.detail());
+                    trace);
+            result = StoreTxResult.committed(raw.dbCall(), claimed, raw.committedAtNanos(), raw.eventType());
+        } else if (raw.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL) {
+            result = StoreTxResult.refused(raw.dbCall(), raw.eventType());
+        } else {
+            result = StoreTxResult.failed(raw.dbCall(), raw.error(), raw.eventType());
         }
         Long dueToClaimDbDelayMillis = (result.taskExecuteAt() != null && result.dbNowAfterLock() != null)
                 ? Duration.between(result.taskExecuteAt(), result.dbNowAfterLock()).toMillis()
@@ -988,10 +950,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 dueToClaimDbDelayMillis,
                 result.detail()));
         return result;
-    }
-
-    private void executeClaimed(ClaimedTask claimed) {
-        executeClaimed(claimed, null);
     }
 
     private void executeClaimed(ClaimedTask claimed, ThreadPoolExecutor expectedGeneration) {
@@ -1112,59 +1070,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * 兼容既有反射单测的续租入口。
-     */
-    private DbOutcomeKind renewLease(ClaimedTask claimed) {
-        return renewLease(new RenewLeaseHandle(
-                claimed.taskId(), claimed.claimToken(), claimed.ownershipLost()));
-    }
-
-    /**
      * 短事务锁主键后另采 DB 时间：租约仍有效才延长；跨过旧租约则明确拒绝，影响行数 0，租约保持原值。
      */
     private DbOutcomeKind renewLease(RenewLeaseHandle handle) {
-        TxResult<Boolean> result = executeShortTx(
-                DbOperation.RENEW, handle.taskId(), handle.claimToken(), ctx -> {
-                    var locked = taskRepository.lockByIdForUpdate(handle.taskId());
-                    if (locked.isEmpty()) {
-                        ctx.setDetail("row-missing");
-                        return TxDecision.refused();
-                    }
-                    DeferXTaskRepository.LockedTaskRow row = locked.get();
-                    ctx.setTaskExecuteAt(row.executeAt());
-                    Instant dbNow = taskRepository.queryWorkerDbNow();
-                    ctx.setDbNowAfterLock(dbNow);
-                    if (row.status() != DeferXTaskRepository.STATUS_PROCESSING) {
-                        ctx.setDetail("status-not-processing");
-                        return TxDecision.refused();
-                    }
-                    if (!handle.claimToken().equals(row.claimToken())) {
-                        ctx.setDetail("token-mismatch");
-                        return TxDecision.refused();
-                    }
-                    if (row.leaseUntil() == null || !row.leaseUntil().isAfter(dbNow)) {
-                        ctx.setDetail("lease-expired");
-                        return TxDecision.refused();
-                    }
-                    Instant newLease = dbNow.plus(leaseDuration);
-                    Instant deadline = row.executionDeadline();
-                    if (deadline != null && newLease.isAfter(deadline)) {
-                        newLease = deadline;
-                    }
-                    if (!newLease.isAfter(dbNow)) {
-                        ctx.setDetail("deadline-reached");
-                        return TxDecision.refused();
-                    }
-                    ctx.markWriteStarted();
-                    boolean updated = taskRepository.markLeaseRenewed(
-                            handle.taskId(), handle.claimToken(), newLease, dbNow);
-                    if (!updated) {
-                        ctx.setDetail("update-zero-rows");
-                        return TxDecision.refused();
-                    }
-                    return TxDecision.committed(Boolean.TRUE);
-                });
-        return result.outcome();
+        return dispatchDbCall(leaseStore.renewLease(handle.taskId(), handle.claimToken(), leaseDuration)).outcome();
     }
 
     /**
@@ -1175,9 +1084,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             return;
         }
         try {
-            List<UUID> expired = callReadOnlyQuery(
-                    DbOperation.DISCOVER_EXPIRED,
-                    () -> taskRepository.listExpiredProcessingIds(INTERNAL_CANDIDATE_LIMIT));
+            List<UUID> expired = unwrapReadOnlyIds(leaseStore.listExpiredProcessingIds(INTERNAL_CANDIDATE_LIMIT));
             for (UUID taskId : expired) {
                 if (!running) {
                     return;
@@ -1194,62 +1101,31 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
+     * 纯内存过期恢复决策：本地查找路由与退避参数，不做任何 I/O 或业务回调。
+     */
+    private RecoveryDecision decideRecovery(String eventType, int attempts, int maxAttempts) {
+        DeferXEventMetadata metadata = eventRegistry.findByTypeName(eventType);
+        // 无路由记 ROUTE:missing；有路由宕机恢复记 LEASE:expired，均不进监听。
+        String lastError = metadata == null
+                ? DeferXLastErrorSanitizer.routeMissing()
+                : DeferXLastErrorSanitizer.leaseExpired();
+        if (attempts >= maxAttempts) {
+            TerminalFailureSubReason subReason = metadata == null
+                    ? TerminalFailureSubReason.ROUTE_MISSING
+                    : TerminalFailureSubReason.LEASE_EXPIRED;
+            return RecoveryDecision.fail(lastError, subReason);
+        }
+        Duration initial = metadata != null ? metadata.resolvedInitialBackoff() : defaultInitialBackoff;
+        Duration max = metadata != null ? metadata.resolvedMaxBackoff() : defaultMaxBackoff;
+        return RecoveryDecision.retry(computeBackoff(attempts, initial, max), lastError);
+    }
+
+    /**
      * 短事务锁主键后另采 DB 时间：token 未变且租约已过期才恢复；不改 attempts。
      */
     private void recoverOne(UUID taskId) {
-        TxResult<RecoveryWrite> result = executeShortTx(DbOperation.RECOVER, taskId, null, ctx -> {
-            var locked = taskRepository.lockByIdForUpdate(taskId);
-            if (locked.isEmpty()) {
-                ctx.setDetail("row-missing");
-                return TxDecision.refused();
-            }
-            DeferXTaskRepository.LockedTaskRow row = locked.get();
-            ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryWorkerDbNow();
-            ctx.setDbNowAfterLock(dbNow);
-            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING) {
-                ctx.setDetail("status-not-processing");
-                return TxDecision.refused();
-            }
-            if (row.claimToken() == null || row.leaseUntil() == null || row.leaseUntil().isAfter(dbNow)) {
-                ctx.setDetail("lease-not-expired");
-                return TxDecision.refused();
-            }
-            DeferXEventMetadata metadata = eventRegistry.findByTypeName(row.eventType());
-            // 无路由记 ROUTE:missing；有路由宕机恢复记 LEASE:expired，均不进监听。
-            String lastError = metadata == null
-                    ? DeferXLastErrorSanitizer.routeMissing()
-                    : DeferXLastErrorSanitizer.leaseExpired();
-            ctx.markWriteStarted();
-            if (row.attempts() >= row.maxAttempts()) {
-                boolean failed = taskRepository.markExpiredFailed(
-                        taskId, row.claimToken(), lastError, dbNow);
-                if (!failed) {
-                    ctx.setDetail("update-zero-rows");
-                    return TxDecision.refused();
-                }
-                TerminalFailureSubReason subReason = metadata == null
-                        ? TerminalFailureSubReason.ROUTE_MISSING
-                        : TerminalFailureSubReason.LEASE_EXPIRED;
-                return TxDecision.committed(RecoveryWrite.failed(
-                        taskId, row.claimToken(), row.eventType(),
-                        row.attempts(), row.maxAttempts(), lastError, subReason, dbNow));
-            }
-            Duration initial = defaultInitialBackoff;
-            Duration max = defaultMaxBackoff;
-            if (metadata != null) {
-                initial = metadata.resolvedInitialBackoff();
-                max = metadata.resolvedMaxBackoff();
-            }
-            Instant executeAt = dbNow.plus(computeBackoff(row.attempts(), initial, max));
-            boolean pending = taskRepository.markExpiredRecoveredPending(
-                    taskId, row.claimToken(), executeAt, lastError, dbNow);
-            if (!pending) {
-                ctx.setDetail("update-zero-rows");
-                return TxDecision.refused();
-            }
-            return TxDecision.committed(RecoveryWrite.pending(taskId, executeAt));
-        });
+        StoreTxResult<RecoveryWrite> result = dispatchDbCall(
+                leaseStore.recoverExpired(taskId, this::decideRecovery));
         if (result.outcome() != DbOutcomeKind.COMMITTED) {
             if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
                 log.warn("DeferX 过期恢复未确认成功: taskId=" + taskId
@@ -1258,7 +1134,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             return;
         }
         RecoveryWrite write = result.value();
-        if (write == null || !write.written()) {
+        if (write == null) {
             return;
         }
         if (write.terminalFailure() != null) {
@@ -1408,38 +1284,12 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     private void completeRetryPending(
             ClaimedTask claimed, String lastError, Duration initial, Duration max) {
-        TxResult<RecoveryWrite> result = retryWriteback(
+        Duration backoff = computeBackoff(claimed.attempts(), initial, max);
+        StoreTxResult<RetryWrite> result = retryWriteback(
                 claimed,
                 DbOperation.COMPLETE_RETRY_PENDING,
-                () -> executeShortTx(
-                        DbOperation.COMPLETE_RETRY_PENDING, claimed.taskId(), claimed.claimToken(), ctx -> {
-                            var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
-                            if (locked.isEmpty()) {
-                                ctx.setDetail("row-missing");
-                                return TxDecision.refused();
-                            }
-                            DeferXTaskRepository.LockedTaskRow row = locked.get();
-                            ctx.setTaskExecuteAt(row.executeAt());
-                            Instant dbNow = taskRepository.queryWorkerDbNow();
-                            ctx.setDbNowAfterLock(dbNow);
-                            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
-                                    || !claimed.claimToken().equals(row.claimToken())
-                                    || row.leaseUntil() == null
-                                    || !row.leaseUntil().isAfter(dbNow)) {
-                                ctx.setDetail("ownership-lost");
-                                log.warn("DeferX 失败重试回写未获执行权: " + claimed.taskId());
-                                return TxDecision.refused();
-                            }
-                            Instant executeAt = dbNow.plus(computeBackoff(claimed.attempts(), initial, max));
-                            ctx.markWriteStarted();
-                            boolean pending = taskRepository.markRetryPending(
-                                    claimed.taskId(), claimed.claimToken(), executeAt, lastError, dbNow);
-                            if (!pending) {
-                                ctx.setDetail("update-zero-rows");
-                                return TxDecision.refused();
-                            }
-                            return TxDecision.committed(RecoveryWrite.pending(claimed.taskId(), executeAt));
-                        }));
+                () -> dispatchDbCall(leaseStore.scheduleRetry(
+                        claimed.taskId(), claimed.claimToken(), backoff, lastError)));
         if (result.outcome() != DbOutcomeKind.COMMITTED) {
             if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
                 log.warn("DeferX 失败重试回写未确认成功: taskId=" + claimed.taskId()
@@ -1447,8 +1297,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             return;
         }
-        RecoveryWrite write = result.value();
-        if (write == null || !write.written()) {
+        RetryWrite write = result.value();
+        if (write == null) {
             return;
         }
         if (write.executeAt() != null && redisIndex != null) {
@@ -1462,17 +1312,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     }
 
     /**
-     * 兼容既有反射单测的 2 参最终失败回写重载。
-     */
-    private void completeTerminalFailure(ClaimedTask claimed, String lastError) {
-        completeTerminalFailure(
-                claimed,
-                lastError,
-                TerminalFailureCategory.ATTEMPTS_EXHAUSTED,
-                TerminalFailureSubReason.LISTENER);
-    }
-
-    /**
      * 监听失败/不可重试/解码或无路由耗尽：仍持有本轮 token 且租约未过期时写 FAILED。
      * 仅在 DB 确认 {@code COMMITTED} 后发射最终失败事件与脱敏结构化日志。
      */
@@ -1481,37 +1320,11 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             String lastError,
             TerminalFailureCategory category,
             TerminalFailureSubReason subReason) {
-        TxResult<TerminalFailureWrite> result = retryWriteback(
+        StoreTxResult<TerminalFailureWrite> result = retryWriteback(
                 claimed,
                 DbOperation.COMPLETE_TERMINAL_FAILED,
-                () -> executeShortTx(
-                        DbOperation.COMPLETE_TERMINAL_FAILED, claimed.taskId(), claimed.claimToken(), ctx -> {
-                            var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
-                            if (locked.isEmpty()) {
-                                ctx.setDetail("row-missing");
-                                return TxDecision.refused();
-                            }
-                            DeferXTaskRepository.LockedTaskRow row = locked.get();
-                            ctx.setTaskExecuteAt(row.executeAt());
-                            Instant dbNow = taskRepository.queryWorkerDbNow();
-                            ctx.setDbNowAfterLock(dbNow);
-                            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
-                                    || !claimed.claimToken().equals(row.claimToken())
-                                    || row.leaseUntil() == null
-                                    || !row.leaseUntil().isAfter(dbNow)) {
-                                ctx.setDetail("ownership-lost");
-                                log.warn("DeferX 最终失败回写未获执行权: " + claimed.taskId());
-                                return TxDecision.refused();
-                            }
-                            ctx.markWriteStarted();
-                            boolean written = taskRepository.markTerminalFailed(
-                                    claimed.taskId(), claimed.claimToken(), lastError, dbNow);
-                            if (!written) {
-                                ctx.setDetail("update-zero-rows");
-                                return TxDecision.refused();
-                            }
-                            return TxDecision.committed(new TerminalFailureWrite(dbNow));
-                        }));
+                () -> dispatchDbCall(leaseStore.markTerminalFailed(
+                        claimed.taskId(), claimed.claimToken(), lastError)));
         if (result.outcome() != DbOutcomeKind.COMMITTED || result.value() == null) {
             if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
                 log.warn("DeferX 最终失败回写未确认成功: taskId=" + claimed.taskId()
@@ -1553,36 +1366,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * 仅在 DB 确认 {@code COMMITTED} 后发射 {@link TaskSuccessEvent}，计划到终态时延严格基于纯 DB 时钟。
      */
     private void completeSuccess(ClaimedTask claimed) {
-        TxResult<SuccessWrite> result = retryWriteback(
+        StoreTxResult<SuccessWrite> result = retryWriteback(
                 claimed,
                 DbOperation.COMPLETE_SUCCESS,
-                () -> executeShortTx(
-                        DbOperation.COMPLETE_SUCCESS, claimed.taskId(), claimed.claimToken(), ctx -> {
-                            var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
-                            if (locked.isEmpty()) {
-                                ctx.setDetail("row-missing");
-                                return TxDecision.refused();
-                            }
-                            DeferXTaskRepository.LockedTaskRow row = locked.get();
-                            ctx.setTaskExecuteAt(row.executeAt());
-                            Instant dbNow = taskRepository.queryWorkerDbNow();
-                            ctx.setDbNowAfterLock(dbNow);
-                            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
-                                    || !claimed.claimToken().equals(row.claimToken())
-                                    || row.leaseUntil() == null
-                                    || !row.leaseUntil().isAfter(dbNow)) {
-                                ctx.setDetail("ownership-lost");
-                                log.warn("DeferX 成功回写未获执行权: " + claimed.taskId());
-                                return TxDecision.refused();
-                            }
-                            ctx.markWriteStarted();
-                            boolean written = taskRepository.markSuccess(claimed.taskId(), claimed.claimToken(), dbNow);
-                            if (!written) {
-                                ctx.setDetail("update-zero-rows");
-                                return TxDecision.refused();
-                            }
-                            return TxDecision.committed(new SuccessWrite(row.scheduledAt(), dbNow));
-                        }));
+                () -> dispatchDbCall(leaseStore.completeSuccess(claimed.taskId(), claimed.claimToken())));
         if (result.outcome() != DbOutcomeKind.COMMITTED || result.value() == null) {
             if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
                 log.warn("DeferX 成功回写未确认成功: taskId=" + claimed.taskId()
@@ -1610,13 +1397,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * 重试同一轮原结果，绝不重跑监听；遇 {@code COMMITTED} 或 {@code EXPLICIT_REFUSAL} 立即结束
      * （明确拒绝置 {@code ownershipLost=true}）。超出尝试次数或单调时钟窗口后退出，交由 DB 实际租约恢复。
      */
-    private <T> TxResult<T> retryWriteback(
-            ClaimedTask claimed, DbOperation op, Supplier<TxResult<T>> attempt) {
+    private <T> StoreTxResult<T> retryWriteback(
+            ClaimedTask claimed, DbOperation op, Supplier<StoreTxResult<T>> attempt) {
         long windowMs = Math.min(
                 Math.max(leaseDuration.toMillis() / 2L, MIN_WRITEBACK_RETRY_WINDOW_MS),
                 MAX_WRITEBACK_RETRY_WINDOW_MS);
         long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(windowMs);
-        TxResult<T> result = null;
+        StoreTxResult<T> result = null;
         for (int attemptIndex = 1; attemptIndex <= MAX_WRITEBACK_ATTEMPTS; attemptIndex++) {
             result = attempt.get();
             DbOutcomeKind outcome = result.outcome();
@@ -1676,91 +1463,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             Thread.currentThread().interrupt();
             return false;
         }
-    }
-
-    /**
-     * 显式短事务状态机：严格区分连接获取失败、事务内锁/SQL 失败、提交结果未知、明确拒绝与正常提交。
-     */
-    private <T> TxResult<T> executeShortTx(
-            DbOperation op, UUID taskId, UUID claimToken, TxCallback<T> callback) {
-        long startNanos = System.nanoTime();
-        DefaultTransactionDefinition def =
-                new DefaultTransactionDefinition(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        def.setTimeout(taskRepository.dbTimeouts().txTimeoutSeconds());
-        TxPhase phase = TxPhase.ACQUIRING_CONNECTION;
-        TransactionStatus status = null;
-        DeferXDbTimeouts.DbTimeoutSnapshot snapshot = null;
-        TxCallContext ctx = new TxCallContext();
-        DbCallEvent event;
-        TxResult<T> result;
-        try {
-            status = transactionManager.getTransaction(def);
-            phase = TxPhase.IN_TRANSACTION;
-            TxDecision<T> decision;
-            try (DeferXTaskRepository.TxTimeoutScope scope = taskRepository.applyWorkerTxTimeouts()) {
-                snapshot = scope.snapshot();
-                decision = callback.execute(ctx);
-            }
-            phase = TxPhase.COMMITTING;
-            transactionManager.commit(status);
-            long committedAtNanos = System.nanoTime();
-            long durationNanos = Math.max(0L, committedAtNanos - startNanos);
-            phase = TxPhase.COMPLETED;
-            boolean committed = decision != null && decision.committed();
-            DbOutcomeKind outcome = committed ? DbOutcomeKind.COMMITTED : DbOutcomeKind.EXPLICIT_REFUSAL;
-            event = new DbCallEvent(
-                    op, taskId, claimToken, outcome, committed,
-                    durationNanos, ctx.taskExecuteAt, ctx.dbNowAfterLock, snapshot, ctx.detail);
-            result = committed
-                    ? TxResult.committed(decision.value(), durationNanos, committedAtNanos,
-                            ctx.eventType, ctx.taskExecuteAt, ctx.dbNowAfterLock, ctx.detail)
-                    : TxResult.refused(durationNanos, ctx.eventType, ctx.taskExecuteAt, ctx.dbNowAfterLock, ctx.detail);
-        } catch (Throwable ex) {
-            long durationNanos = Math.max(0L, System.nanoTime() - startNanos);
-            DbOutcomeKind outcome;
-            boolean writeStarted;
-            if (phase == TxPhase.ACQUIRING_CONNECTION) {
-                // 仅真实连接异常或无 cause 的 CannotCreateTransactionException 视为连接获取失败；其余归为锁/SQL 失败
-                if (isConnectionAcquisitionFailure(ex)
-                        || (ex instanceof CannotCreateTransactionException && ex.getCause() == null)) {
-                    outcome = DbOutcomeKind.CONNECTION_ACQUISITION_FAILED;
-                } else {
-                    outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-                }
-                writeStarted = false;
-            } else if (phase == TxPhase.IN_TRANSACTION) {
-                // TxTimeoutScope 已先于此处退出并恢复 MySQL 会话变量，再安全回滚
-                rollbackQuietly(status);
-                if (!ctx.writeStarted && isConnectionAcquisitionFailure(ex)) {
-                    // 兼容 LazyConnectionDataSourceProxy 等写前延迟取连接失败
-                    outcome = DbOutcomeKind.CONNECTION_ACQUISITION_FAILED;
-                    writeStarted = false;
-                } else {
-                    outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-                    writeStarted = ctx.writeStarted;
-                }
-            } else if (phase == TxPhase.COMMITTING) {
-                if (ex instanceof UnexpectedRollbackException) {
-                    outcome = DbOutcomeKind.DB_LOCK_OR_SQL_FAILED;
-                } else {
-                    outcome = DbOutcomeKind.COMMIT_UNKNOWN;
-                }
-                // 纯只读 EXPLICIT_REFUSAL 阶段 commit 失败不得误标 writeStarted=true
-                writeStarted = ctx.writeStarted;
-            } else {
-                outcome = DbOutcomeKind.COMMIT_UNKNOWN;
-                writeStarted = ctx.writeStarted;
-            }
-            String detail = ctx.detail != null ? ctx.detail : summarizeError(ex);
-            event = new DbCallEvent(
-                    op, taskId, claimToken, outcome, writeStarted,
-                    durationNanos, ctx.taskExecuteAt, ctx.dbNowAfterLock, snapshot, detail);
-            result = TxResult.failed(outcome, ex, durationNanos, ctx.eventType,
-                    ctx.taskExecuteAt, ctx.dbNowAfterLock, detail);
-        }
-        // 诊断观察者回调置于事务 try/catch 之外，即使抛出 Error 也绝不反转事务结论
-        notifyDbCallSafely(event);
-        return result;
     }
 
     private void notifyDbCallSafely(DbCallEvent event) {
@@ -1876,64 +1578,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 event.subReason(),
                 event.lastError(),
                 event.finishedAt());
-    }
-
-    private void rollbackQuietly(TransactionStatus status) {
-        if (status == null || status.isCompleted()) {
-            return;
-        }
-        try {
-            transactionManager.rollback(status);
-        } catch (RuntimeException rollbackEx) {
-            log.warn("DeferX 短事务回滚失败", rollbackEx);
-        }
-    }
-
-    private static boolean isConnectionAcquisitionFailure(Throwable ex) {
-        IdentityHashMap<Throwable, Boolean> visited = new IdentityHashMap<>();
-        Throwable current = ex;
-        while (current != null && visited.put(current, Boolean.TRUE) == null) {
-            if (current instanceof CannotGetJdbcConnectionException
-                    || current instanceof SQLTransientConnectionException) {
-                return true;
-            }
-            if (current instanceof SQLException sqlEx) {
-                String sqlState = sqlEx.getSQLState();
-                if (sqlState != null && sqlState.startsWith("08")) {
-                    return true;
-                }
-            }
-            current = current.getCause();
-        }
-        return false;
-    }
-
-    private static String summarizeError(Throwable ex) {
-        if (ex == null) {
-            return null;
-        }
-        String message = ex.getMessage();
-        String base = message == null || message.isBlank()
-                ? ex.getClass().getSimpleName()
-                : ex.getClass().getSimpleName() + ": " + message;
-        SQLException sqlEx = findSqlException(ex);
-        if (sqlEx != null) {
-            return base + " [SQLState=" + sqlEx.getSQLState()
-                    + ", errorCode=" + sqlEx.getErrorCode() + "]";
-        }
-        return base;
-    }
-
-    private static SQLException findSqlException(Throwable ex) {
-        IdentityHashMap<Throwable, Boolean> visited = new IdentityHashMap<>();
-        Throwable current = ex;
-        while (current != null && visited.put(current, Boolean.TRUE) == null) {
-            if (current instanceof SQLException sqlEx) {
-                return sqlEx;
-            }
-            current = current.getCause();
-        }
-        return null;
     }
 
     private void releaseUnusedSlots(int count) {
@@ -2124,106 +1768,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         return redisIndex != null ? Duration.ofSeconds(10) : Duration.ofSeconds(1);
     }
 
-    private enum TxPhase {
-        ACQUIRING_CONNECTION,
-        IN_TRANSACTION,
-        COMMITTING,
-        COMPLETED
-    }
-
-    @FunctionalInterface
-    private interface TxCallback<T> {
-        TxDecision<T> execute(TxCallContext ctx);
-    }
-
-    private static final class TxCallContext {
-        private boolean writeStarted;
-        private String eventType;
-        private Instant taskExecuteAt;
-        private Instant dbNowAfterLock;
-        private String detail;
-
-        void markWriteStarted() {
-            this.writeStarted = true;
-        }
-
-        void setEventType(String eventType) {
-            this.eventType = eventType;
-        }
-
-        void setTaskExecuteAt(Instant taskExecuteAt) {
-            this.taskExecuteAt = taskExecuteAt;
-        }
-
-        void setDbNowAfterLock(Instant dbNowAfterLock) {
-            this.dbNowAfterLock = dbNowAfterLock;
-        }
-
-        void setDetail(String detail) {
-            this.detail = detail;
-        }
-    }
-
     private record DiscoveryBatch(List<UUID> ids, DiscoverySource source, Long discoveredAtNanos) {
     }
 
     private record RoundTrace(DiscoverySource discoverySource, Long discoveredAtNanos, Long claimCommittedAtNanos) {
-        static final RoundTrace UNKNOWN = new RoundTrace(DiscoverySource.UNKNOWN, null, null);
-    }
-
-    private record TxDecision<T>(boolean committed, T value) {
-        static <T> TxDecision<T> committed(T value) {
-            return new TxDecision<>(true, value);
-        }
-
-        static <T> TxDecision<T> refused() {
-            return new TxDecision<>(false, null);
-        }
-    }
-
-    private record TxResult<T>(
-            DbOutcomeKind outcome,
-            T value,
-            Throwable error,
-            long durationNanos,
-            Long committedAtNanos,
-            String eventType,
-            Instant taskExecuteAt,
-            Instant dbNowAfterLock,
-            String detail) {
-        static <T> TxResult<T> committed(
-                T value,
-                long durationNanos,
-                Long committedAtNanos,
-                String eventType,
-                Instant taskExecuteAt,
-                Instant dbNowAfterLock,
-                String detail) {
-            return new TxResult<>(DbOutcomeKind.COMMITTED, value, null,
-                    durationNanos, committedAtNanos, eventType, taskExecuteAt, dbNowAfterLock, detail);
-        }
-
-        static <T> TxResult<T> refused(
-                long durationNanos,
-                String eventType,
-                Instant taskExecuteAt,
-                Instant dbNowAfterLock,
-                String detail) {
-            return new TxResult<>(DbOutcomeKind.EXPLICIT_REFUSAL, null, null,
-                    durationNanos, null, eventType, taskExecuteAt, dbNowAfterLock, detail);
-        }
-
-        static <T> TxResult<T> failed(
-                DbOutcomeKind outcome,
-                Throwable error,
-                long durationNanos,
-                String eventType,
-                Instant taskExecuteAt,
-                Instant dbNowAfterLock,
-                String detail) {
-            return new TxResult<>(outcome, null, error,
-                    durationNanos, null, eventType, taskExecuteAt, dbNowAfterLock, detail);
-        }
     }
 
     /**
@@ -2295,62 +1843,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             AtomicBoolean ownershipLost,
             RoundTrace trace
     ) {
-        // 保留 7 参构造兼容现有反射单测
-        ClaimedTask(
-                UUID taskId,
-                UUID claimToken,
-                String eventType,
-                String payload,
-                String businessKey,
-                int attempts,
-                int maxAttempts) {
-            this(taskId, claimToken, eventType, payload, businessKey, attempts, maxAttempts,
-                    new AtomicBoolean(false), RoundTrace.UNKNOWN);
-        }
-
-        ClaimedTask withTrace(RoundTrace newTrace) {
-            return new ClaimedTask(taskId, claimToken, eventType, payload, businessKey,
-                    attempts, maxAttempts, ownershipLost, newTrace);
-        }
-    }
-
-    private record SuccessWrite(Instant scheduledAt, Instant finishedAt) {
-    }
-
-    private record TerminalFailureWrite(Instant finishedAt) {
-    }
-
-    private record RecoveryWrite(
-            boolean written,
-            UUID taskId,
-            Instant executeAt,
-            TerminalFailureEvent terminalFailure) {
-        static final RecoveryWrite NONE = new RecoveryWrite(false, null, null, null);
-
-        static RecoveryWrite pending(UUID taskId, Instant executeAt) {
-            return new RecoveryWrite(true, taskId, executeAt, null);
-        }
-
-        static RecoveryWrite failed(
-                UUID taskId,
-                UUID claimToken,
-                String eventType,
-                int attempts,
-                int maxAttempts,
-                String lastError,
-                TerminalFailureSubReason subReason,
-                Instant finishedAt) {
-            return new RecoveryWrite(true, taskId, null, new TerminalFailureEvent(
-                    taskId,
-                    claimToken,
-                    eventType,
-                    attempts,
-                    maxAttempts,
-                    TerminalFailureCategory.LEASE_EXPIRED_EXHAUSTED,
-                    subReason,
-                    lastError,
-                    finishedAt));
-        }
     }
 
     private record WorkerDeferXContext(UUID taskId, int attempt, int maxAttempts) implements DeferXContext {

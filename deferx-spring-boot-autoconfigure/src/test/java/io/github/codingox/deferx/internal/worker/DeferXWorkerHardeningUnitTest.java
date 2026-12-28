@@ -6,30 +6,23 @@ import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
-import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
-import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
+import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoveryEvent;
+import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcome;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
-import javax.sql.DataSource;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
-import java.nio.ByteBuffer;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -40,32 +33,43 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 针对 P1-1（续租定时器取消与载荷释放）、P1-5（关停后世代复核不进监听）及
- * P1-6（单槽固定队头锁超时避让与定期回探）的专项 L1 单元测试。
+ * 针对 P1-1（续租定时器取消与队列清理）、P1-5（关停后世代复核不进监听）、
+ * P1-6（单槽固定队头锁超时避让与定期回探）及锁冷却截断不误标 {@code REDIS_HEAD_DUE} 的专项 L1 单元测试。
  *
  * @author CodingOX
  * @since 2026-12-28
  */
 class DeferXWorkerHardeningUnitTest {
 
-    private static final String NOW_LITERAL = "2026-12-28T00:00:00.000000";
-    private static final String PAST_LITERAL = "2020-01-01T00:00:00.000000";
-
     @Test
     void shouldCancelRenewFutureAndClearQueueImmediatelyAfterShortTaskCompletes() throws Exception {
         UUID taskId = UUID.randomUUID();
         String largePayload = "{\"value\":\"" + "x".repeat(64 * 1024) + "\"}";
-        CountDownLatch listenerDone = new CountDownLatch(1);
+        AtomicBoolean claimed = new AtomicBoolean(false);
+        CountDownLatch successCommitted = new CountDownLatch(1);
         AtomicInteger listenerCalls = new AtomicInteger();
 
-        TaskStore store = new TaskStore();
-        store.putPending(taskId, "HARDENING_EVENT", largePayload);
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "HARDENING_EVENT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "HARDENING_EVENT", largePayload, null, 1, 3),
+                            "HARDENING_EVENT");
+                })
+                .onCompleteSuccess((id, token) -> {
+                    successCommitted.countDown();
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_SUCCESS, id, token,
+                            new SuccessWrite(Instant.parse("2026-12-28T00:00:00Z"), Instant.parse("2026-12-28T00:00:01Z")),
+                            "HARDENING_EVENT");
+                });
+
         DeferXWorker worker = newWorker(
-                store.dataSource(),
-                registryFor(event -> {
-                    listenerCalls.incrementAndGet();
-                    listenerDone.countDown();
-                }),
+                store,
+                registryFor(event -> listenerCalls.incrementAndGet()),
+                null,
                 1,
                 Duration.ofMillis(30),
                 Duration.ofSeconds(10),
@@ -73,14 +77,9 @@ class DeferXWorkerHardeningUnitTest {
 
         worker.start();
         try {
-            assertThat(listenerDone.await(5, TimeUnit.SECONDS)).isTrue();
-            // 等待 completeSuccess 与 finally 清理完成
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-            while (store.statusOf(taskId) != 2 && System.nanoTime() < deadline) {
-                Thread.sleep(10L);
-            }
-            assertThat(store.statusOf(taskId)).isEqualTo((short) 2);
+            assertThat(successCommitted.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(listenerCalls.get()).isEqualTo(1);
+            assertThat(store.successCalls()).hasSize(1);
 
             Field renewField = DeferXWorker.class.getDeclaredField("renewScheduler");
             renewField.setAccessible(true);
@@ -94,11 +93,6 @@ class DeferXWorkerHardeningUnitTest {
             assertThat(renewExecutor.getQueue())
                     .as("短任务完成后必须立即取消并从续租延迟队列移除，不得滞留到下一次 renew-interval")
                     .isEmpty();
-
-            Field inFlightField = DeferXWorker.class.getDeclaredField("inFlight");
-            inFlightField.setAccessible(true);
-            Map<?, ?> inFlight = (Map<?, ?>) inFlightField.get(worker);
-            assertThat(inFlight).isEmpty();
         } finally {
             worker.stop();
         }
@@ -107,17 +101,28 @@ class DeferXWorkerHardeningUnitTest {
     @Test
     void shouldSkipListenerEntryWhenShutdownOrRestartOccursBeforeHandoff() throws Exception {
         UUID taskId = UUID.randomUUID();
+        AtomicBoolean claimed = new AtomicBoolean(false);
         CountDownLatch enteredBeforeHandoff = new CountDownLatch(1);
         CountDownLatch releaseBeforeHandoff = new CountDownLatch(1);
         AtomicInteger listenerCalls = new AtomicInteger();
         List<HandoffEvent> handoffEvents = new CopyOnWriteArrayList<>();
 
-        TaskStore store = new TaskStore();
-        store.putPending(taskId, "HARDENING_EVENT", "{\"value\":\"shutdown-race\"}");
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "HARDENING_EVENT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "HARDENING_EVENT", "{\"value\":\"shutdown-race\"}", null, 1, 3),
+                            "HARDENING_EVENT");
+                });
+
         // 零预算关停，模拟停机超时后甚至立刻重启新世代的极端交错
         DeferXWorker worker = newWorker(
-                store.dataSource(),
+                store,
                 registryFor(event -> listenerCalls.incrementAndGet()),
+                null,
                 1,
                 Duration.ofMillis(30),
                 Duration.ofSeconds(10),
@@ -174,17 +179,45 @@ class DeferXWorkerHardeningUnitTest {
         UUID lockedHeadId = UUID.fromString("01900000-0000-7000-8000-000000000001");
         UUID healthySecondId = UUID.fromString("01900000-0000-7000-8000-000000000002");
         AtomicBoolean headLocked = new AtomicBoolean(true);
+        AtomicBoolean headDone = new AtomicBoolean(false);
+        AtomicBoolean secondDone = new AtomicBoolean(false);
         CountDownLatch secondExecuted = new CountDownLatch(1);
         CountDownLatch headExecutedAfterUnlock = new CountDownLatch(1);
 
-        TaskStore store = new TaskStore();
-        store.putPending(lockedHeadId, "HARDENING_EVENT", "{\"value\":\"head\"}");
-        store.putPending(healthySecondId, "HARDENING_EVENT", "{\"value\":\"second\"}");
-        store.setLockFailurePredicate(id -> lockedHeadId.equals(id) && headLocked.get());
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> {
+                    java.util.ArrayList<UUID> ids = new java.util.ArrayList<>();
+                    if (!headDone.get()) {
+                        ids.add(lockedHeadId);
+                    }
+                    if (!secondDone.get()) {
+                        ids.add(healthySecondId);
+                    }
+                    return ids.subList(0, Math.min(limit, ids.size()));
+                })
+                .onClaim((id, token, lease, max) -> {
+                    if (lockedHeadId.equals(id)) {
+                        if (headLocked.get()) {
+                            return FakeWorkerLeaseStore.failed(
+                                    DbOperation.CLAIM, id, token, DbOutcomeKind.DB_LOCK_OR_SQL_FAILED,
+                                    false, new IllegalStateException("simulated row lock wait timeout"), "HARDENING_EVENT");
+                        }
+                        if (headDone.compareAndSet(false, true)) {
+                            return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                                    new ClaimedRow(id, token, "HARDENING_EVENT", "{\"value\":\"head\"}", null, 1, 3),
+                                    "HARDENING_EVENT");
+                        }
+                    } else if (healthySecondId.equals(id) && secondDone.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                                new ClaimedRow(id, token, "HARDENING_EVENT", "{\"value\":\"second\"}", null, 1, 3),
+                                "HARDENING_EVENT");
+                    }
+                    return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "HARDENING_EVENT", "done");
+                });
 
         // 单执行槽（concurrency=1）+ 短扫描间隔（40ms -> 冷却 120ms），验证先跳过锁超时队头消费第二条，再自动回探队头
         DeferXWorker worker = newWorker(
-                store.dataSource(),
+                store,
                 registryFor(event -> {
                     if ("second".equals(event.value())) {
                         secondExecuted.countDown();
@@ -192,6 +225,7 @@ class DeferXWorkerHardeningUnitTest {
                         headExecutedAfterUnlock.countDown();
                     }
                 }),
+                null,
                 1,
                 Duration.ofMillis(40),
                 Duration.ofSeconds(10),
@@ -214,9 +248,130 @@ class DeferXWorkerHardeningUnitTest {
         }
     }
 
+    @Test
+    void shouldNotLabelLockCooldownTruncatedWaitAsRedisHeadDue() throws Exception {
+        UUID lockedTaskId = UUID.randomUUID();
+        AtomicInteger redisPopCount = new AtomicInteger();
+        AtomicBoolean cooldownRecorded = new AtomicBoolean(false);
+        long[] cooldownRecordedNanos = {0L};
+        AtomicBoolean readyForTruncatedIdle = new AtomicBoolean(false);
+        AtomicBoolean sawTruncatedIdle = new AtomicBoolean(false);
+        CountDownLatch cooldownIdleExited = new CountDownLatch(1);
+        CountDownLatch redisDiscoveryAfterCooldown = new CountDownLatch(1);
+        List<DiscoveryEvent> redisDiscoveriesAfterCooldown = new CopyOnWriteArrayList<>();
+
+        // scanInterval=400ms -> 锁冷却窗口 1200ms。
+        // 第 1 次 popDue 返回 lockedTaskId -> claim 锁超时记入 1200ms 冷却；
+        // 第 2 次 popDue 在冷却仅剩 ~150ms 时返回空 -> discoverDue 将 nextDbFallbackNanos 重置为 now+400ms；
+        // 随后 waitForNextHead 拿到 300ms 后的 Redis 队头（300ms <= 400ms，因此 basePlan.headDueBounded()==true），
+        // 紧接着 capIdlePlanByLockCooldown 将等待截短到 ~150ms，验证醒来后绝不误标为 REDIS_HEAD_DUE。
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> List.of())
+                .onClaim((id, token, lease, max) -> {
+                    if (cooldownRecorded.compareAndSet(false, true)) {
+                        cooldownRecordedNanos[0] = System.nanoTime();
+                        return FakeWorkerLeaseStore.failed(
+                                DbOperation.CLAIM, id, token, DbOutcomeKind.DB_LOCK_OR_SQL_FAILED,
+                                false, new IllegalStateException("lock timeout"), "HARDENING_EVENT");
+                    }
+                    return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "HARDENING_EVENT", "refused");
+                });
+
+        DeferXRedisIndex redisIndex = new DeferXRedisIndex() {
+            @Override
+            public void enqueue(UUID taskId, long executeAtEpochMillis) {
+            }
+
+            @Override
+            public List<UUID> popDue(long cutoffEpochMillis, int batch) {
+                int call = redisPopCount.incrementAndGet();
+                if (call == 1) {
+                    return List.of(lockedTaskId);
+                }
+                if (call == 2 && cooldownRecorded.get()) {
+                    // 等到 1200ms 锁冷却只剩约 150ms 时再返回空，让后续 nextDbFallbackNanos 获得完整 400ms 窗口
+                    long targetNanos = cooldownRecordedNanos[0] + TimeUnit.MILLISECONDS.toNanos(1_050L);
+                    long sleepMs = TimeUnit.NANOSECONDS.toMillis(targetNanos - System.nanoTime());
+                    if (sleepMs > 0L) {
+                        try {
+                            Thread.sleep(sleepMs);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    readyForTruncatedIdle.set(true);
+                    return List.of();
+                }
+                if (cooldownIdleExited.getCount() == 0) {
+                    // 冷却截短等待醒来后的 Redis 弹出返回非空候选，直接触发 redis 阶段的 onDiscovery 来源归因
+                    return List.of(UUID.randomUUID());
+                }
+                return List.of();
+            }
+
+            @Override
+            public void remove(UUID taskId) {
+            }
+
+            @Override
+            public Long headEpochMillis() {
+                return System.currentTimeMillis() + 300L;
+            }
+        };
+
+        DeferXWorker worker = newWorker(
+                store,
+                registryFor(event -> {}),
+                redisIndex,
+                1,
+                Duration.ofMillis(400),
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(2));
+
+        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onIdleWaitEntered(long waitMillis, int availableSlots) {
+                if (readyForTruncatedIdle.get() && waitMillis < 260L) {
+                    sawTruncatedIdle.set(true);
+                }
+            }
+
+            @Override
+            public void onIdleWaitExited(String wakeReason, long elapsedNanos) {
+                if (sawTruncatedIdle.get()) {
+                    cooldownIdleExited.countDown();
+                }
+            }
+
+            @Override
+            public void onDiscovery(DiscoveryEvent event) {
+                if (cooldownIdleExited.getCount() == 0 && "redis".equals(event.source())) {
+                    redisDiscoveriesAfterCooldown.add(event);
+                    redisDiscoveryAfterCooldown.countDown();
+                }
+            }
+        });
+
+        worker.start();
+        try {
+            assertThat(cooldownIdleExited.await(5, TimeUnit.SECONDS))
+                    .as("应触发由锁冷却截短的空等待并超时醒来")
+                    .isTrue();
+            assertThat(redisDiscoveryAfterCooldown.await(5, TimeUnit.SECONDS))
+                    .as("冷却醒来后应执行一次 Redis 发现")
+                    .isTrue();
+            assertThat(redisDiscoveriesAfterCooldown.get(0).discoverySource())
+                    .as("锁冷却提前截断 Redis 队头等待后，绝不得误归因为 REDIS_HEAD_DUE")
+                    .isEqualTo(DiscoverySource.UNKNOWN);
+        } finally {
+            worker.stop();
+        }
+    }
+
     private static DeferXWorker newWorker(
-            DataSource ds,
+            WorkerLeaseStore store,
             DeferXEventRegistry registry,
+            DeferXRedisIndex redisIndex,
             int concurrency,
             Duration scanInterval,
             Duration renewInterval,
@@ -230,10 +385,7 @@ class DeferXWorkerHardeningUnitTest {
         props.getExecution().setLeaseDuration(Duration.ofSeconds(30));
         props.getExecution().setRenewInterval(renewInterval);
         props.getExecution().setMaxDuration(Duration.ofMinutes(5));
-        DataSourceTransactionManager tm = new DataSourceTransactionManager(ds);
-        DeferXJdbcResources resources = new DeferXJdbcResources(
-                "hardeningDs", ds, ds, "hardeningTm", tm, DeferXDatabaseDialect.MYSQL);
-        return new DeferXWorker(resources, registry, props, new DeferXEventCodec(), null);
+        return new DeferXWorker(store, registry, props, new DeferXEventCodec(), redisIndex);
     }
 
     private static DeferXEventRegistry registryFor(java.util.function.Consumer<HardeningEvent> handler) throws Exception {
@@ -258,7 +410,7 @@ class DeferXWorkerHardeningUnitTest {
     public record HardeningEvent(String value) {
     }
 
-    public static final class HardeningListener {
+    static final class HardeningListener {
         private final java.util.function.Consumer<HardeningEvent> handler;
 
         HardeningListener(java.util.function.Consumer<HardeningEvent> handler) {
@@ -269,281 +421,5 @@ class DeferXWorkerHardeningUnitTest {
         public void onEvent(HardeningEvent event) {
             handler.accept(event);
         }
-    }
-
-    /**
-     * 轻量内存 MySQL 桩数据库：按插入顺序返回 PENDING 任务，支持对指定任务模拟锁等待超时。
-     */
-    private static final class TaskStore {
-        private final List<UUID> order = new CopyOnWriteArrayList<>();
-        private final Map<UUID, Row> rows = new ConcurrentHashMap<>();
-        private volatile java.util.function.Predicate<UUID> lockFailurePredicate = id -> false;
-
-        void putPending(UUID id, String eventType, String payload) {
-            rows.put(id, new Row(id, eventType, payload));
-            order.add(id);
-        }
-
-        void setLockFailurePredicate(java.util.function.Predicate<UUID> predicate) {
-            this.lockFailurePredicate = predicate;
-        }
-
-        short statusOf(UUID id) {
-            Row row = rows.get(id);
-            return row == null ? -1 : row.status;
-        }
-
-        DataSource dataSource() {
-            return (DataSource) Proxy.newProxyInstance(
-                    DataSource.class.getClassLoader(),
-                    new Class<?>[]{DataSource.class},
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "getConnection" -> newConnection();
-                        case "toString" -> "HardeningWorkerStubDs";
-                        case "hashCode" -> System.identityHashCode(proxy);
-                        case "equals" -> proxy == args[0];
-                        default -> defaultReturn(method.getReturnType());
-                    });
-        }
-
-        private Connection newConnection() {
-            boolean[] autoCommit = {true};
-            boolean[] closed = {false};
-            return (Connection) Proxy.newProxyInstance(
-                    Connection.class.getClassLoader(),
-                    new Class<?>[]{Connection.class},
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "createStatement" -> newStatement();
-                        case "prepareStatement" -> newPreparedStatement(String.valueOf(args[0]));
-                        case "getAutoCommit" -> autoCommit[0];
-                        case "setAutoCommit" -> {
-                            autoCommit[0] = (Boolean) args[0];
-                            yield null;
-                        }
-                        case "isClosed" -> closed[0];
-                        case "close" -> {
-                            closed[0] = true;
-                            yield null;
-                        }
-                        case "commit", "rollback" -> null;
-                        default -> defaultReturn(method.getReturnType());
-                    });
-        }
-
-        private Statement newStatement() {
-            return (Statement) Proxy.newProxyInstance(
-                    Statement.class.getClassLoader(),
-                    new Class<?>[]{Statement.class},
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "executeQuery" -> {
-                            String sql = String.valueOf(args[0]).toUpperCase(Locale.ROOT);
-                            if (sql.contains("INNODB_LOCK_WAIT_TIMEOUT")) {
-                                yield singleLongResultSet(5L);
-                            }
-                            yield singleStringResultSet(NOW_LITERAL);
-                        }
-                        case "execute" -> false;
-                        case "close" -> null;
-                        case "isClosed" -> false;
-                        default -> defaultReturn(method.getReturnType());
-                    });
-        }
-
-        private PreparedStatement newPreparedStatement(String sql) {
-            String upper = sql.toUpperCase(Locale.ROOT);
-            Object[] params = new Object[16];
-            return (PreparedStatement) Proxy.newProxyInstance(
-                    PreparedStatement.class.getClassLoader(),
-                    new Class<?>[]{PreparedStatement.class},
-                    (proxy, method, args) -> switch (method.getName()) {
-                        case "setBytes", "setString", "setInt", "setShort", "setObject" -> {
-                            int idx = (Integer) args[0];
-                            if (idx >= 1 && idx < params.length) {
-                                params[idx] = args[1];
-                            }
-                            yield null;
-                        }
-                        case "executeQuery" -> {
-                            if (upper.contains("WHERE `STATUS` = 0 AND EXECUTE_AT")) {
-                                int limit = (Integer) params[2];
-                                List<UUID> due = new ArrayList<>();
-                                for (UUID id : order) {
-                                    Row r = rows.get(id);
-                                    if (r != null && r.status == 0) {
-                                        due.add(id);
-                                        if (due.size() >= limit) {
-                                            break;
-                                        }
-                                    }
-                                }
-                                yield uuidListResultSet(due);
-                            }
-                            if (upper.contains("FOR UPDATE")) {
-                                UUID id = bytesToUuid((byte[]) params[1]);
-                                if (lockFailurePredicate.test(id)) {
-                                    throw new SQLException("Lock wait timeout exceeded", "41000", 1205);
-                                }
-                                Row r = rows.get(id);
-                                yield r == null ? emptyResultSet() : lockedRowResultSet(r);
-                            }
-                            yield emptyResultSet();
-                        }
-                        case "executeUpdate" -> {
-                            if (upper.contains("`STATUS` = 1, ATTEMPTS =")) {
-                                UUID id = bytesToUuid((byte[]) params[7]);
-                                Row r = rows.get(id);
-                                if (r != null && r.status == 0) {
-                                    r.status = 1;
-                                    r.attempts = (Integer) params[1];
-                                    r.claimToken = bytesToUuid((byte[]) params[2]);
-                                    r.leaseUntil = "2026-12-28T00:05:00.000000";
-                                    yield 1;
-                                }
-                                yield 0;
-                            }
-                            if (upper.contains("`STATUS` = 2, FINISHED_AT =")) {
-                                UUID id = bytesToUuid((byte[]) params[3]);
-                                UUID token = bytesToUuid((byte[]) params[4]);
-                                Row r = rows.get(id);
-                                if (r != null && r.status == 1 && token.equals(r.claimToken)) {
-                                    r.status = 2;
-                                    r.claimToken = null;
-                                    yield 1;
-                                }
-                                yield 0;
-                            }
-                            yield 1;
-                        }
-                        case "close" -> null;
-                        case "isClosed" -> false;
-                        default -> defaultReturn(method.getReturnType());
-                    });
-        }
-
-        private static final class Row {
-            final UUID id;
-            final String eventType;
-            final String payload;
-            volatile short status = 0;
-            volatile int attempts = 0;
-            volatile UUID claimToken;
-            volatile String leaseUntil;
-
-            Row(UUID id, String eventType, String payload) {
-                this.id = id;
-                this.eventType = eventType;
-                this.payload = payload;
-            }
-        }
-    }
-
-    private static ResultSet uuidListResultSet(List<UUID> ids) {
-        int[] idx = {-1};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "next" -> ++idx[0] < ids.size();
-                    case "getBytes" -> uuidToBytes(ids.get(idx[0]));
-                    case "close" -> null;
-                    default -> defaultReturn(method.getReturnType());
-                });
-    }
-
-    private static ResultSet lockedRowResultSet(TaskStore.Row r) {
-        boolean[] moved = {false};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "next" -> !moved[0] && (moved[0] = true);
-                    case "getBytes" -> {
-                        String col = String.valueOf(args[0]);
-                        yield switch (col) {
-                            case "id" -> uuidToBytes(r.id);
-                            case "event_type" -> r.eventType.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                            case "claim_token" -> r.claimToken == null ? null : uuidToBytes(r.claimToken);
-                            default -> null;
-                        };
-                    }
-                    case "getString" -> {
-                        String col = String.valueOf(args[0]);
-                        yield switch (col) {
-                            case "payload" -> r.payload;
-                            case "business_key" -> null;
-                            case "scheduled_at", "execute_at" -> PAST_LITERAL;
-                            case "lease_until", "execution_deadline" -> r.leaseUntil;
-                            default -> null;
-                        };
-                    }
-                    case "getShort" -> r.status;
-                    case "getInt" -> "attempts".equals(args[0]) ? r.attempts : 3;
-                    case "close" -> null;
-                    default -> defaultReturn(method.getReturnType());
-                });
-    }
-
-    private static ResultSet singleStringResultSet(String value) {
-        boolean[] moved = {false};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "next" -> !moved[0] && (moved[0] = true);
-                    case "getString" -> value;
-                    case "close" -> null;
-                    default -> defaultReturn(method.getReturnType());
-                });
-    }
-
-    private static ResultSet singleLongResultSet(long value) {
-        boolean[] moved = {false};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "next" -> !moved[0] && (moved[0] = true);
-                    case "getLong" -> value;
-                    case "close" -> null;
-                    default -> defaultReturn(method.getReturnType());
-                });
-    }
-
-    private static ResultSet emptyResultSet() {
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "next", "isClosed" -> false;
-                    case "close" -> null;
-                    default -> defaultReturn(method.getReturnType());
-                });
-    }
-
-    private static byte[] uuidToBytes(UUID uuid) {
-        ByteBuffer buf = ByteBuffer.allocate(16);
-        buf.putLong(uuid.getMostSignificantBits());
-        buf.putLong(uuid.getLeastSignificantBits());
-        return buf.array();
-    }
-
-    private static UUID bytesToUuid(byte[] bytes) {
-        ByteBuffer buf = ByteBuffer.wrap(bytes);
-        return new UUID(buf.getLong(), buf.getLong());
-    }
-
-    private static Object defaultReturn(Class<?> type) {
-        if (!type.isPrimitive()) {
-            return null;
-        }
-        if (type == boolean.class) return false;
-        if (type == int.class) return 0;
-        if (type == long.class) return 0L;
-        if (type == short.class) return (short) 0;
-        if (type == byte.class) return (byte) 0;
-        if (type == double.class) return 0.0d;
-        if (type == float.class) return 0.0f;
-        if (type == char.class) return '\0';
-        return null;
     }
 }

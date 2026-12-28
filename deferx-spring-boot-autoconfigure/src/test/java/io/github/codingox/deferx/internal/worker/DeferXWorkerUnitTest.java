@@ -1,171 +1,90 @@
 package io.github.codingox.deferx.internal.worker;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.github.codingox.deferx.DeferXKey;
 import io.github.codingox.deferx.DeferXListener;
 import io.github.codingox.deferx.DeferXType;
+import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.event.DeferXKeyDescriptor;
 import io.github.codingox.deferx.internal.event.DeferXKeyType;
-import io.github.codingox.deferx.internal.jdbc.DeferXDatabaseDialect;
-import io.github.codingox.deferx.internal.jdbc.DeferXDbTimeouts;
-import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
-import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbCallEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.databind.DeserializationContext;
-import com.fasterxml.jackson.databind.JsonDeserializer;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RetryWrite;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.TerminalFailureWrite;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.CannotGetJdbcConnectionException;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.IllegalTransactionStateException;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.TransactionSystemException;
-import org.springframework.transaction.UnexpectedRollbackException;
-import org.springframework.transaction.support.SimpleTransactionStatus;
 
-import javax.sql.DataSource;
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * {@link DeferXWorker} L1 单元测试：覆盖全失败不空转、Redis 持续流量下独立 DB 兜底与关停有界等待。
+ * {@link DeferXWorker} L1 行为单元测试（通过 {@link FakeWorkerLeaseStore} 接缝验证）：
+ * 覆盖观察者隔离、续租与失权决策、有界同轮回写重试、指数退避舍入、全失败不空转、
+ * Redis 持续流量下独立 DB 兜底、Redis 退避半开恢复、关停有界等待、世代隔离、
+ * 业务键解码复核、旧解码晚完成不覆盖新领取、并行续租、环形异常与竞争打散。
  *
  * @author CodingOX
  * @since 2026-12-23
  */
 class DeferXWorkerUnitTest {
 
-    private static final String NOW_LITERAL = "2026-12-23T00:00:00.000000";
-    private static final String PAST_LITERAL = "2020-01-01T00:00:00.000000";
-    private static final String FUTURE_LITERAL = "2026-12-23T00:00:30.000000";
-
-    /** 退避先指数倍增再封顶，最后才向上对齐到双库共同支持的毫秒刻度。 */
-    @Test
-    void shouldParsePostgresTimeoutDurationsToMillis() {
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis(null)).isZero();
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("")).isZero();
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("0")).isZero();
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("off")).isZero();
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("5s")).isEqualTo(5_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("5000ms")).isEqualTo(5_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1min")).isEqualTo(60_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("2h")).isEqualTo(7_200_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1d")).isEqualTo(86_400_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("500us")).isEqualTo(1L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("2500")).isEqualTo(2_500L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("5 s")).isEqualTo(5_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1min 30s")).isEqualTo(90_000L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1h 2min 500ms")).isEqualTo(3_720_500L);
-        assertThat(DeferXDbTimeouts.parsePgDurationMillis("1min 500us")).isEqualTo(60_001L);
-        assertThatThrownBy(() -> DeferXDbTimeouts.parsePgDurationMillis("1x"))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> DeferXDbTimeouts.parsePgDurationMillis("1min abc"))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
-    void shouldIsolateQueryDbNowTimeoutBetweenUserAndWorkerPaths() {
-        List<Integer> capturedTimeouts = new CopyOnWriteArrayList<>();
-        Statement stmt = (Statement) Proxy.newProxyInstance(
-                Statement.class.getClassLoader(),
-                new Class<?>[]{Statement.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "setQueryTimeout" -> {
-                        capturedTimeouts.add((Integer) a[0]);
-                        yield null;
-                    }
-                    case "executeQuery" -> singleNowResultSet();
-                    case "close" -> null;
-                    case "isClosed" -> false;
-                    default -> defaultReturn(m.getReturnType());
-                });
-        Connection conn = (Connection) Proxy.newProxyInstance(
-                Connection.class.getClassLoader(),
-                new Class<?>[]{Connection.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "createStatement" -> stmt;
-                    case "getAutoCommit" -> true;
-                    case "isClosed" -> false;
-                    case "close", "commit", "rollback", "setAutoCommit" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                });
-        DataSource ds = (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "getConnection" -> conn;
-                    case "toString" -> "TimeoutCheckStubDs";
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "equals" -> p == a[0];
-                    default -> defaultReturn(m.getReturnType());
-                });
-        DeferXTaskRepository repo = new DeferXTaskRepository(newResources(ds));
-
-        repo.queryDbNow();
-        assertThat(capturedTimeouts)
-                .as("用户/清理路径 queryDbNow 不得调用 stmt.setQueryTimeout")
-                .isEmpty();
-
-        repo.queryWorkerDbNow();
-        assertThat(capturedTimeouts)
-                .as("Worker 路径 queryWorkerDbNow 必须调用 stmt.setQueryTimeout(10)")
-                .containsExactly(10);
-    }
-
     @Test
     void shouldIsolateObserverRuntimeExceptionWithoutFlippingOutcomeOrRetrying() throws Exception {
         UUID taskId = UUID.randomUUID();
-        UUID token = UUID.randomUUID();
-        AtomicInteger commitCalls = new AtomicInteger();
-        AtomicBoolean rowRefused = new AtomicBoolean(false);
-        DataSource ds = newStubMySqlDataSource(
-                List::of,
-                () -> rowRefused.get()
-                        ? new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 2,
-                                PAST_LITERAL, 1, 5, null, null)
-                        : new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 0,
-                                PAST_LITERAL, 0, 5, null, FUTURE_LITERAL),
-                () -> true
-        );
-        PlatformTransactionManager countingTm = commitFailingTxManager(commitCalls::incrementAndGet);
+        AtomicBoolean claimed = new AtomicBoolean(false);
+        CountDownLatch successDone = new CountDownLatch(1);
+        CountDownLatch renewRefused = new CountDownLatch(1);
+        CountDownLatch holdRenewListener = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("ok"), null);
+
+        // 1. CLAIM + COMPLETE_SUCCESS 提交成功后，即使 onDbCall 抛异常也不得触发误重试
+        FakeWorkerLeaseStore successStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onCompleteSuccess((id, token) -> {
+                    successDone.countDown();
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_SUCCESS, id, token,
+                            new SuccessWrite(Instant.parse("2026-12-28T00:00:00Z"), Instant.parse("2026-12-28T00:00:01Z")),
+                            "TEST_UNIT");
+                });
+
         DeferXWorker worker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", countingTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
+                successStore,
+                registryForTestEvent(event -> {}),
+                newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(1)),
+                codec,
                 null);
         worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
@@ -173,551 +92,542 @@ class DeferXWorkerUnitTest {
                 throw new RuntimeException("observer boom on " + event.operation());
             }
         });
-
-        // 1. CLAIM 提交成功 -> 仍返回 COMMITTED（不反转成 COMMIT_UNKNOWN）
-        Method claim = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
-        claim.setAccessible(true);
-        Object claimResult = claim.invoke(worker, taskId);
-        Method outcomeMethod = claimResult.getClass().getDeclaredMethod("outcome");
-        outcomeMethod.setAccessible(true);
-        assertThat(outcomeMethod.invoke(claimResult)).isEqualTo(DbOutcomeKind.COMMITTED);
-        assertThat(commitCalls.get()).isEqualTo(1);
-
-        // 2. RENEW 明确拒绝 -> 仍返回 EXPLICIT_REFUSAL
-        rowRefused.set(true);
-        Class<?> claimedType = claimedTaskType();
-        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
-        Method renewLease = DeferXWorker.class.getDeclaredMethod("renewLease", claimedType);
-        renewLease.setAccessible(true);
-        assertThat(renewLease.invoke(worker, claimed)).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
-        assertThat(commitCalls.get()).isEqualTo(2);
-
-        // 3. COMPLETE_SUCCESS 首次提交成功 -> 观察者抛异常不得触发误重试
-        rowRefused.set(false);
-        DataSource completeDs = newStubMySqlDataSource(
-                List::of,
-                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
-                        PAST_LITERAL, 1, 5, token, FUTURE_LITERAL),
-                () -> true
-        );
-        AtomicInteger completeCommits = new AtomicInteger();
-        DeferXWorker completeWorker = new DeferXWorker(
-                new DeferXJdbcResources(
-                        "stubDs", completeDs, completeDs, "stubTm",
-                        commitFailingTxManager(completeCommits::incrementAndGet),
-                        DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
-                null);
-        completeWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
-            @Override
-            public void onDbCall(DbCallEvent event) {
-                throw new RuntimeException("observer boom on complete");
-            }
-        });
-        Method completeSuccess = DeferXWorker.class.getDeclaredMethod("completeSuccess", claimedType);
-        completeSuccess.setAccessible(true);
-        Object completeClaimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
-        completeSuccess.invoke(completeWorker, completeClaimed);
-        assertThat(completeCommits.get())
+        worker.start();
+        try {
+            assertThat(successDone.await(5, TimeUnit.SECONDS)).isTrue();
+            new CountDownLatch(1).await(120, TimeUnit.MILLISECONDS);
+        } finally {
+            worker.stop();
+        }
+        assertThat(successStore.claimCalls()).hasSize(1);
+        assertThat(successStore.successCalls())
                 .as("COMPLETE_SUCCESS 真实提交成功后，观察者异常不得引发重试")
-                .isEqualTo(1);
-    }
+                .hasSize(1);
 
-    @Test
-    void shouldClassifyReadOnlyCommitUnknownIllegalTxStateAndLazyConnectionFailure() throws Exception {
-        UUID taskId = UUID.randomUUID();
-        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
-
-        // 1. 只读 EXPLICIT_REFUSAL + commit 抛 TransactionSystemException -> COMMIT_UNKNOWN & writeStarted=false
-        DataSource emptyDs = newStubMySqlDataSource(List::of, () -> null, () -> true);
-        DeferXWorker readOnlyUnknownWorker = new DeferXWorker(
-                new DeferXJdbcResources(
-                        "stubDs", emptyDs, emptyDs, "stubTm",
-                        commitFailingTxManager(() -> {
-                            throw new TransactionSystemException("readonly commit ack lost");
-                        }),
-                        DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
-                null);
-        readOnlyUnknownWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
-            @Override
-            public void onDbCall(DbCallEvent event) {
-                events.add(event);
-            }
-        });
-        Method claim = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
-        claim.setAccessible(true);
-        claim.invoke(readOnlyUnknownWorker, taskId);
-        assertThat(events).singleElement().satisfies(e -> {
-            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
-            assertThat(e.writeStarted()).isFalse();
-        });
-
-        // 2. getTransaction 抛 IllegalTransactionStateException -> DB_LOCK_OR_SQL_FAILED & writeStarted=false
-        events.clear();
-        PlatformTransactionManager illegalStateTm = new PlatformTransactionManager() {
-            @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
-                throw new IllegalTransactionStateException("simulated invalid tx state");
-            }
-
-            @Override
-            public void commit(TransactionStatus status) {
-            }
-
-            @Override
-            public void rollback(TransactionStatus status) {
-            }
-        };
-        DeferXWorker illegalStateWorker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", emptyDs, emptyDs, "stubTm", illegalStateTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
-                null);
-        illegalStateWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
-            @Override
-            public void onDbCall(DbCallEvent event) {
-                events.add(event);
-            }
-        });
-        claim.invoke(illegalStateWorker, taskId);
-        assertThat(events).singleElement().satisfies(e -> {
-            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
-            assertThat(e.writeStarted()).isFalse();
-        });
-
-        // 3. IN_TRANSACTION 写前抛 CannotGetJdbcConnectionException -> CONNECTION_ACQUISITION_FAILED & writeStarted=false
-        events.clear();
-        DataSource directConnFailDs = (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "getConnection" -> throw new CannotGetJdbcConnectionException("lazy pool exhausted");
-                    case "toString" -> "LazyFailDs";
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "equals" -> p == a[0];
-                    default -> defaultReturn(m.getReturnType());
+        // 2. RENEW 明确拒绝时，观察者抛异常仍必须停止后续续租
+        AtomicBoolean renewClaimed = new AtomicBoolean(false);
+        FakeWorkerLeaseStore renewStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> renewClaimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!renewClaimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onRenewLease((id, token, lease) -> {
+                    renewRefused.countDown();
+                    return FakeWorkerLeaseStore.refused(DbOperation.RENEW, id, token, "TEST_UNIT", "token-mismatch");
                 });
-        DeferXWorker lazyFailWorker = new DeferXWorker(
-                new DeferXJdbcResources(
-                        "stubDs", directConnFailDs, directConnFailDs, "stubTm",
-                        commitFailingTxManager(() -> {}),
-                        DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
+        DeferXProperties renewProps = newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(1));
+        renewProps.getExecution().setRenewInterval(Duration.ofMillis(30));
+        DeferXWorker renewWorker = new DeferXWorker(
+                renewStore,
+                registryForTestEvent(event -> {
+                    try {
+                        holdRenewListener.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }),
+                renewProps,
+                codec,
                 null);
-        lazyFailWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+        renewWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDbCall(DbCallEvent event) {
-                events.add(event);
+                throw new RuntimeException("observer boom on renew");
             }
         });
-        claim.invoke(lazyFailWorker, taskId);
-        assertThat(events).singleElement().satisfies(e -> {
-            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.CONNECTION_ACQUISITION_FAILED);
-            assertThat(e.writeStarted()).isFalse();
-        });
-    }
-
-    @Test
-    void shouldClassifyCommitUnknownAndUnexpectedRollbackDistinctly() throws Exception {
-        UUID taskId = UUID.randomUUID();
-        DataSource ds = newStubMySqlDataSource(
-                () -> List.of(taskId),
-                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 0,
-                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL),
-                () -> true
-        );
-        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
-
-        PlatformTransactionManager unknownCommitTm = commitFailingTxManager(
-                () -> {
-                    throw new TransactionSystemException("simulated commit packet loss");
-                });
-        DeferXWorker unknownWorker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", unknownCommitTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofMillis(100), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
-                null);
-        unknownWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
-            @Override
-            public void onDbCall(DbCallEvent event) {
-                events.add(event);
-            }
-        });
-        Method claim = DeferXWorker.class.getDeclaredMethod("claim", UUID.class);
-        claim.setAccessible(true);
-        claim.invoke(unknownWorker, taskId);
-        assertThat(events).singleElement().satisfies(e -> {
-            assertThat(e.operation()).isEqualTo(DbOperation.CLAIM);
-            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
-            assertThat(e.writeStarted()).isTrue();
-        });
-
-        events.clear();
-        PlatformTransactionManager rollbackCommitTm = commitFailingTxManager(
-                () -> {
-                    throw new UnexpectedRollbackException("simulated rollback on commit");
-                });
-        DeferXWorker rollbackWorker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", rollbackCommitTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                newProperties(1, Duration.ofMillis(100), Duration.ofSeconds(1)),
-                new DeferXEventCodec(),
-                null);
-        rollbackWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
-            @Override
-            public void onDbCall(DbCallEvent event) {
-                events.add(event);
-            }
-        });
-        claim.invoke(rollbackWorker, taskId);
-        assertThat(events).singleElement().satisfies(e -> {
-            assertThat(e.operation()).isEqualTo(DbOperation.CLAIM);
-            assertThat(e.outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
-            assertThat(e.writeStarted()).isTrue();
-        });
+        renewWorker.start();
+        try {
+            assertThat(renewRefused.await(5, TimeUnit.SECONDS)).isTrue();
+            new CountDownLatch(1).await(150, TimeUnit.MILLISECONDS);
+            assertThat(renewStore.renewCalls())
+                    .as("RENEW 明确拒绝后即使观察者抛异常，也必须停止后续续租")
+                    .hasSize(1);
+        } finally {
+            holdRenewListener.countDown();
+            renewWorker.stop();
+        }
         // null 观察者安全回退为 NO_OP
-        rollbackWorker.setDiagnosticObserver(null);
-        claim.invoke(rollbackWorker, taskId);
+        renewWorker.setDiagnosticObserver(null);
     }
 
     @Test
     void shouldKeepRenewingAfterLockFailureAndStopAfterExplicitRefusal() throws Exception {
         UUID taskId = UUID.randomUUID();
-        UUID token = UUID.randomUUID();
-        AtomicInteger calls = new AtomicInteger();
-        DataSource ds = newStubMySqlDataSource(
-                List::of,
-                () -> {
-                    if (calls.incrementAndGet() == 1) {
-                        throw new SQLException("simulated lock timeout");
+        AtomicBoolean claimed = new AtomicBoolean(false);
+        AtomicInteger renewAttempts = new AtomicInteger();
+        CountDownLatch twoRenewsObserved = new CountDownLatch(2);
+        CountDownLatch holdListener = new CountDownLatch(1);
+        List<DbCallEvent> renewEvents = new CopyOnWriteArrayList<>();
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("ok"), null);
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
                     }
-                    // 第二次模拟明确失权（token 不匹配）
-                    return new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
-                            PAST_LITERAL, 1, 5, UUID.randomUUID(), FUTURE_LITERAL);
-                },
-                () -> true
-        );
-        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
-        DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1));
-        props.getExecution().setRenewInterval(Duration.ofMillis(40));
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onRenewLease((id, token, lease) -> {
+                    int attempt = renewAttempts.incrementAndGet();
+                    if (attempt == 1) {
+                        return FakeWorkerLeaseStore.failed(
+                                DbOperation.RENEW, id, token, DbOutcomeKind.DB_LOCK_OR_SQL_FAILED,
+                                false, new IllegalStateException("simulated lock timeout"), "TEST_UNIT");
+                    }
+                    return FakeWorkerLeaseStore.refused(DbOperation.RENEW, id, token, "TEST_UNIT", "token-mismatch");
+                });
+
+        DeferXProperties props = newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(1));
+        props.getExecution().setRenewInterval(Duration.ofMillis(35));
         props.getExecution().setLeaseDuration(Duration.ofSeconds(20));
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
+                store,
+                registryForTestEvent(event -> {
+                    try {
+                        holdListener.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                }),
+                props,
+                codec,
+                null);
         worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDbCall(DbCallEvent event) {
-                events.add(event);
+                if (event.operation() == DbOperation.RENEW) {
+                    renewEvents.add(event);
+                    twoRenewsObserved.countDown();
+                }
             }
         });
 
-        Class<?> renewHandleType = null;
-        for (Class<?> nested : DeferXWorker.class.getDeclaredClasses()) {
-            if ("RenewLeaseHandle".equals(nested.getSimpleName())) {
-                renewHandleType = nested;
-                break;
-            }
+        worker.start();
+        try {
+            assertThat(twoRenewsObserved.await(5, TimeUnit.SECONDS)).isTrue();
+            new CountDownLatch(1).await(160, TimeUnit.MILLISECONDS);
+        } finally {
+            holdListener.countDown();
+            worker.stop();
         }
-        assertThat(renewHandleType).isNotNull();
-        AtomicBoolean ownershipLost = new AtomicBoolean(false);
-        Constructor<?> handleCtor = renewHandleType.getDeclaredConstructor(
-                UUID.class, UUID.class, AtomicBoolean.class);
-        handleCtor.setAccessible(true);
-        Object renewHandle = handleCtor.newInstance(taskId, token, ownershipLost);
-        Field inFlightField = DeferXWorker.class.getDeclaredField("inFlight");
-        inFlightField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<UUID, Object> inFlight = (Map<UUID, Object>) inFlightField.get(worker);
-        inFlight.put(taskId, renewHandle);
 
-        Method runOneRenew = DeferXWorker.class.getDeclaredMethod("runOneRenew", renewHandleType);
-        runOneRenew.setAccessible(true);
-        runOneRenew.invoke(worker, renewHandle);
-        assertThat(events).hasSize(1);
-        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
-        assertThat(ownershipLost.get())
-                .as("锁/SQL 失败不得置明确失权")
-                .isFalse();
-
-        runOneRenew.invoke(worker, renewHandle);
-        assertThat(events).hasSize(2);
-        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
-        assertThat(ownershipLost.get())
-                .as("DB 明确拒绝必须置失权标记以停止续租")
-                .isTrue();
-
-        runOneRenew.invoke(worker, renewHandle);
-        assertThat(events)
-                .as("明确失权后再次触发 runOneRenew 必须直接跳过")
-                .hasSize(2);
+        assertThat(renewEvents).hasSize(2);
+        assertThat(renewEvents.get(0).outcome())
+                .as("第 1 次锁/SQL 失败不得置明确失权，必须继续触发下一次续租")
+                .isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
+        assertThat(renewEvents.get(1).outcome())
+                .as("第 2 次 DB 明确拒绝必须置失权并彻底停止后续续租")
+                .isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
     }
 
     @Test
     void shouldBoundWritebackRetriesToThreeAttemptsAndStopOnExplicitRefusalOrBudget() throws Exception {
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("ok"), null);
+
+        // 1. 持续 COMMIT_UNKNOWN -> 最多尝试 3 次（首次 + 2 次重试），退避 150ms + 300ms >= 400ms，复用同一 claimToken
         UUID taskId = UUID.randomUUID();
-        UUID token = UUID.randomUUID();
-        AtomicInteger commitCalls = new AtomicInteger();
-        DataSource ds = newStubMySqlDataSource(
-                List::of,
-                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
-                        PAST_LITERAL, 1, 5, token, FUTURE_LITERAL),
-                () -> true
-        );
-        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
-        PlatformTransactionManager alwaysUnknownTm = commitFailingTxManager(() -> {
-            commitCalls.incrementAndGet();
-            throw new TransactionSystemException("simulated commit ack lost");
-        });
-        DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        AtomicBoolean claimed1 = new AtomicBoolean(false);
+        AtomicReference<UUID> claimedToken1 = new AtomicReference<>();
+        CountDownLatch thirdAttemptObserved = new CountDownLatch(3);
+        List<DbCallEvent> events1 = new CopyOnWriteArrayList<>();
+
+        FakeWorkerLeaseStore alwaysUnknownStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed1.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed1.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    claimedToken1.set(token);
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onCompleteSuccess((id, token) -> FakeWorkerLeaseStore.failed(
+                        DbOperation.COMPLETE_SUCCESS, id, token, DbOutcomeKind.COMMIT_UNKNOWN,
+                        true, new IllegalStateException("simulated commit ack lost"), "TEST_UNIT"));
+
+        DeferXProperties props = newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(2));
         props.getExecution().setLeaseDuration(Duration.ofSeconds(2));
-        DeferXWorker worker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", alwaysUnknownTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                props,
-                new DeferXEventCodec(),
-                null);
-        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+        DeferXWorker worker1 = new DeferXWorker(
+                alwaysUnknownStore, registryForTestEvent(event -> {}), props, codec, null);
+        worker1.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDbCall(DbCallEvent event) {
-                events.add(event);
+                if (event.operation() == DbOperation.COMPLETE_SUCCESS) {
+                    events1.add(event);
+                    thirdAttemptObserved.countDown();
+                }
             }
         });
-
-        Class<?> claimedType = claimedTaskType();
-        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
-        Method completeSuccess = DeferXWorker.class.getDeclaredMethod("completeSuccess", claimedType);
-        completeSuccess.setAccessible(true);
-
         long startNanos = System.nanoTime();
-        completeSuccess.invoke(worker, claimed);
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-        assertThat(commitCalls.get()).as("最多尝试 3 次（首次 + 2 次重试）").isEqualTo(3);
-        assertThat(elapsedMs).as("两次退避 150ms + 300ms 应不少于 400ms").isGreaterThanOrEqualTo(400L);
-        assertThat(events).hasSize(3).allSatisfy(e -> {
+        worker1.start();
+        try {
+            assertThat(thirdAttemptObserved.await(5, TimeUnit.SECONDS)).isTrue();
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+            assertThat(elapsedMs).as("两次退避 150ms + 300ms 应不少于 400ms").isGreaterThanOrEqualTo(400L);
+            new CountDownLatch(1).await(120, TimeUnit.MILLISECONDS);
+        } finally {
+            worker1.stop();
+        }
+        assertThat(alwaysUnknownStore.successCalls()).as("最多尝试 3 次（首次 + 2 次重试）").hasSize(3);
+        assertThat(events1).hasSize(3).allSatisfy(e -> {
             assertThat(e.operation()).isEqualTo(DbOperation.COMPLETE_SUCCESS);
-            assertThat(e.claimToken()).isEqualTo(token);
+            assertThat(e.claimToken()).isEqualTo(claimedToken1.get());
             assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
         });
 
-        // 验证 budget 耗尽（lease=2s -> window=1s，首次耗时 1050ms 后不发起第 2 次）
-        events.clear();
-        commitCalls.set(0);
-        PlatformTransactionManager slowUnknownTm = commitFailingTxManager(() -> {
-            commitCalls.incrementAndGet();
-            try {
-                new CountDownLatch(1).await(1050L, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
-            throw new TransactionSystemException("slow commit unknown");
-        });
-        DeferXWorker slowWorker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", slowUnknownTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                props,
-                new DeferXEventCodec(),
-                null);
-        slowWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
-            @Override
-            public void onDbCall(DbCallEvent event) {
-                events.add(event);
-            }
-        });
-        completeSuccess.invoke(slowWorker, newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}"));
-        assertThat(commitCalls.get()).as("单调时钟预算耗尽后不得发起第 2 次重试").isEqualTo(1);
-        assertThat(events).singleElement().satisfies(e -> assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN));
-
-        // 验证 COMPLETE_SUCCESS 遇 EXPLICIT_REFUSAL 立即停止并置 ownershipLost=true
-        events.clear();
-        AtomicInteger rowReads = new AtomicInteger();
-        DataSource refusingDs = newStubMySqlDataSource(
-                List::of,
-                () -> {
-                    if (rowReads.incrementAndGet() == 1) {
-                        return new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
-                                PAST_LITERAL, 1, 5, token, FUTURE_LITERAL);
+        // 2. 预算耗尽（lease=2s -> window=1s，首次耗时 1050ms 后不发起第 2 次）
+        AtomicBoolean claimed2 = new AtomicBoolean(false);
+        CountDownLatch slowAttemptDone = new CountDownLatch(1);
+        List<DbCallEvent> events2 = new CopyOnWriteArrayList<>();
+        FakeWorkerLeaseStore slowStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed2.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed2.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
                     }
-                    return new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 2,
-                            PAST_LITERAL, 1, 5, null, null);
-                },
-                () -> true
-        );
-        AtomicInteger refuseCommitCalls = new AtomicInteger();
-        PlatformTransactionManager failFirstThenOkTm = commitFailingTxManager(() -> {
-            if (refuseCommitCalls.incrementAndGet() == 1) {
-                throw new TransactionSystemException("ack lost");
-            }
-        });
-        DeferXWorker refusingWorker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", refusingDs, refusingDs, "stubTm", failFirstThenOkTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
-                props,
-                new DeferXEventCodec(),
-                null);
-        refusingWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onCompleteSuccess((id, token) -> {
+                    try {
+                        new CountDownLatch(1).await(1050L, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return FakeWorkerLeaseStore.failed(
+                            DbOperation.COMPLETE_SUCCESS, id, token, DbOutcomeKind.COMMIT_UNKNOWN,
+                            true, new IllegalStateException("slow commit unknown"), "TEST_UNIT");
+                });
+        DeferXWorker worker2 = new DeferXWorker(
+                slowStore, registryForTestEvent(event -> {}), props, codec, null);
+        worker2.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDbCall(DbCallEvent event) {
-                events.add(event);
+                if (event.operation() == DbOperation.COMPLETE_SUCCESS) {
+                    events2.add(event);
+                    slowAttemptDone.countDown();
+                }
             }
         });
-        Object refusingClaimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
-        completeSuccess.invoke(refusingWorker, refusingClaimed);
-        assertThat(events).hasSize(2);
-        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
-        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
-        Method ownershipLost = claimedType.getDeclaredMethod("ownershipLost");
-        ownershipLost.setAccessible(true);
-        assertThat(((AtomicBoolean) ownershipLost.invoke(refusingClaimed)).get()).isTrue();
+        worker2.start();
+        try {
+            assertThat(slowAttemptDone.await(5, TimeUnit.SECONDS)).isTrue();
+            new CountDownLatch(1).await(250, TimeUnit.MILLISECONDS);
+        } finally {
+            worker2.stop();
+        }
+        assertThat(slowStore.successCalls()).as("单调时钟预算耗尽后不得发起第 2 次重试").hasSize(1);
+        assertThat(events2).singleElement().satisfies(e ->
+                assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN));
+
+        // 3. COMPLETE_SUCCESS 遇 EXPLICIT_REFUSAL 立即停止，不再发起第 3 次尝试
+        AtomicBoolean claimed3 = new AtomicBoolean(false);
+        AtomicInteger completeAttempts = new AtomicInteger();
+        CountDownLatch refusedAttemptDone = new CountDownLatch(2);
+        List<DbCallEvent> events3 = new CopyOnWriteArrayList<>();
+        FakeWorkerLeaseStore refusingStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed3.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed3.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onCompleteSuccess((id, token) -> {
+                    if (completeAttempts.incrementAndGet() == 1) {
+                        return FakeWorkerLeaseStore.failed(
+                                DbOperation.COMPLETE_SUCCESS, id, token, DbOutcomeKind.COMMIT_UNKNOWN,
+                                true, new IllegalStateException("ack lost"), "TEST_UNIT");
+                    }
+                    return FakeWorkerLeaseStore.refused(
+                            DbOperation.COMPLETE_SUCCESS, id, token, "TEST_UNIT", "ownership-lost");
+                });
+        DeferXWorker worker3 = new DeferXWorker(
+                refusingStore, registryForTestEvent(event -> {}), props, codec, null);
+        worker3.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                if (event.operation() == DbOperation.COMPLETE_SUCCESS) {
+                    events3.add(event);
+                    refusedAttemptDone.countDown();
+                }
+            }
+        });
+        worker3.start();
+        try {
+            assertThat(refusedAttemptDone.await(5, TimeUnit.SECONDS)).isTrue();
+            new CountDownLatch(1).await(250, TimeUnit.MILLISECONDS);
+        } finally {
+            worker3.stop();
+        }
+        assertThat(events3).hasSize(2);
+        assertThat(events3.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(events3.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
     }
 
     @Test
     void shouldRetryCompleteRetryPendingAndTerminalFailureWithSameToken() throws Exception {
-        UUID taskId = UUID.randomUUID();
-        UUID token = UUID.randomUUID();
-        DataSource ds = newStubMySqlDataSource(
-                List::of,
-                () -> new StubTaskRow(taskId, "TEST_UNIT", "{\"value\":\"ok\"}", (short) 1,
-                        PAST_LITERAL, 1, 5, token, FUTURE_LITERAL),
-                () -> true
-        );
-        List<DbCallEvent> events = new CopyOnWriteArrayList<>();
-        AtomicInteger commitCalls = new AtomicInteger();
-        PlatformTransactionManager failOnceTm = commitFailingTxManager(() -> {
-            if (commitCalls.incrementAndGet() == 1) {
-                throw new TransactionSystemException("retry pending ack lost");
-            }
-        });
-        DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(1));
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("ok"), null);
+        DeferXProperties props = newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(2));
         props.getExecution().setLeaseDuration(Duration.ofSeconds(5));
-        DeferXWorker worker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", failOnceTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
+
+        // 1. 普通失败回写：首次 COMMIT_UNKNOWN -> 第二次同 token 重试 COMMITTED
+        UUID task1 = UUID.randomUUID();
+        AtomicBoolean claimed1 = new AtomicBoolean(false);
+        AtomicReference<UUID> token1 = new AtomicReference<>();
+        AtomicInteger retryCalls1 = new AtomicInteger();
+        CountDownLatch retryCommitted = new CountDownLatch(2);
+        List<DbCallEvent> retryEvents = new CopyOnWriteArrayList<>();
+
+        FakeWorkerLeaseStore retryStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed1.get() ? List.of() : List.of(task1))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed1.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    token1.set(token);
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onScheduleRetry((id, token, backoff, lastError) -> {
+                    if (retryCalls1.incrementAndGet() == 1) {
+                        return FakeWorkerLeaseStore.failed(
+                                DbOperation.COMPLETE_RETRY_PENDING, id, token, DbOutcomeKind.COMMIT_UNKNOWN,
+                                true, new IllegalStateException("retry pending ack lost"), "TEST_UNIT");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_RETRY_PENDING, id, token,
+                            new RetryWrite(id, Instant.parse("2026-12-28T00:00:10Z")), "TEST_UNIT");
+                });
+
+        DeferXWorker retryWorker = new DeferXWorker(
+                retryStore,
+                registryForTestEvent(event -> {
+                    throw new RuntimeException("ordinary boom");
+                }),
                 props,
-                new DeferXEventCodec(),
+                codec,
                 null);
-        worker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+        retryWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDbCall(DbCallEvent event) {
-                events.add(event);
+                if (event.operation() == DbOperation.COMPLETE_RETRY_PENDING) {
+                    retryEvents.add(event);
+                    retryCommitted.countDown();
+                }
             }
         });
-        Class<?> claimedType = claimedTaskType();
-        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        retryWorker.start();
+        try {
+            assertThat(retryCommitted.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            retryWorker.stop();
+        }
+        assertThat(retryEvents).hasSize(2);
+        assertThat(retryEvents.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(retryEvents.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(retryEvents.get(0).claimToken()).isEqualTo(token1.get());
+        assertThat(retryEvents.get(1).claimToken()).isEqualTo(token1.get());
 
-        Method completeRetryPending = DeferXWorker.class.getDeclaredMethod(
-                "completeRetryPending", claimedType, String.class, Duration.class, Duration.class);
-        completeRetryPending.setAccessible(true);
-        completeRetryPending.invoke(worker, claimed, "TEST:err", Duration.ofMillis(100), Duration.ofSeconds(1));
-        assertThat(events).hasSize(2);
-        assertThat(events.get(0).operation()).isEqualTo(DbOperation.COMPLETE_RETRY_PENDING);
-        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
-        assertThat(events.get(1).operation()).isEqualTo(DbOperation.COMPLETE_RETRY_PENDING);
-        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
-        assertThat(events.get(1).claimToken()).isEqualTo(token);
+        // 2. 最终失败回写：首次 COMMIT_UNKNOWN -> 第二次同 token 重试 COMMITTED
+        UUID task2 = UUID.randomUUID();
+        AtomicBoolean claimed2 = new AtomicBoolean(false);
+        AtomicReference<UUID> token2 = new AtomicReference<>();
+        AtomicInteger termCalls = new AtomicInteger();
+        CountDownLatch termCommitted = new CountDownLatch(2);
+        List<DbCallEvent> termEvents = new CopyOnWriteArrayList<>();
 
-        events.clear();
-        commitCalls.set(0);
-        Method completeTerminalFailure = DeferXWorker.class.getDeclaredMethod(
-                "completeTerminalFailure", claimedType, String.class);
-        completeTerminalFailure.setAccessible(true);
-        completeTerminalFailure.invoke(worker, claimed, "TEST:terminal");
-        assertThat(events).hasSize(2);
-        assertThat(events.get(0).operation()).isEqualTo(DbOperation.COMPLETE_TERMINAL_FAILED);
-        assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
-        assertThat(events.get(1).operation()).isEqualTo(DbOperation.COMPLETE_TERMINAL_FAILED);
-        assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
-        assertThat(events.get(1).claimToken()).isEqualTo(token);
+        FakeWorkerLeaseStore termStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed2.get() ? List.of() : List.of(task2))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed2.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    token2.set(token);
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onMarkTerminalFailed((id, token, lastError) -> {
+                    if (termCalls.incrementAndGet() == 1) {
+                        return FakeWorkerLeaseStore.failed(
+                                DbOperation.COMPLETE_TERMINAL_FAILED, id, token, DbOutcomeKind.COMMIT_UNKNOWN,
+                                true, new IllegalStateException("terminal ack lost"), "TEST_UNIT");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_TERMINAL_FAILED, id, token,
+                            new TerminalFailureWrite(Instant.parse("2026-12-28T00:00:10Z")), "TEST_UNIT");
+                });
 
-        // 若外部续租线程已将 ownershipLost 置 true，回写失败后不得继续重试
-        events.clear();
-        commitCalls.set(0);
-        PlatformTransactionManager alwaysFailTm = commitFailingTxManager(() -> {
-            commitCalls.incrementAndGet();
-            throw new TransactionSystemException("lost ownership");
-        });
-        DeferXWorker lostWorker = new DeferXWorker(
-                new DeferXJdbcResources("stubDs", ds, ds, "stubTm", alwaysFailTm, DeferXDatabaseDialect.MYSQL),
-                new DeferXEventRegistry(),
+        DeferXWorker termWorker = new DeferXWorker(
+                termStore,
+                registryForTestEvent(event -> {
+                    throw new NonRetryableDeferXException("non-retryable boom");
+                }),
                 props,
-                new DeferXEventCodec(),
+                codec,
+                null);
+        termWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
+            @Override
+            public void onDbCall(DbCallEvent event) {
+                if (event.operation() == DbOperation.COMPLETE_TERMINAL_FAILED) {
+                    termEvents.add(event);
+                    termCommitted.countDown();
+                }
+            }
+        });
+        termWorker.start();
+        try {
+            assertThat(termCommitted.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            termWorker.stop();
+        }
+        assertThat(termEvents).hasSize(2);
+        assertThat(termEvents.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(termEvents.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(termEvents.get(0).claimToken()).isEqualTo(token2.get());
+        assertThat(termEvents.get(1).claimToken()).isEqualTo(token2.get());
+
+        // 3. 续租线程已将本轮标记明确失权后，监听退出触发终态回写失败不得继续重试
+        UUID task3 = UUID.randomUUID();
+        AtomicBoolean claimed3 = new AtomicBoolean(false);
+        CountDownLatch renewRefused = new CountDownLatch(1);
+        CountDownLatch terminalAttempted = new CountDownLatch(1);
+        List<DbCallEvent> lostEvents = new CopyOnWriteArrayList<>();
+
+        FakeWorkerLeaseStore lostStore = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed3.get() ? List.of() : List.of(task3))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimed3.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onRenewLease((id, token, lease) -> {
+                    renewRefused.countDown();
+                    return FakeWorkerLeaseStore.refused(DbOperation.RENEW, id, token, "TEST_UNIT", "token-mismatch");
+                })
+                .onMarkTerminalFailed((id, token, lastError) -> FakeWorkerLeaseStore.failed(
+                        DbOperation.COMPLETE_TERMINAL_FAILED, id, token, DbOutcomeKind.COMMIT_UNKNOWN,
+                        true, new IllegalStateException("lost ownership"), "TEST_UNIT"));
+
+        DeferXProperties lostProps = newProperties(1, Duration.ofMillis(30), Duration.ofSeconds(2));
+        lostProps.getExecution().setLeaseDuration(Duration.ofSeconds(5));
+        lostProps.getExecution().setRenewInterval(Duration.ofMillis(25));
+        DeferXWorker lostWorker = new DeferXWorker(
+                lostStore,
+                registryForTestEvent(event -> {
+                    try {
+                        // 等续租明确失权后再抛出不可重试异常，验证回写失败后不再重试
+                        renewRefused.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new NonRetryableDeferXException("fail after lost");
+                }),
+                lostProps,
+                codec,
                 null);
         lostWorker.setDiagnosticObserver(new WorkerDiagnostics.WorkerDiagnosticObserver() {
             @Override
             public void onDbCall(DbCallEvent event) {
-                events.add(event);
+                if (event.operation() == DbOperation.COMPLETE_TERMINAL_FAILED) {
+                    lostEvents.add(event);
+                    terminalAttempted.countDown();
+                }
             }
         });
-        Object lostClaimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
-        Method ownershipLost = claimedType.getDeclaredMethod("ownershipLost");
-        ownershipLost.setAccessible(true);
-        ((AtomicBoolean) ownershipLost.invoke(lostClaimed)).set(true);
-        completeTerminalFailure.invoke(lostWorker, lostClaimed, "TEST:terminal");
-        assertThat(events).singleElement().satisfies(e ->
+        lostWorker.start();
+        try {
+            assertThat(terminalAttempted.await(5, TimeUnit.SECONDS)).isTrue();
+            new CountDownLatch(1).await(250, TimeUnit.MILLISECONDS);
+        } finally {
+            lostWorker.stop();
+        }
+        assertThat(lostEvents).singleElement().satisfies(e ->
                 assertThat(e.outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN));
     }
 
-    private static PlatformTransactionManager commitFailingTxManager(Runnable commitFailure) {
-        return new PlatformTransactionManager() {
-            @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
-                return new SimpleTransactionStatus();
-            }
-
-            @Override
-            public void commit(TransactionStatus status) {
-                commitFailure.run();
-            }
-
-            @Override
-            public void rollback(TransactionStatus status) {
-            }
-        };
-    }
-
+    /** 退避先指数倍增再封顶，最后才向上对齐到双库共同支持的毫秒刻度（经由 scheduleRetry 接缝验证）。 */
     @Test
-    void shouldDoubleBeforeRoundingBackoffToDatabaseMillis() throws ReflectiveOperationException {
-        Method compute = DeferXWorker.class.getDeclaredMethod(
-                "computeBackoff", int.class, Duration.class, Duration.class);
-        compute.setAccessible(true);
+    void shouldDoubleBeforeRoundingBackoffToDatabaseMillis() throws Exception {
         Duration half = Duration.ofNanos(500_000);
         Duration minute = Duration.ofMinutes(1);
-        assertThat(compute.invoke(null, 2, half, minute)).as("0.5ms × 2 不得截断为零").isEqualTo(Duration.ofMillis(1));
-        assertThat(compute.invoke(null, 1, half, minute)).isEqualTo(Duration.ofMillis(1));
-        assertThat(compute.invoke(null, 3, half, minute)).isEqualTo(Duration.ofMillis(2));
-        assertThat(compute.invoke(null, 3, Duration.ofNanos(750_000), Duration.ofNanos(1_500_000)))
-                .as("先封顶 1.5ms，再向上对齐").isEqualTo(Duration.ofMillis(2));
-        assertThat(compute.invoke(null, 5, Duration.ofSeconds(10), minute)).isEqualTo(minute);
-        assertThat(compute.invoke(null, Integer.MAX_VALUE, half, minute)).isEqualTo(minute);
+        assertThat(captureRetryBackoff(2, half, minute))
+                .as("0.5ms × 2 不得截断为零")
+                .isEqualTo(Duration.ofMillis(1));
+        assertThat(captureRetryBackoff(1, half, minute)).isEqualTo(Duration.ofMillis(1));
+        assertThat(captureRetryBackoff(3, half, minute)).isEqualTo(Duration.ofMillis(2));
+        assertThat(captureRetryBackoff(3, Duration.ofNanos(750_000), Duration.ofNanos(1_500_000)))
+                .as("先封顶 1.5ms，再向上对齐")
+                .isEqualTo(Duration.ofMillis(2));
+        assertThat(captureRetryBackoff(5, Duration.ofSeconds(10), minute)).isEqualTo(minute);
+        assertThat(captureRetryBackoff(Integer.MAX_VALUE - 1, half, minute)).isEqualTo(minute);
+    }
+
+    private static Duration captureRetryBackoff(int attempts, Duration initial, Duration max) throws Exception {
+        UUID taskId = UUID.randomUUID();
+        AtomicBoolean claimed = new AtomicBoolean(false);
+        CountDownLatch retryCalled = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        String payload = codec.encode(new TestEvent("backoff"), null);
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimed.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, maxDur) -> {
+                    if (!claimed.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, attempts, Integer.MAX_VALUE),
+                            "TEST_UNIT");
+                })
+                .onScheduleRetry((id, token, backoff, lastError) -> {
+                    retryCalled.countDown();
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_RETRY_PENDING, id, token,
+                            new RetryWrite(id, Instant.parse("2026-12-28T00:00:01Z")), "TEST_UNIT");
+                });
+
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        TestEventListener listener = new TestEventListener(event -> {
+            throw new RuntimeException("trigger retry");
+        });
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "backoffListener",
+                TestEventListener.class.getMethod("onEvent", TestEvent.class), false,
+                Integer.MAX_VALUE, initial, max));
+
+        DeferXWorker worker = new DeferXWorker(
+                store, registry, newProperties(1, Duration.ofMillis(20), Duration.ofSeconds(1)), codec, null);
+        worker.start();
+        try {
+            assertThat(retryCalled.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            worker.stop();
+        }
+        return store.retryCalls().get(0).backoff();
     }
 
     @Test
     void shouldNotBusySpinWhenAllCandidatesFailToClaim() throws InterruptedException {
         UUID candidateId = UUID.randomUUID();
-        AtomicInteger listDueCalls = new AtomicInteger();
-        AtomicInteger lockCalls = new AtomicInteger();
-        DataSource ds = newStubMySqlDataSource(
-                () -> {
-                    listDueCalls.incrementAndGet();
-                    return List.of(candidateId);
-                },
-                () -> {
-                    lockCalls.incrementAndGet();
-                    throw new SQLException("simulated lock wait timeout");
-                },
-                () -> false
-        );
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> List.of(candidateId))
+                .onClaim((id, token, lease, max) -> FakeWorkerLeaseStore.failed(
+                        DbOperation.CLAIM, id, token, DbOutcomeKind.DB_LOCK_OR_SQL_FAILED,
+                        false, new IllegalStateException("simulated lock wait timeout"), "TEST_UNIT"));
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(100), Duration.ofSeconds(1));
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), null);
         worker.start();
         try {
             new CountDownLatch(1).await(320, TimeUnit.MILLISECONDS);
@@ -725,24 +635,19 @@ class DeferXWorkerUnitTest {
             worker.stop();
         }
 
-        assertThat(lockCalls.get())
+        assertThat(store.claimCalls().size())
                 .as("领取失败不应 0ms 热空转，320ms / 100ms 扫描周期下调用次数应有界")
                 .isBetween(1, 8);
-        assertThat(listDueCalls.get()).isBetween(1, 8);
+        assertThat(store.dueLimits().size()).isBetween(1, 8);
     }
 
     @Test
     void shouldRunIndependentDbFallbackEvenWhenRedisContinuouslyReturnsCandidates() throws InterruptedException {
         UUID redisCandidate = UUID.randomUUID();
-        AtomicInteger dbDueCalls = new AtomicInteger();
-        DataSource ds = newStubMySqlDataSource(
-                () -> {
-                    dbDueCalls.incrementAndGet();
-                    return List.of();
-                },
-                () -> null,
-                () -> false
-        );
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> List.of())
+                .onClaim((id, token, lease, max) ->
+                        FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "refused"));
         DeferXRedisIndex alwaysDueRedis = new DeferXRedisIndex() {
             @Override
             public void enqueue(UUID taskId, long executeAtEpochMillis) {
@@ -760,7 +665,7 @@ class DeferXWorkerUnitTest {
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), alwaysDueRedis);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), alwaysDueRedis);
         worker.start();
         try {
             long deadline = System.nanoTime() + Duration.ofSeconds(2).toNanos();
@@ -777,22 +682,20 @@ class DeferXWorkerUnitTest {
         assertThat(worker.dbFallbackScanCount())
                 .as("持续 Redis 流量不得饿死独立 DB 兜底扫描")
                 .isGreaterThanOrEqualTo(1);
-        assertThat(dbDueCalls.get()).isGreaterThanOrEqualTo(1);
+        assertThat(store.dueLimits().size()).isGreaterThanOrEqualTo(1);
     }
 
     @Test
     void shouldBackOffRedisDiscoveryAndRetryAfterFailureWindow() throws Exception {
         UUID redisCandidate = UUID.randomUUID();
         AtomicInteger redisPopCalls = new AtomicInteger();
-        AtomicInteger dbDueCalls = new AtomicInteger();
-        DataSource ds = newStubMySqlDataSource(
-                () -> {
-                    dbDueCalls.incrementAndGet();
-                    return List.of();
-                },
-                () -> null,
-                () -> false
-        );
+        CountDownLatch firstPopFailed = new CountDownLatch(1);
+        CountDownLatch halfOpenRetried = new CountDownLatch(1);
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> List.of())
+                .onClaim((id, token, lease, max) ->
+                        FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "refused"));
         DeferXRedisIndex recoveringRedis = new DeferXRedisIndex() {
             @Override
             public void enqueue(UUID taskId, long executeAtEpochMillis) {
@@ -800,9 +703,12 @@ class DeferXWorkerUnitTest {
 
             @Override
             public List<UUID> popDue(long cutoffEpochMillis, int batch) {
-                if (redisPopCalls.incrementAndGet() == 1) {
+                int call = redisPopCalls.incrementAndGet();
+                if (call == 1) {
+                    firstPopFailed.countDown();
                     throw new IllegalStateException("simulated Redis blackout");
                 }
+                halfOpenRetried.countDown();
                 return List.of(redisCandidate);
             }
 
@@ -811,29 +717,32 @@ class DeferXWorkerUnitTest {
             }
         };
 
+        // scanInterval=null（Redis 模式默认 10s，offline 回退 1s），确保首次失败后进入 1000ms 退避窗口
         DeferXProperties props = newProperties(1, null, Duration.ZERO);
         DeferXWorker worker = new DeferXWorker(
-                newResources(ds), new DeferXEventRegistry(), props, new DeferXEventCodec(), recoveringRedis);
-        Field nextFallback = DeferXWorker.class.getDeclaredField("nextDbFallbackNanos");
-        nextFallback.setAccessible(true);
-        nextFallback.setLong(worker, System.nanoTime() + Duration.ofSeconds(10).toNanos());
-        Method discoverDue = DeferXWorker.class.getDeclaredMethod("discoverDue", int.class);
-        discoverDue.setAccessible(true);
+                store, new DeferXEventRegistry(), props, new DeferXEventCodec(), recoveringRedis);
+        worker.start();
+        try {
+            assertThat(firstPopFailed.await(3, TimeUnit.SECONDS)).isTrue();
+            // 退避窗口内主动唤醒，验证 Redis 仍处于退避状态不被高频调用，同时 DB 兜底继续工作
+            new CountDownLatch(1).await(200, TimeUnit.MILLISECONDS);
+            worker.signalRedisWake();
+            new CountDownLatch(1).await(200, TimeUnit.MILLISECONDS);
+            assertThat(redisPopCalls.get())
+                    .as("Redis 发现失败窗口内不得反复探测 Redis")
+                    .isEqualTo(1);
+            assertThat(store.dueLimits().size())
+                    .as("Redis 退避期间必须持续走 DB 兜底发现")
+                    .isGreaterThanOrEqualTo(2);
 
-        assertThat(discoverDue.invoke(worker, 1)).isEqualTo(List.of());
-        assertThat(discoverDue.invoke(worker, 1))
-                .as("DB discovery should continue while Redis is inside its failure window")
-                .isEqualTo(List.of());
-        assertThat(redisPopCalls.get())
-                .as("Redis discovery should stay off the hot path during its failure window")
-                .isEqualTo(1);
-
-        Thread.sleep(1_100);
-        assertThat(discoverDue.invoke(worker, 1)).isEqualTo(List.of(redisCandidate));
-        assertThat(redisPopCalls.get())
-                .as("Redis discovery must receive a timed half-open retry")
-                .isEqualTo(2);
-        assertThat(dbDueCalls.get()).isGreaterThanOrEqualTo(3);
+            // 等待超过 1000ms 退避窗口后应自动半开重试 Redis
+            assertThat(halfOpenRetried.await(3, TimeUnit.SECONDS))
+                    .as("退避窗口到期后必须进行半开重试恢复 Redis 发现")
+                    .isTrue();
+            assertThat(redisPopCalls.get()).isGreaterThanOrEqualTo(2);
+        } finally {
+            worker.stop();
+        }
     }
 
     @Test
@@ -845,16 +754,15 @@ class DeferXWorkerUnitTest {
         DeferXEventCodec codec = new DeferXEventCodec();
         String payload = codec.encode(new TestEvent("ok"), null);
 
-        DataSource ds = newStubMySqlDataSource(
-                () -> claimedOnce.get() ? List.of() : List.of(taskId),
-                () -> new StubTaskRow(taskId, "TEST_UNIT", payload,
-                        claimedOnce.get() ? (short) 1 : (short) 0,
-                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL),
-                () -> {
-                    claimedOnce.set(true);
-                    return true;
-                }
-        );
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimedOnce.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimedOnce.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                });
 
         SlowListener listener = new SlowListener(listenerEntered, listenerCompleted);
         Method method = SlowListener.class.getMethod("onEvent", TestEvent.class);
@@ -864,7 +772,7 @@ class DeferXWorkerUnitTest {
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
         DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(2));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
         worker.start();
 
         assertThat(listenerEntered.await(3, TimeUnit.SECONDS))
@@ -888,17 +796,16 @@ class DeferXWorkerUnitTest {
                 KeyedEvent.class.getRecordComponents()[0], DeferXKeyType.LONG);
         String payload = codec.encode(new KeyedEvent(10001L), key);
 
-        DataSource ds = newStubMySqlDataSource(
-                () -> claimedOnce.get() ? List.of() : List.of(taskId),
-                () -> new StubTaskRow(taskId, "C1_KEYED", payload,
-                        claimedOnce.get() ? (short) 1 : (short) 0,
-                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL, "10002"),
-                () -> {
-                    claimedOnce.set(true);
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimedOnce.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimedOnce.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "C1_KEYED", "claimed");
+                    }
                     claimed.countDown();
-                    return true;
-                }
-        );
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "C1_KEYED", payload, "10002", 1, 5), "C1_KEYED");
+                });
 
         KeyedListener listener = new KeyedListener(listenerEntered);
         DeferXEventRegistry registry = new DeferXEventRegistry();
@@ -908,7 +815,7 @@ class DeferXWorkerUnitTest {
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
         worker.start();
         try {
             assertThat(claimed.await(2, TimeUnit.SECONDS))
@@ -932,17 +839,16 @@ class DeferXWorkerUnitTest {
         DeferXEventCodec codec = new DeferXEventCodec();
         String payload = codec.encode(new TestEvent("v2"), null);
 
-        DataSource ds = newStubMySqlDataSource(
-                () -> claimedOnce.get() ? List.of() : List.of(taskId),
-                () -> new StubTaskRow(taskId, "TEST_UNIT", payload,
-                        claimedOnce.get() ? (short) 1 : (short) 0,
-                        PAST_LITERAL, 0, 5, null, FUTURE_LITERAL, "10001"),
-                () -> {
-                    claimedOnce.set(true);
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> claimedOnce.get() ? List.of() : List.of(taskId))
+                .onClaim((id, token, lease, max) -> {
+                    if (!claimedOnce.compareAndSet(false, true)) {
+                        return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "claimed");
+                    }
                     claimed.countDown();
-                    return true;
-                }
-        );
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, "10001", 1, 5), "TEST_UNIT");
+                });
 
         KeylessListener listener = new KeylessListener(listenerEntered);
         DeferXEventRegistry registry = new DeferXEventRegistry();
@@ -952,7 +858,7 @@ class DeferXWorkerUnitTest {
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
         worker.start();
         try {
             assertThat(claimed.await(2, TimeUnit.SECONDS))
@@ -977,18 +883,20 @@ class DeferXWorkerUnitTest {
         DeferXEventCodec codec = new DeferXEventCodec();
         String payload = codec.encode(new TestEvent("ok"), null);
 
-        DataSource ds = newPerConnectionStubDataSource(
-                () -> listed.compareAndSet(false, true) ? List.of(taskId) : List.of(),
-                (id) -> {
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> listed.compareAndSet(false, true) ? List.of(taskId) : List.of())
+                .onClaim((id, token, lease, max) -> {
                     claimEntered.countDown();
-                    if (!releaseClaim.await(5, TimeUnit.SECONDS)) {
-                        throw new SQLException("领取行锁闸门超时");
+                    try {
+                        if (!releaseClaim.await(5, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("领取闸门超时");
+                        }
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
                     }
-                    return new StubTaskRow(taskId, "TEST_UNIT", payload, (short) 0,
-                            PAST_LITERAL, 0, 5, null, FUTURE_LITERAL);
-                },
-                (sql, id) -> true
-        );
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                });
 
         HoldListener listener = new HoldListener(listenerEntered, new CountDownLatch(0));
         DeferXEventRegistry registry = new DeferXEventRegistry();
@@ -999,11 +907,11 @@ class DeferXWorkerUnitTest {
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
         props.getWorker().setRecoveryInterval(Duration.ofHours(1));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
         worker.start();
         try {
             assertThat(claimEntered.await(3, TimeUnit.SECONDS))
-                    .as("旧领取必须停在提交前的行锁")
+                    .as("旧领取必须停在提交前")
                     .isTrue();
             worker.stop();
             assertThat(worker.isRunning()).as("零预算 stop 必须先关闸门").isFalse();
@@ -1034,8 +942,8 @@ class DeferXWorkerUnitTest {
         String payloadA = codec.encode(new TestEvent("a"), null);
         String payloadB = codec.encode(new TestEvent("b"), null);
 
-        DataSource ds = newPerConnectionStubDataSource(
-                () -> {
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> {
                     if (listedA.compareAndSet(false, true)) {
                         return List.of(taskA);
                     }
@@ -1043,20 +951,22 @@ class DeferXWorkerUnitTest {
                         return List.of(taskB);
                     }
                     return List.of();
-                },
-                (id) -> {
+                })
+                .onClaim((id, token, lease, max) -> {
                     if (taskA.equals(id)) {
                         claimAEntered.countDown();
-                        if (!releaseClaimA.await(5, TimeUnit.SECONDS)) {
-                            throw new SQLException("领取行锁闸门超时");
+                        try {
+                            if (!releaseClaimA.await(5, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("领取闸门超时");
+                            }
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
                         }
                     }
                     String payload = taskA.equals(id) ? payloadA : payloadB;
-                    return new StubTaskRow(id, "TEST_UNIT", payload, (short) 0,
-                            PAST_LITERAL, 0, 5, null, FUTURE_LITERAL);
-                },
-                (sql, id) -> true
-        );
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                });
 
         ValueListener listener = new ValueListener(listenerA, listenerB);
         DeferXEventRegistry registry = new DeferXEventRegistry();
@@ -1067,11 +977,11 @@ class DeferXWorkerUnitTest {
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
         props.getWorker().setRecoveryInterval(Duration.ofHours(1));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
         worker.start();
         try {
             assertThat(claimAEntered.await(3, TimeUnit.SECONDS))
-                    .as("旧领取必须停在提交前的行锁")
+                    .as("旧领取必须停在提交前")
                     .isTrue();
             worker.stop();
             worker.start();
@@ -1094,18 +1004,54 @@ class DeferXWorkerUnitTest {
     @Test
     void shouldKeepNewerClaimInFlightWhenOlderDecodeFinishesLate() throws Exception {
         UUID taskId = UUID.randomUUID();
-        UUID tokenA = UUID.randomUUID();
-        UUID tokenB = UUID.randomUUID();
         CountDownLatch hold = new CountDownLatch(1);
         CountDownLatch aListenerEntered = new CountDownLatch(1);
         CountDownLatch bListenerEntered = new CountDownLatch(1);
+        CountDownLatch renewAfterOldDecode = new CountDownLatch(1);
         BlockingDeserializer.entered = new CountDownLatch(1);
         BlockingDeserializer.release = new CountDownLatch(1);
 
         DeferXEventCodec codec = new DeferXEventCodec();
         String payloadA = codec.encode(new BlockedEvent("a"), null);
         String payloadB = codec.encode(new TestEvent("b"), null);
-        DataSource ds = newStubMySqlDataSource(List::of, () -> null, () -> true);
+        AtomicInteger claimSeq = new AtomicInteger();
+        AtomicReference<UUID> tokenA = new AtomicReference<>();
+        AtomicReference<UUID> tokenB = new AtomicReference<>();
+        List<UUID> renewTokensAfterBothEntered = new CopyOnWriteArrayList<>();
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> {
+                    int step = claimSeq.get();
+                    if (step == 0) {
+                        return List.of(taskId);
+                    }
+                    // 等旧领取卡在解码后再吐出同任务的新领取
+                    if (step == 1 && BlockingDeserializer.entered.getCount() == 0) {
+                        return List.of(taskId);
+                    }
+                    return List.of();
+                })
+                .onClaim((id, token, lease, max) -> {
+                    int seq = claimSeq.incrementAndGet();
+                    if (seq == 1) {
+                        tokenA.set(token);
+                        return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                                new ClaimedRow(id, token, "TEST_BLOCKED", payloadA, null, 1, 5), "TEST_BLOCKED");
+                    }
+                    if (seq == 2) {
+                        tokenB.set(token);
+                        return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                                new ClaimedRow(id, token, "TEST_UNIT", payloadB, null, 2, 5), "TEST_UNIT");
+                    }
+                    return FakeWorkerLeaseStore.refused(DbOperation.CLAIM, id, token, "TEST_UNIT", "done");
+                })
+                .onRenewLease((id, token, lease) -> {
+                    if (aListenerEntered.getCount() == 0 && bListenerEntered.getCount() == 0) {
+                        renewTokensAfterBothEntered.add(token);
+                        renewAfterOldDecode.countDown();
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.RENEW, id, token, Boolean.TRUE, "TEST_UNIT");
+                });
 
         HoldListener blockedListener = new HoldListener(aListenerEntered, hold);
         HoldListener fastListener = new HoldListener(bListenerEntered, hold);
@@ -1119,55 +1065,35 @@ class DeferXWorkerUnitTest {
                 HoldListener.class.getMethod("onTest", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
-        DeferXProperties props = newProperties(2, Duration.ofSeconds(1), Duration.ofSeconds(2));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXProperties props = newProperties(2, Duration.ofMillis(30), Duration.ofSeconds(2));
+        props.getExecution().setRenewInterval(Duration.ofMillis(35));
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
+        worker.start();
+        try {
+            assertThat(BlockingDeserializer.entered.await(3, TimeUnit.SECONDS))
+                    .as("旧领取必须停在解码")
+                    .isTrue();
+            assertThat(bListenerEntered.await(3, TimeUnit.SECONDS))
+                    .as("新领取必须完成解码并进入监听")
+                    .isTrue();
 
-        Class<?> claimedType = claimedTaskType();
-        Method executeClaimed = DeferXWorker.class.getDeclaredMethod("executeClaimed", claimedType);
-        executeClaimed.setAccessible(true);
-        Object claimedA = newClaimedTask(claimedType, taskId, tokenA, "TEST_BLOCKED", payloadA);
-        Object claimedB = newClaimedTask(claimedType, taskId, tokenB, "TEST_UNIT", payloadB);
-
-        Thread threadA = new Thread(() -> {
-            try {
-                executeClaimed.invoke(worker, claimedA);
-            } catch (Exception ex) {
-                throw new IllegalStateException(ex);
-            }
-        }, "w02-old-claim");
-        Thread threadB = new Thread(() -> {
-            try {
-                executeClaimed.invoke(worker, claimedB);
-            } catch (Exception ex) {
-                throw new IllegalStateException(ex);
-            }
-        }, "w02-new-claim");
-        threadA.setDaemon(true);
-        threadB.setDaemon(true);
-        threadA.start();
-
-        assertThat(BlockingDeserializer.entered.await(3, TimeUnit.SECONDS))
-                .as("旧领取必须停在解码")
-                .isTrue();
-        threadB.start();
-        assertThat(bListenerEntered.await(3, TimeUnit.SECONDS))
-                .as("新领取必须完成解码并进入监听")
-                .isTrue();
-        assertThat(inFlightClaimToken(worker, taskId))
-                .as("新领取登记后，续租表必须是新 token")
-                .isEqualTo(tokenB);
-
-        BlockingDeserializer.release.countDown();
-        assertThat(aListenerEntered.await(3, TimeUnit.SECONDS))
-                .as("旧领取解码结束后进入监听")
-                .isTrue();
-        assertThat(inFlightClaimToken(worker, taskId))
-                .as("旧领取迟到登记不得覆盖新领取的续租表项")
-                .isEqualTo(tokenB);
-
-        hold.countDown();
-        threadA.join(TimeUnit.SECONDS.toMillis(2));
-        threadB.join(TimeUnit.SECONDS.toMillis(2));
+            BlockingDeserializer.release.countDown();
+            assertThat(aListenerEntered.await(3, TimeUnit.SECONDS))
+                    .as("旧领取解码结束后进入监听")
+                    .isTrue();
+            assertThat(renewAfterOldDecode.await(3, TimeUnit.SECONDS))
+                    .as("两个领取均进入监听后应继续观测到新领取续租")
+                    .isTrue();
+            assertThat(renewTokensAfterBothEntered)
+                    .as("旧领取迟到解码不得覆盖新领取的在途续租表项，续租 token 必须始终是新 tokenB")
+                    .isNotEmpty()
+                    .containsOnly(tokenB.get())
+                    .doesNotContain(tokenA.get());
+        } finally {
+            BlockingDeserializer.release.countDown();
+            hold.countDown();
+            worker.stop();
+        }
     }
 
     @Test
@@ -1178,45 +1104,29 @@ class DeferXWorkerUnitTest {
         CountDownLatch holdListeners = new CountDownLatch(1);
         CountDownLatch aRenewBlocked = new CountDownLatch(1);
         CountDownLatch releaseALock = new CountDownLatch(1);
-        AtomicInteger bRenewLocks = new AtomicInteger();
+        AtomicInteger bRenewsWhileABlocked = new AtomicInteger();
         AtomicBoolean listed = new AtomicBoolean();
-        Map<UUID, StubTaskRow> rows = new ConcurrentHashMap<>();
         DeferXEventCodec codec = new DeferXEventCodec();
         String payload = codec.encode(new TestEvent("ok"), null);
-        rows.put(taskA, new StubTaskRow(taskA, "TEST_UNIT", payload, (short) 0,
-                PAST_LITERAL, 0, 5, null, FUTURE_LITERAL));
-        rows.put(taskB, new StubTaskRow(taskB, "TEST_UNIT", payload, (short) 0,
-                PAST_LITERAL, 0, 5, null, FUTURE_LITERAL));
 
-        DataSource ds = newPerConnectionStubDataSource(
-                () -> listed.compareAndSet(false, true) ? List.of(taskA, taskB) : List.of(),
-                (id) -> {
-                    StubTaskRow row = rows.get(id);
-                    if (row != null && row.status() == 1 && id.equals(taskA) && listenersEntered.getCount() == 0) {
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> listed.compareAndSet(false, true) ? List.of(taskA, taskB) : List.of())
+                .onClaim((id, token, lease, max) -> FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                        new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT"))
+                .onRenewLease((id, token, lease) -> {
+                    if (taskA.equals(id) && listenersEntered.getCount() == 0) {
                         aRenewBlocked.countDown();
-                        if (!releaseALock.await(5, TimeUnit.SECONDS)) {
-                            throw new SQLException("A 行锁闸门超时");
+                        try {
+                            releaseALock.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException ex) {
+                            Thread.currentThread().interrupt();
                         }
                     }
-                    if (row != null && row.status() == 1 && id.equals(taskB) && aRenewBlocked.getCount() == 0) {
-                        bRenewLocks.incrementAndGet();
+                    if (taskB.equals(id) && aRenewBlocked.getCount() == 0) {
+                        bRenewsWhileABlocked.incrementAndGet();
                     }
-                    return row;
-                },
-                (sql, id, claimToken) -> {
-                    if (sql.contains("ATTEMPTS") && id != null) {
-                        StubTaskRow prev = rows.get(id);
-                        if (prev != null) {
-                            // 保存 markClaimed 实际绑定的 claim_token，避免续租/回写误命中 token-mismatch
-                            rows.put(id, new StubTaskRow(prev.id(), prev.eventType(), prev.payload(), (short) 1,
-                                    prev.executeAt(), prev.attempts() + 1, prev.maxAttempts(),
-                                    claimToken, FUTURE_LITERAL));
-                        }
-                        return true;
-                    }
-                    return true;
-                }
-        );
+                    return FakeWorkerLeaseStore.committed(DbOperation.RENEW, id, token, Boolean.TRUE, "TEST_UNIT");
+                });
 
         HoldListener listener = new HoldListener(listenersEntered, holdListeners);
         DeferXEventRegistry registry = new DeferXEventRegistry();
@@ -1229,21 +1139,21 @@ class DeferXWorkerUnitTest {
         props.getWorker().setRecoveryInterval(Duration.ofHours(1));
         props.getExecution().setRenewInterval(Duration.ofMillis(40));
         props.getExecution().setLeaseDuration(Duration.ofSeconds(30));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
         worker.start();
         try {
             assertThat(listenersEntered.await(3, TimeUnit.SECONDS))
                     .as("两个任务都必须进入监听")
                     .isTrue();
             assertThat(aRenewBlocked.await(3, TimeUnit.SECONDS))
-                    .as("任务 A 的续租必须撞上被阻塞的行锁")
+                    .as("任务 A 的续租必须进入阻塞")
                     .isTrue();
             long deadline = System.nanoTime() + Duration.ofMillis(400).toNanos();
-            while (System.nanoTime() < deadline && bRenewLocks.get() < 1) {
+            while (System.nanoTime() < deadline && bRenewsWhileABlocked.get() < 1) {
                 new CountDownLatch(1).await(20, TimeUnit.MILLISECONDS);
             }
-            assertThat(bRenewLocks.get())
-                    .as("A 的续租阻塞不得阻止 B 取得续租行锁")
+            assertThat(bRenewsWhileABlocked.get())
+                    .as("A 的续租阻塞不得阻止 B 取得续租机会")
                     .isGreaterThanOrEqualTo(1);
         } finally {
             releaseALock.countDown();
@@ -1252,14 +1162,96 @@ class DeferXWorkerUnitTest {
         }
     }
 
+    /** 双向 cause 合法；首条任务必须完成回写并释放唯一执行槽，不能依赖过期恢复。 */
+    @Test
+    void shouldWriteRetryAndReleaseOnlySlotAfterCyclicCause() throws Exception {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        AtomicInteger scans = new AtomicInteger();
+        AtomicReference<UUID> firstToken = new AtomicReference<>();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch retryWritten = new CountDownLatch(1);
+        CountDownLatch next = new CountDownLatch(1);
+        DeferXEventCodec codec = new DeferXEventCodec();
+        CyclicFailureListener listener = new CyclicFailureListener(entered, next);
+
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
+                .onListDueIds(limit -> switch (scans.getAndIncrement()) {
+                    case 0 -> List.of(first);
+                    case 1 -> List.of(second);
+                    default -> List.of();
+                })
+                .onClaim((id, token, lease, max) -> {
+                    if (first.equals(id)) {
+                        firstToken.set(token);
+                    }
+                    String payload = codec.encode(new TestEvent(first.equals(id) ? "a" : "b"), null);
+                    return FakeWorkerLeaseStore.committed(DbOperation.CLAIM, id, token,
+                            new ClaimedRow(id, token, "TEST_UNIT", payload, null, 1, 5), "TEST_UNIT");
+                })
+                .onScheduleRetry((id, token, backoff, lastError) -> {
+                    if (first.equals(id)) {
+                        retryWritten.countDown();
+                    }
+                    return FakeWorkerLeaseStore.committed(DbOperation.COMPLETE_RETRY_PENDING, id, token,
+                            new RetryWrite(id, Instant.parse("2026-12-28T00:00:10Z")), "TEST_UNIT");
+                });
+
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, listener, "cyclicFailureListener",
+                CyclicFailureListener.class.getMethod("onTest", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
+        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
+        DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
+        worker.start();
+        try {
+            assertThat(entered.await(3, TimeUnit.SECONDS)).as("首条任务进入异常监听").isTrue();
+            assertThat(retryWritten.await(2, TimeUnit.SECONDS)).as("环形 cause 应按普通失败写回 PENDING").isTrue();
+            assertThat(next.await(2, TimeUnit.SECONDS)).as("单槽 Worker 应继续执行下一条任务").isTrue();
+        } finally {
+            worker.stop();
+        }
+        assertThat(store.retryCalls()).singleElement().satisfies(call -> {
+            assertThat(call.taskId()).isEqualTo(first);
+            assertThat(call.claimToken()).isEqualTo(firstToken.get());
+            assertThat(call.lastError()).startsWith("LISTENER:");
+        });
+    }
+
+    @Test
+    void shouldShuffleOnlyRemainingCandidatesDeterministicallyOnContention() {
+        List<UUID> original = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            original.add(new UUID(0L, i));
+        }
+        List<UUID> expectedTail = new ArrayList<>(original.subList(1, original.size()));
+        Collections.shuffle(expectedTail, new Random(42L));
+
+        List<UUID> actual = new ArrayList<>(original);
+        DeferXWorker.shuffleRemainingAfterIndex(actual, 0, new Random(42L));
+
+        assertThat(actual.get(0)).isEqualTo(original.get(0));
+        assertThat(actual.subList(1, actual.size())).containsExactlyElementsOf(expectedTail);
+        assertThat(actual.subList(1, actual.size()))
+                .as("固定种子下应真正打散剩余候选且不丢失或重复任何 ID")
+                .isNotEqualTo(original.subList(1, original.size()));
+
+        List<UUID> shortList = new ArrayList<>(List.of(original.get(0), original.get(1)));
+        DeferXWorker.shuffleRemainingAfterIndex(shortList, 0, new Random(42L));
+        assertThat(shortList).containsExactly(original.get(0), original.get(1));
+    }
+
     /**
      * 轮询直到领取循环线程栈停在 {@code awaitSignal}，锁住「新世代已满载等槽」再放行旧领取。
      */
     private static boolean awaitClaimLoopParkedOnSignal(Duration timeout) throws InterruptedException {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
-            for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
-                if (!"deferx-worker".equals(entry.getKey().getName())) {
+            for (var entry : Thread.getAllStackTraces().entrySet()) {
+                Thread thread = entry.getKey();
+                if (!"deferx-worker".equals(thread.getName()) || !thread.isAlive()) {
                     continue;
                 }
                 for (StackTraceElement frame : entry.getValue()) {
@@ -1269,54 +1261,28 @@ class DeferXWorkerUnitTest {
                     }
                 }
             }
-            TimeUnit.MILLISECONDS.sleep(10);
+            new CountDownLatch(1).await(10, TimeUnit.MILLISECONDS);
         }
         return false;
     }
 
     private static DeferXProperties newProperties(int concurrency, Duration scanInterval, Duration shutdownTimeout) {
         DeferXProperties props = new DeferXProperties();
-        props.getWorker().setEnabled(true);
         props.getWorker().setConcurrency(concurrency);
         props.getWorker().setScanInterval(scanInterval);
         props.getWorker().setShutdownTimeout(shutdownTimeout);
         return props;
     }
 
-    private static DeferXJdbcResources newResources(DataSource ds) {
-        return new DeferXJdbcResources(
-                "stubDs", ds, ds, "stubTm", new DataSourceTransactionManager(ds), DeferXDatabaseDialect.MYSQL);
-    }
-
-    @FunctionalInterface
-    interface SqlSupplier<T> {
-        T get() throws SQLException;
-    }
-
-    record StubTaskRow(
-            UUID id,
-            String eventType,
-            String payload,
-            short status,
-            String executeAt,
-            int attempts,
-            int maxAttempts,
-            UUID claimToken,
-            String leaseUntil,
-            String businessKey
-    ) {
-        StubTaskRow(
-                UUID id,
-                String eventType,
-                String payload,
-                short status,
-                String executeAt,
-                int attempts,
-                int maxAttempts,
-                UUID claimToken,
-                String leaseUntil) {
-            this(id, eventType, payload, status, executeAt, attempts, maxAttempts, claimToken, leaseUntil, null);
-        }
+    private static DeferXEventRegistry registryForTestEvent(java.util.function.Consumer<TestEvent> handler)
+            throws Exception {
+        TestEventListener bean = new TestEventListener(handler);
+        DeferXEventRegistry registry = new DeferXEventRegistry();
+        registry.register(new DeferXEventMetadata(
+                "TEST_UNIT", TestEvent.class, null, bean, "testEventListener",
+                TestEventListener.class.getMethod("onEvent", TestEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+        return registry;
     }
 
     @DeferXType("TEST_UNIT")
@@ -1324,28 +1290,43 @@ class DeferXWorkerUnitTest {
     }
 
     @DeferXType("C1_KEYED")
-    private record KeyedEvent(@DeferXKey long orderId) {
+    record KeyedEvent(@DeferXKey Long orderId) {
     }
 
-    private static final class KeyedListener {
+    public static class TestEventListener {
+        private final java.util.function.Consumer<TestEvent> handler;
+
+        TestEventListener(java.util.function.Consumer<TestEvent> handler) {
+            this.handler = handler;
+        }
+
+        @DeferXListener
+        public void onEvent(TestEvent event) {
+            handler.accept(event);
+        }
+    }
+
+    public static class KeyedListener {
         private final CountDownLatch entered;
 
-        private KeyedListener(CountDownLatch entered) {
+        KeyedListener(CountDownLatch entered) {
             this.entered = entered;
         }
 
+        @DeferXListener
         public void onEvent(KeyedEvent event) {
             entered.countDown();
         }
     }
 
-    private static final class KeylessListener {
+    public static class KeylessListener {
         private final CountDownLatch entered;
 
-        private KeylessListener(CountDownLatch entered) {
+        KeylessListener(CountDownLatch entered) {
             this.entered = entered;
         }
 
+        @DeferXListener
         public void onEvent(TestEvent event) {
             entered.countDown();
         }
@@ -1364,7 +1345,7 @@ class DeferXWorkerUnitTest {
         public void onEvent(TestEvent event) {
             entered.countDown();
             try {
-                new CountDownLatch(1).await(200, TimeUnit.MILLISECONDS);
+                new CountDownLatch(1).await(250, TimeUnit.MILLISECONDS);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
@@ -1372,68 +1353,9 @@ class DeferXWorkerUnitTest {
         }
     }
 
-    /** 双向 cause 合法；首条任务必须完成回写并释放唯一执行槽，不能依赖过期恢复。 */
-    @Test
-    void shouldWriteRetryAndReleaseOnlySlotAfterCyclicCause() throws Exception {
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        AtomicInteger scans = new AtomicInteger();
-        CountDownLatch entered = new CountDownLatch(1);
-        CountDownLatch retryWritten = new CountDownLatch(1);
-        CountDownLatch next = new CountDownLatch(1);
-        DeferXEventCodec codec = new DeferXEventCodec();
-        CyclicFailureListener listener = new CyclicFailureListener(entered, next);
-        DataSource ds = newPerConnectionStubDataSource(
-                () -> switch (scans.getAndIncrement()) {
-                    case 0 -> List.of(first);
-                    case 1 -> List.of(second);
-                    default -> List.of();
-                },
-                id -> {
-                    // 监听进入后，行锁读取必须返回本轮真实 token，否则会被租约栅栏拒绝。
-                    boolean processing = first.equals(id) && entered.getCount() == 0;
-                    UUID token = null;
-                    if (processing) {
-                        try {
-                            token = inFlightClaimToken(listener.worker, id);
-                        } catch (Exception ex) {
-                            throw new SQLException("读取测试领取标识失败", ex);
-                        }
-                    }
-                    String payload = codec.encode(new TestEvent(first.equals(id) ? "a" : "b"), null);
-                    return new StubTaskRow(id, "TEST_UNIT", payload, (short) (processing ? 1 : 0),
-                            PAST_LITERAL, processing ? 1 : 0, 5, token, FUTURE_LITERAL);
-                },
-                (sql, id) -> {
-                    if (first.equals(id) && sql.contains("LAST_ERROR = ?") && sql.contains("EXECUTE_AT = ?")
-                            && sql.contains("`STATUS` = 0")) {
-                        retryWritten.countDown();
-                    }
-                    return true;
-                });
-        DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "cyclicFailureListener",
-                CyclicFailureListener.class.getMethod("onTest", TestEvent.class), false,
-                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
-        DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
-        props.getWorker().setRecoveryInterval(Duration.ofHours(1));
-        DeferXWorker worker = new DeferXWorker(newResources(ds), registry, props, codec, null);
-        listener.worker = worker;
-        worker.start();
-        try {
-            assertThat(entered.await(3, TimeUnit.SECONDS)).as("首条任务进入异常监听").isTrue();
-            assertThat(retryWritten.await(2, TimeUnit.SECONDS)).as("环形 cause 应按普通失败写回 PENDING").isTrue();
-            assertThat(next.await(2, TimeUnit.SECONDS)).as("单槽 Worker 应继续执行下一条任务").isTrue();
-        } finally {
-            worker.stop();
-        }
-    }
-
     public static class CyclicFailureListener {
         private final CountDownLatch entered;
         private final CountDownLatch next;
-        private DeferXWorker worker;
 
         CyclicFailureListener(CountDownLatch entered, CountDownLatch next) {
             this.entered = entered;
@@ -1525,339 +1447,5 @@ class DeferXWorkerUnitTest {
             ctxt.readTree(p);
             return new BlockedEvent("ok");
         }
-    }
-
-    private static Class<?> claimedTaskType() {
-        for (Class<?> nested : DeferXWorker.class.getDeclaredClasses()) {
-            if ("ClaimedTask".equals(nested.getSimpleName())) {
-                return nested;
-            }
-        }
-        throw new IllegalStateException("找不到 ClaimedTask");
-    }
-
-    private static Object newClaimedTask(
-            Class<?> claimedType, UUID taskId, UUID token, String eventType, String payload) throws Exception {
-        Constructor<?> ctor = claimedType.getDeclaredConstructor(
-                UUID.class, UUID.class, String.class, String.class, String.class, int.class, int.class);
-        ctor.setAccessible(true);
-        return ctor.newInstance(taskId, token, eventType, payload, null, 1, 5);
-    }
-
-    private static UUID inFlightClaimToken(DeferXWorker worker, UUID taskId) throws Exception {
-        Field field = DeferXWorker.class.getDeclaredField("inFlight");
-        field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<UUID, Object> inFlight = (Map<UUID, Object>) field.get(worker);
-        Object claimed = inFlight.get(taskId);
-        assertThat(claimed).as("续租表必须已登记 taskId=%s", taskId).isNotNull();
-        Method token = claimed.getClass().getDeclaredMethod("claimToken");
-        token.setAccessible(true);
-        return (UUID) token.invoke(claimed);
-    }
-
-    @FunctionalInterface
-    interface LockById {
-        StubTaskRow lock(UUID id) throws SQLException, InterruptedException;
-    }
-
-    @FunctionalInterface
-    interface UpdateBySql {
-        boolean update(String sql, UUID id) throws SQLException;
-    }
-
-    @FunctionalInterface
-    interface UpdateBySqlWithClaimToken {
-        boolean update(String sql, UUID id, UUID claimToken) throws SQLException;
-    }
-
-    private static DataSource newPerConnectionStubDataSource(
-            SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySql updateBySql) {
-        return newPerConnectionStubDataSource(
-                listDueSupplier, lockById, (sql, id, claimToken) -> updateBySql.update(sql, id));
-    }
-
-    private static DataSource newPerConnectionStubDataSource(
-            SqlSupplier<List<UUID>> listDueSupplier,
-            LockById lockById,
-            UpdateBySqlWithClaimToken updateBySql) {
-        return (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "getConnection" -> newLockAwareConnection(listDueSupplier, lockById, updateBySql);
-                    case "toString" -> "UnitStubPerConnectionDataSource";
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "equals" -> p == a[0];
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static Connection newLockAwareConnection(
-            SqlSupplier<List<UUID>> listDueSupplier, LockById lockById, UpdateBySqlWithClaimToken updateBySql) {
-        return (Connection) Proxy.newProxyInstance(
-                Connection.class.getClassLoader(),
-                new Class<?>[]{Connection.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "createStatement" -> newStatementProxy();
-                    case "prepareStatement" -> newLockAwarePreparedStatement(
-                            String.valueOf(a[0]), listDueSupplier, lockById, updateBySql);
-                    case "getAutoCommit" -> true;
-                    case "isClosed" -> false;
-                    case "close", "commit", "rollback", "setAutoCommit" -> null;
-                    case "toString" -> "UnitStubLockAwareConnection";
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static PreparedStatement newLockAwarePreparedStatement(
-            String sql,
-            SqlSupplier<List<UUID>> listDueSupplier,
-            LockById lockById,
-            UpdateBySqlWithClaimToken updateBySql) {
-        String upper = sql.toUpperCase(Locale.ROOT);
-        // 只记录 WHERE id 与 SET claim_token 的参数，避免与 WHERE 中同为 16 字节的 claim_token 混淆。
-        int whereId = upper.indexOf("WHERE ID = ?");
-        int idIndex = whereId < 0 ? -1 : 1 + (int) upper.substring(0, whereId).chars().filter(c -> c == '?').count();
-        int setClaimToken = upper.indexOf("CLAIM_TOKEN = ?");
-        int claimTokenIndex = (setClaimToken < 0 || (whereId >= 0 && setClaimToken > whereId))
-                ? -1
-                : 1 + (int) upper.substring(0, setClaimToken).chars().filter(c -> c == '?').count();
-        byte[][] boundId = {null};
-        byte[][] boundClaimToken = {null};
-        return (PreparedStatement) Proxy.newProxyInstance(
-                PreparedStatement.class.getClassLoader(),
-                new Class<?>[]{PreparedStatement.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "setBytes" -> {
-                        if (a.length >= 2 && a[1] instanceof byte[] bytes && bytes.length == 16) {
-                            if (Integer.valueOf(idIndex).equals(a[0])) {
-                                boundId[0] = bytes;
-                            } else if (Integer.valueOf(claimTokenIndex).equals(a[0])) {
-                                boundClaimToken[0] = bytes;
-                            }
-                        }
-                        yield null;
-                    }
-                    case "executeQuery" -> {
-                        if (upper.contains("FOR UPDATE")) {
-                            StubTaskRow row = lockById.lock(boundId[0] == null ? null : bytesToUuid(boundId[0]));
-                            yield row == null ? emptyResultSet() : lockedRowResultSet(row);
-                        }
-                        if (upper.contains("LEASE_UNTIL") && upper.contains("STATUS")) {
-                            yield emptyResultSet();
-                        }
-                        yield dueIdsResultSet(listDueSupplier.get());
-                    }
-                    case "executeUpdate" -> updateBySql.update(
-                            upper,
-                            boundId[0] == null ? null : bytesToUuid(boundId[0]),
-                            boundClaimToken[0] == null ? null : bytesToUuid(boundClaimToken[0])) ? 1 : 0;
-                    case "close" -> null;
-                    case "isClosed" -> false;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static UUID bytesToUuid(byte[] bytes) {
-        ByteBuffer buf = ByteBuffer.wrap(bytes);
-        return new UUID(buf.getLong(), buf.getLong());
-    }
-
-    private static DataSource newStubMySqlDataSource(
-            SqlSupplier<List<UUID>> listDueSupplier,
-            SqlSupplier<StubTaskRow> lockSupplier,
-            SqlSupplier<Boolean> updateSuccessSupplier) {
-        Connection conn = (Connection) Proxy.newProxyInstance(
-                Connection.class.getClassLoader(),
-                new Class<?>[]{Connection.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "createStatement" -> newStatementProxy();
-                    case "prepareStatement" -> newPreparedStatementProxy(
-                            String.valueOf(a[0]), listDueSupplier, lockSupplier, updateSuccessSupplier);
-                    case "getAutoCommit" -> true;
-                    case "isClosed" -> false;
-                    case "close", "commit", "rollback", "setAutoCommit" -> null;
-                    case "toString" -> "UnitStubConnection";
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-        return (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "getConnection" -> conn;
-                    case "toString" -> "UnitStubDataSource";
-                    case "hashCode" -> System.identityHashCode(p);
-                    case "equals" -> p == a[0];
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static Statement newStatementProxy() {
-        return (Statement) Proxy.newProxyInstance(
-                Statement.class.getClassLoader(),
-                new Class<?>[]{Statement.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "executeQuery" -> {
-                        String sql = String.valueOf(a[0]).toUpperCase(Locale.ROOT);
-                        if (sql.contains("UTC_TIMESTAMP")) {
-                            yield singleNowResultSet();
-                        }
-                        yield emptyResultSet();
-                    }
-                    case "close" -> null;
-                    case "isClosed" -> false;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static PreparedStatement newPreparedStatementProxy(
-            String sql,
-            SqlSupplier<List<UUID>> listDueSupplier,
-            SqlSupplier<StubTaskRow> lockSupplier,
-            SqlSupplier<Boolean> updateSuccessSupplier) {
-        String upper = sql.toUpperCase(Locale.ROOT);
-        return (PreparedStatement) Proxy.newProxyInstance(
-                PreparedStatement.class.getClassLoader(),
-                new Class<?>[]{PreparedStatement.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "executeQuery" -> {
-                        if (upper.contains("FOR UPDATE")) {
-                            StubTaskRow row = lockSupplier.get();
-                            yield row == null ? emptyResultSet() : lockedRowResultSet(row);
-                        }
-                        yield dueIdsResultSet(listDueSupplier.get());
-                    }
-                    case "executeUpdate" -> updateSuccessSupplier.get() ? 1 : 0;
-                    case "close" -> null;
-                    case "isClosed" -> false;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static ResultSet singleNowResultSet() {
-        boolean[] moved = {false};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next" -> !moved[0] && (moved[0] = true);
-                    case "getString" -> NOW_LITERAL;
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static ResultSet dueIdsResultSet(List<UUID> ids) {
-        int[] index = {-1};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next" -> ++index[0] < ids.size();
-                    case "getBytes" -> uuidToBytes(ids.get(index[0]));
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static ResultSet lockedRowResultSet(StubTaskRow row) {
-        boolean[] moved = {false};
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next" -> !moved[0] && (moved[0] = true);
-                    case "getBytes" -> {
-                        String col = String.valueOf(a[0]);
-                        yield switch (col) {
-                            case "id" -> uuidToBytes(row.id());
-                            case "event_type" -> row.eventType().getBytes(StandardCharsets.UTF_8);
-                            case "claim_token" -> row.claimToken() == null ? null : uuidToBytes(row.claimToken());
-                            default -> null;
-                        };
-                    }
-                    case "getString" -> {
-                        String col = String.valueOf(a[0]);
-                        yield switch (col) {
-                            case "payload" -> row.payload();
-                            case "business_key" -> row.businessKey();
-                            case "scheduled_at", "execute_at" -> row.executeAt();
-                            case "lease_until" -> row.leaseUntil();
-                            default -> null;
-                        };
-                    }
-                    case "getShort" -> row.status();
-                    case "getInt" -> "attempts".equals(String.valueOf(a[0])) ? row.attempts() : row.maxAttempts();
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static ResultSet emptyResultSet() {
-        return (ResultSet) Proxy.newProxyInstance(
-                ResultSet.class.getClassLoader(),
-                new Class<?>[]{ResultSet.class},
-                (p, m, a) -> switch (m.getName()) {
-                    case "next", "isClosed" -> false;
-                    case "close" -> null;
-                    default -> defaultReturn(m.getReturnType());
-                }
-        );
-    }
-
-    private static byte[] uuidToBytes(UUID uuid) {
-        ByteBuffer buf = ByteBuffer.allocate(16);
-        buf.putLong(uuid.getMostSignificantBits());
-        buf.putLong(uuid.getLeastSignificantBits());
-        return buf.array();
-    }
-
-    @Test
-    void shouldShuffleOnlyRemainingCandidatesDeterministicallyOnContention() {
-        List<UUID> original = new java.util.ArrayList<>();
-        for (int i = 0; i < 8; i++) {
-            original.add(new UUID(0L, i));
-        }
-        List<UUID> expectedTail = new java.util.ArrayList<>(original.subList(1, original.size()));
-        java.util.Collections.shuffle(expectedTail, new java.util.Random(42L));
-
-        List<UUID> actual = new java.util.ArrayList<>(original);
-        DeferXWorker.shuffleRemainingAfterIndex(actual, 0, new java.util.Random(42L));
-
-        assertThat(actual.get(0)).isEqualTo(original.get(0));
-        assertThat(actual.subList(1, actual.size())).containsExactlyElementsOf(expectedTail);
-        assertThat(actual.subList(1, actual.size()))
-                .as("固定种子下应真正打散剩余候选且不丢失或重复任何 ID")
-                .isNotEqualTo(original.subList(1, original.size()));
-
-        List<UUID> shortList = new java.util.ArrayList<>(List.of(original.get(0), original.get(1)));
-        DeferXWorker.shuffleRemainingAfterIndex(shortList, 0, new java.util.Random(42L));
-        assertThat(shortList).containsExactly(original.get(0), original.get(1));
-    }
-
-    private static Object defaultReturn(Class<?> type) {
-        if (!type.isPrimitive()) {
-            return null;
-        }
-        if (type == boolean.class) return false;
-        if (type == int.class) return 0;
-        if (type == long.class) return 0L;
-        if (type == short.class) return (short) 0;
-        if (type == byte.class) return (byte) 0;
-        if (type == double.class) return 0.0d;
-        if (type == float.class) return 0.0f;
-        if (type == char.class) return '\0';
-        return null;
     }
 }
