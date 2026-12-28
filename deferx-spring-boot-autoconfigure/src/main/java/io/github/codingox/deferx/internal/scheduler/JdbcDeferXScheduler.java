@@ -9,7 +9,6 @@ import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
-import io.github.codingox.deferx.internal.event.DeferXKeyDescriptor;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
@@ -413,22 +412,12 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
         DeferXEventMetadata metadata = eventRegistry.requireByEventClass(event.getClass());
         String sanitizedRemark = DeferXTextRules.validateAndTruncateRemark(remark);
 
-        String businessKey = null;
-        byte[] activeKey = null;
-        DeferXKeyDescriptor keyDescriptor = metadata.keyDescriptor();
-        if (keyDescriptor != null) {
-            Object rawKey = keyDescriptor.extract(event);
-            if (rawKey == null) {
-                throw new IllegalArgumentException(
-                        "事件 [" + metadata.eventTypeName() + "] 声明了 @DeferXKey ["
-                                + keyDescriptor.jsonPropertyName() + "]，但值为 null"
-                );
-            }
-            businessKey = keyDescriptor.keyType().encode(rawKey);
-            activeKey = DeferXTextRules.validateBusinessKeyAndEncodeUtf8(businessKey);
-        }
+        String businessKey = metadata.extractBusinessKey(event);
+        byte[] activeKey = businessKey != null
+                ? DeferXTextRules.validateBusinessKeyAndEncodeUtf8(businessKey)
+                : null;
 
-        String payload = eventCodec.encode(event, keyDescriptor);
+        String payload = eventCodec.encode(event, metadata);
         return new PreparedSchedule(metadata, businessKey, activeKey, payload, sanitizedRemark);
     }
 
@@ -617,14 +606,7 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
             throw new IllegalArgumentException("业务标识 key 不能为空");
         }
         DeferXEventMetadata metadata = eventRegistry.requireByEventClass(eventType);
-        DeferXKeyDescriptor keyDescriptor = metadata.keyDescriptor();
-        if (keyDescriptor == null) {
-            throw new IllegalArgumentException(
-                    "事件 [" + metadata.eventTypeName() + "] 未声明 @DeferXKey，不能按业务标识操作"
-            );
-        }
-        keyDescriptor.keyType().verifyRuntimeValueType(key, metadata.eventTypeName());
-        String businessKey = keyDescriptor.keyType().encode(key);
+        String businessKey = metadata.encodeLookupKey(key);
         byte[] activeKey = DeferXTextRules.validateBusinessKeyAndEncodeUtf8(businessKey);
         return new PreparedKeyLookup(metadata.eventTypeName(), activeKey);
     }

@@ -392,10 +392,9 @@ class DeferXWorkerHardeningUnitTest {
         HardeningListener bean = new HardeningListener(handler);
         Method method = HardeningListener.class.getMethod("onEvent", HardeningEvent.class);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
+        registry.register(DeferXEventMetadata.bind(
                 "HARDENING_EVENT",
                 HardeningEvent.class,
-                null,
                 bean,
                 "hardeningListener",
                 method,

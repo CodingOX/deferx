@@ -37,8 +37,6 @@ import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -954,11 +952,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         try {
             Object event;
             try {
-                event = eventCodec.decode(
-                        claimed.payload(),
-                        metadata.eventClass(),
-                        metadata.keyDescriptor(),
-                        claimed.businessKey());
+                event = eventCodec.decode(claimed.payload(), metadata, claimed.businessKey());
             } catch (RuntimeException ex) {
                 FailureDecision decodeDecision = failurePolicy.decideDecodeFailure(
                         metadata, claimed.attempts(), claimed.maxAttempts(), ex);
@@ -1118,36 +1112,24 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     private Throwable invokeListener(
             DeferXEventMetadata metadata, Object event, ClaimedTask claimed, long listenerEnteredAtNanos) {
-        try {
-            Method method = metadata.invocableMethod();
-            if (metadata.acceptsContext()) {
-                method.invoke(
-                        metadata.listenerBean(),
-                        event,
-                        new WorkerDeferXContext(claimed.taskId(), claimed.attempts(), claimed.maxAttempts())
-                );
-            } else {
-                method.invoke(metadata.listenerBean(), event);
-            }
-            long durationNanos = Math.max(0L, System.nanoTime() - listenerEnteredAtNanos);
+        DeferXContext context = new WorkerDeferXContext(
+                claimed.taskId(), claimed.attempts(), claimed.maxAttempts());
+        Throwable cause = metadata.invokeListener(event, context);
+        long durationNanos = Math.max(0L, System.nanoTime() - listenerEnteredAtNanos);
+        if (cause == null) {
             observability.emitListener(new ListenerEvent(
                     claimed.taskId(), claimed.claimToken(), claimed.eventType(),
                     claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.SUCCESS, durationNanos));
             return null;
-        } catch (InvocationTargetException ex) {
-            long durationNanos = Math.max(0L, System.nanoTime() - listenerEnteredAtNanos);
-            observability.emitListener(new ListenerEvent(
-                    claimed.taskId(), claimed.claimToken(), claimed.eventType(),
-                    claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.EXCEPTION, durationNanos));
-            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-            // 原始异常只用于失败分类；消息、cause 和 suppressed 都可能含业务数据。
-            log.warn("DeferX 监听执行失败: taskId=" + claimed.taskId()
-                    + ", eventType=" + claimed.eventType()
-                    + ", errorType=" + cause.getClass().getName());
-            return cause;
-        } catch (IllegalAccessException ex) {
-            throw new IllegalStateException("无法调用 DeferX 监听方法: " + metadata.invocableMethod(), ex);
         }
+        observability.emitListener(new ListenerEvent(
+                claimed.taskId(), claimed.claimToken(), claimed.eventType(),
+                claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.EXCEPTION, durationNanos));
+        // 原始异常只用于失败分类；消息、cause 和 suppressed 都可能含业务数据。
+        log.warn("DeferX 监听执行失败: taskId=" + claimed.taskId()
+                + ", eventType=" + claimed.eventType()
+                + ", errorType=" + cause.getClass().getName());
+        return cause;
     }
 
     /**

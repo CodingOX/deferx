@@ -30,9 +30,16 @@ public final class DeferXEventCodec {
     }
 
     /**
-     * 编码事件对象为 JSON 文本；若声明了 {@code @DeferXKey}，额外校验持久化属性名存在且非 null。
+     * 按已注册事件元数据编码为 JSON 文本；若声明了 {@code @DeferXKey}，额外校验持久化属性名存在且非 null。
      */
-    public String encode(Object event, DeferXKeyDescriptor keyDescriptor) {
+    public String encode(Object event, DeferXEventMetadata metadata) {
+        return encode(event, metadata != null ? metadata.keyDescriptor() : null);
+    }
+
+    /**
+     * 包私有编码入口：供同包编解码测试直接按 {@link DeferXKeyDescriptor} 验证 C1 契约。
+     */
+    String encode(Object event, DeferXKeyDescriptor keyDescriptor) {
         try {
             String json = mapper.writeValueAsString(event);
             if (keyDescriptor != null) {
@@ -62,6 +69,13 @@ public final class DeferXEventCodec {
     }
 
     /**
+     * 按已注册事件元数据执行消费端解码与 C1 业务标识一致性复核。
+     */
+    public Object decode(String payload, DeferXEventMetadata metadata, String persistedBusinessKey) {
+        return decode(payload, metadata.eventClass(), metadata.keyDescriptor(), persistedBusinessKey);
+    }
+
+    /**
      * 消费端解码：
      * <ul>
      *   <li>未声明 {@code @DeferXKey} 时仅允许任务行 {@code business_key} 为 {@code null}，防止删键版本静默消费存量有键任务；</li>
@@ -70,7 +84,7 @@ public final class DeferXEventCodec {
      *
      * <p>合法的整数 {@code 0} 与空串仍有效；报错信息严格脱敏，不输出原始键值或载荷。</p>
      */
-    public Object decode(
+    Object decode(
             String payload,
             Class<?> eventClass,
             DeferXKeyDescriptor keyDescriptor,

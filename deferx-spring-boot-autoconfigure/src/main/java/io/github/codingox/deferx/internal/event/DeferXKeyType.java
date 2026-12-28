@@ -8,13 +8,13 @@ import java.util.UUID;
  * @author CodingOX
  * @since 2026-12-23
  */
-public enum DeferXKeyType {
+enum DeferXKeyType {
     STRING,
     INT,
     LONG,
     UUID;
 
-    public static DeferXKeyType resolveSupported(Class<?> rawType) {
+    static DeferXKeyType resolveSupported(Class<?> rawType) {
         if (rawType == String.class) {
             return STRING;
         }
@@ -36,14 +36,14 @@ public enum DeferXKeyType {
     /**
      * 按声明类型严格校验运行时 key 对象类型（禁止 Integer/String 混用代替 Long 等隐式转换）。
      */
-    public void verifyRuntimeValueType(Object value) {
+    void verifyRuntimeValueType(Object value) {
         verifyRuntimeValueType(value, null);
     }
 
     /**
      * 带事件类型名称的运行时校验，失败消息必须含 eventType、expected、actual。
      */
-    public void verifyRuntimeValueType(Object value, String eventType) {
+    void verifyRuntimeValueType(Object value, String eventType) {
         boolean match = switch (this) {
             case STRING -> value instanceof String;
             case INT -> value instanceof Integer;
@@ -63,7 +63,7 @@ public enum DeferXKeyType {
     /**
      * 按契约编码业务标识：String 保留原 Unicode 序列，整数用十进制，UUID 用小写标准文本。
      */
-    public String encode(Object value) {
+    String encode(Object value) {
         verifyRuntimeValueType(value);
         return switch (this) {
             case STRING -> (String) value;

@@ -568,10 +568,9 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
 
     private static DeferXEventRegistry simpleEventRegistry() {
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
+        registry.register(DeferXEventMetadata.bind(
                 "SIMPLE_SYNC_EVENT",
                 SimpleSyncEvent.class,
-                null,
                 null,
                 "simpleSyncListener",
                 null,

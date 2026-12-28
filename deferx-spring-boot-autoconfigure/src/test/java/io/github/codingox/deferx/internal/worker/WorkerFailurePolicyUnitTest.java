@@ -216,10 +216,9 @@ class WorkerFailurePolicyUnitTest {
     }
 
     private static DeferXEventMetadata metadata(String eventType, Duration initial, Duration max) throws Exception {
-        return new DeferXEventMetadata(
+        return DeferXEventMetadata.bind(
                 eventType,
                 DummyEvent.class,
-                null,
                 new DummyListener(),
                 "dummyListener",
                 DummyListener.class.getMethod("onEvent", DummyEvent.class),

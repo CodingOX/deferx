@@ -1,7 +1,6 @@
 package io.github.codingox.deferx.internal.event;
 
 import io.github.codingox.deferx.DeferXContext;
-import io.github.codingox.deferx.DeferXKey;
 import io.github.codingox.deferx.DeferXListener;
 import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
@@ -15,13 +14,10 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.StringUtils;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.RecordComponent;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
@@ -196,7 +192,7 @@ public final class DeferXListenerRegistrar implements SmartInitializingSingleton
         String eventTypeName = resolveEventTypeName(eventClass);
 
         // 6. 校验 @DeferXKey（record 组件与同名字段合并去重，最多一个）
-        DeferXKeyDescriptor keyDescriptor = resolveKeyDescriptor(eventClass);
+        DeferXKeyDescriptor keyDescriptor = DeferXKeyDescriptor.resolve(eventClass);
 
         // 7. 校验并合并监听级重试配置
         RetrySettings retry = resolveRetrySettings(beanName, declaredMethod.getName(), annotation);
@@ -241,51 +237,6 @@ public final class DeferXListenerRegistrar implements SmartInitializingSingleton
             ));
         }
         return name;
-    }
-
-    private DeferXKeyDescriptor resolveKeyDescriptor(Class<?> eventClass) {
-        Map<String, DeferXKeyDescriptor> keysByDeclaringKey = new LinkedHashMap<>();
-        java.util.Set<String> recordComponentKeyNames = new java.util.HashSet<>();
-
-        if (eventClass.isRecord()) {
-            for (RecordComponent component : eventClass.getRecordComponents()) {
-                if (component.isAnnotationPresent(DeferXKey.class)) {
-                    DeferXKeyType keyType = DeferXKeyType.resolveSupported(component.getType());
-                    keysByDeclaringKey.put("record:" + component.getName(),
-                            DeferXKeyDescriptor.forRecordComponent(component, keyType));
-                    recordComponentKeyNames.add(component.getName());
-                }
-            }
-        }
-
-        // 仅对当前 record 自身与组件同名的编译生成字段去重；普通继承链子类遮蔽父类仍计为多个 @DeferXKey 并报错
-        for (Class<?> cur = eventClass; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
-            for (Field field : cur.getDeclaredFields()) {
-                if (!field.isAnnotationPresent(DeferXKey.class)) {
-                    continue;
-                }
-                if (Modifier.isStatic(field.getModifiers())) {
-                    throw new IllegalStateException(String.format(
-                            "DeferX 事件类 [%s] 的 @DeferXKey 不能声明在 static 字段 [%s] 上",
-                            eventClass.getName(), field.getName()
-                    ));
-                }
-                if (eventClass.isRecord() && cur == eventClass && recordComponentKeyNames.contains(field.getName())) {
-                    continue;
-                }
-                DeferXKeyType keyType = DeferXKeyType.resolveSupported(field.getType());
-                keysByDeclaringKey.put(cur.getName() + "#" + field.getName(),
-                        DeferXKeyDescriptor.forField(field, keyType));
-            }
-        }
-
-        if (keysByDeclaringKey.size() > 1) {
-            throw new IllegalStateException(String.format(
-                    "DeferX 事件类 [%s] 最多只能声明一个 @DeferXKey，实际发现: %s",
-                    eventClass.getName(), keysByDeclaringKey.keySet()
-            ));
-        }
-        return keysByDeclaringKey.isEmpty() ? null : keysByDeclaringKey.values().iterator().next();
     }
 
     private RetrySettings resolveRetrySettings(

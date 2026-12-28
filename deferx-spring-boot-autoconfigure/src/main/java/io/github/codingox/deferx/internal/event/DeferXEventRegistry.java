@@ -18,19 +18,19 @@ public final class DeferXEventRegistry {
         DeferXEventMetadata existingByName = byTypeName.get(metadata.eventTypeName());
         if (existingByName != null) {
             throw new IllegalStateException(String.format(
-                    "DeferX 事件类型 [%s] 重复注册监听（已有: %s.%s，新发现: %s.%s）",
+                    "DeferX 事件类型 [%s] 重复注册监听（已有: %s，新发现: %s）",
                     metadata.eventTypeName(),
-                    existingByName.listenerBeanName(), existingByName.invocableMethod().getName(),
-                    metadata.listenerBeanName(), metadata.invocableMethod().getName()
+                    existingByName.listenerDescription(),
+                    metadata.listenerDescription()
             ));
         }
         DeferXEventMetadata existingByClass = byEventClass.get(metadata.eventClass());
         if (existingByClass != null) {
             throw new IllegalStateException(String.format(
-                    "DeferX 事件类 [%s] 重复注册监听（已有: %s.%s，新发现: %s.%s）",
+                    "DeferX 事件类 [%s] 重复注册监听（已有: %s，新发现: %s）",
                     metadata.eventClass().getName(),
-                    existingByClass.listenerBeanName(), existingByClass.invocableMethod().getName(),
-                    metadata.listenerBeanName(), metadata.invocableMethod().getName()
+                    existingByClass.listenerDescription(),
+                    metadata.listenerDescription()
             ));
         }
         byTypeName.put(metadata.eventTypeName(), metadata);

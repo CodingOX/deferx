@@ -103,10 +103,9 @@ class DeferXWorkerTerminalFailureDiagnosticsUnitTest {
         CountDownLatch decodeTerminalEmitted = new CountDownLatch(1);
         DeferXEventRegistry registry = new DeferXEventRegistry();
         Method handler = SampleListener.class.getDeclaredMethod("onEvent", SampleEvent.class);
-        registry.register(new DeferXEventMetadata(
+        registry.register(DeferXEventMetadata.bind(
                 "SAMPLE_DECODE_FAIL",
                 SampleEvent.class,
-                null,
                 new SampleListener(),
                 "sampleListener",
                 handler,

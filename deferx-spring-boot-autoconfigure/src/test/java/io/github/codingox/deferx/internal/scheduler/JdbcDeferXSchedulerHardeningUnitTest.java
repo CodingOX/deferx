@@ -381,10 +381,9 @@ class JdbcDeferXSchedulerHardeningUnitTest {
 
     private static DeferXEventRegistry simpleRegistry() {
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
+        registry.register(DeferXEventMetadata.bind(
                 "BUDGET_EVENT",
                 BudgetEvent.class,
-                null,
                 null,
                 "budgetListener",
                 null,

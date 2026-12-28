@@ -16,8 +16,6 @@ import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
-import io.github.codingox.deferx.internal.event.DeferXKeyDescriptor;
-import io.github.codingox.deferx.internal.event.DeferXKeyType;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbCallEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
@@ -760,8 +758,8 @@ class DeferXWorkerUnitTest {
         SlowListener listener = new SlowListener(listenerEntered, listenerCompleted);
         Method method = SlowListener.class.getMethod("onEvent", TestEvent.class);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "slowListener", method, false,
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, listener, "slowListener", method, false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
         DeferXProperties props = newProperties(1, Duration.ofSeconds(1), Duration.ofSeconds(2));
@@ -785,9 +783,12 @@ class DeferXWorkerUnitTest {
         CountDownLatch claimed = new CountDownLatch(1);
         CountDownLatch listenerEntered = new CountDownLatch(1);
         DeferXEventCodec codec = new DeferXEventCodec();
-        DeferXKeyDescriptor key = DeferXKeyDescriptor.forRecordComponent(
-                KeyedEvent.class.getRecordComponents()[0], DeferXKeyType.LONG);
-        String payload = codec.encode(new KeyedEvent(10001L), key);
+        KeyedListener listener = new KeyedListener(listenerEntered);
+        DeferXEventMetadata keyedMetadata = DeferXEventMetadata.bind(
+                "C1_KEYED", KeyedEvent.class, listener, "keyedListener",
+                KeyedListener.class.getMethod("onEvent", KeyedEvent.class), false,
+                5, Duration.ofSeconds(10), Duration.ofMinutes(1));
+        String payload = codec.encode(new KeyedEvent(10001L), keyedMetadata);
 
         FakeWorkerLeaseStore store = new FakeWorkerLeaseStore()
                 .onListDueIds(limit -> claimedOnce.get() ? List.of() : List.of(taskId))
@@ -800,12 +801,8 @@ class DeferXWorkerUnitTest {
                             new ClaimedRow(id, token, "C1_KEYED", payload, "10002", 1, 5), "C1_KEYED");
                 });
 
-        KeyedListener listener = new KeyedListener(listenerEntered);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "C1_KEYED", KeyedEvent.class, key, listener, "keyedListener",
-                KeyedListener.class.getMethod("onEvent", KeyedEvent.class), false,
-                5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
+        registry.register(keyedMetadata);
 
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ofSeconds(1));
         DeferXWorker worker = new DeferXWorker(store, registry, props, codec, null);
@@ -845,8 +842,8 @@ class DeferXWorkerUnitTest {
 
         KeylessListener listener = new KeylessListener(listenerEntered);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "keylessListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, listener, "keylessListener",
                 KeylessListener.class.getMethod("onEvent", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
@@ -893,8 +890,8 @@ class DeferXWorkerUnitTest {
 
         HoldListener listener = new HoldListener(listenerEntered, new CountDownLatch(0));
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "holdListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, listener, "holdListener",
                 HoldListener.class.getMethod("onTest", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
@@ -963,8 +960,8 @@ class DeferXWorkerUnitTest {
 
         ValueListener listener = new ValueListener(listenerA, listenerB);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "valueListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, listener, "valueListener",
                 ValueListener.class.getMethod("onTest", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
@@ -1049,12 +1046,12 @@ class DeferXWorkerUnitTest {
         HoldListener blockedListener = new HoldListener(aListenerEntered, hold);
         HoldListener fastListener = new HoldListener(bListenerEntered, hold);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_BLOCKED", BlockedEvent.class, null, blockedListener, "blockedListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_BLOCKED", BlockedEvent.class, blockedListener, "blockedListener",
                 HoldListener.class.getMethod("onBlocked", BlockedEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, fastListener, "fastListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, fastListener, "fastListener",
                 HoldListener.class.getMethod("onTest", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
@@ -1123,8 +1120,8 @@ class DeferXWorkerUnitTest {
 
         HoldListener listener = new HoldListener(listenersEntered, holdListeners);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "holdListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, listener, "holdListener",
                 HoldListener.class.getMethod("onTest", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
 
@@ -1191,8 +1188,8 @@ class DeferXWorkerUnitTest {
                 });
 
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, listener, "cyclicFailureListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, listener, "cyclicFailureListener",
                 CyclicFailureListener.class.getMethod("onTest", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
         DeferXProperties props = newProperties(1, Duration.ofMillis(50), Duration.ZERO);
@@ -1271,8 +1268,8 @@ class DeferXWorkerUnitTest {
             throws Exception {
         TestEventListener bean = new TestEventListener(handler);
         DeferXEventRegistry registry = new DeferXEventRegistry();
-        registry.register(new DeferXEventMetadata(
-                "TEST_UNIT", TestEvent.class, null, bean, "testEventListener",
+        registry.register(DeferXEventMetadata.bind(
+                "TEST_UNIT", TestEvent.class, bean, "testEventListener",
                 TestEventListener.class.getMethod("onEvent", TestEvent.class), false,
                 5, Duration.ofSeconds(10), Duration.ofMinutes(1)));
         return registry;
