@@ -150,11 +150,12 @@ public class DeferXNotifierConfig {
 
 完整可运行的示范工程见 [examples/order-timeout-demo/](examples/order-timeout-demo/)。
 
-## Agent Skill：生成接入脚手架与审查改动
+## Agent Skill：接入、排障与审查
 
-入口：[DeferX Integration Skill](skills/deferx-integration/SKILL.md)。在支持 Agent Skills 的工具中按宿主约定引入 `skills/deferx-integration/`，或在对话中直接引用入口文件。让 Agent 同时访问待接入工程及对应版本的 DeferX 仓库（包括 `docs/` 和 `examples/`），仅复制入口文件会丢失参考资料。不要把连接串、凭据或真实业务载荷传入对话。
+入口：[DeferX Integration Skill](skills/deferx-integration/SKILL.md)。把**整个** `skills/deferx-integration/` 目录复制到目标工程的 Agent Skills 路径（或按宿主约定引入），不要只拷 `SKILL.md`。该目录自包含接入步骤、注意点、排障手册、19 项配置、公开 API 与双库权威 DDL，业务仓不需要再挂本仓库的 `docs/`。不要把连接串、凭据或真实业务载荷传入对话。
 
-- **生成**：「用 `deferx-integration` 为 Kotlin / PostgreSQL 生成纯 DB 的接入脚手架，业务写入与任务创建共用事务。」也可指定 Java 或 MySQL。
+- **接入**：「用 `deferx-integration` 为 Kotlin / PostgreSQL 生成纯 DB 的接入脚手架，业务写入与任务创建共用事务。」也可指定 Java 或 MySQL。
+- **排障**：「用 `deferx-integration` 排查启动失败 / 到期不执行 / AlreadyExists / 重复投递。」
 - **审查**：「用 `deferx-integration` 只读审查这次 DeferX 接入改动，逐项给出七条护栏的结论、证据和上线阻断项。」
 
 可运行的双语参考：[Java 订单超时示范](examples/order-timeout-demo/README.md) · [Kotlin 双库兼容示范](examples/kotlin-demo/README.md)。
