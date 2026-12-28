@@ -1234,7 +1234,7 @@ class DeferXWorkerUnitTest {
     }
 
     /**
-     * 轮询直到领取循环线程栈停在 {@code awaitSignal}，锁住「新世代已满载等槽」再放行旧领取。
+     * 轮询直到领取循环线程栈停在 {@link WorkerDiscoveryPacer#awaitFullLoadSlot}，锁住「新世代已满载等槽」再放行旧领取。
      */
     private static boolean awaitClaimLoopParkedOnSignal(Duration timeout) throws InterruptedException {
         long deadline = System.nanoTime() + timeout.toNanos();
@@ -1245,8 +1245,8 @@ class DeferXWorkerUnitTest {
                     continue;
                 }
                 for (StackTraceElement frame : entry.getValue()) {
-                    if (DeferXWorker.class.getName().equals(frame.getClassName())
-                            && "awaitSignal".equals(frame.getMethodName())) {
+                    if (WorkerDiscoveryPacer.class.getName().equals(frame.getClassName())
+                            && "awaitFullLoadSlot".equals(frame.getMethodName())) {
                         return true;
                     }
                 }

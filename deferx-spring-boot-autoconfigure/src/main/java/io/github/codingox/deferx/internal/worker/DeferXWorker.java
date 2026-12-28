@@ -14,7 +14,6 @@ import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoveryEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcome;
@@ -24,6 +23,8 @@ import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEv
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WorkerDiagnosticObserver;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
+import io.github.codingox.deferx.internal.worker.WorkerDiscoveryPacer.DiscoveryBatch;
+import io.github.codingox.deferx.internal.worker.WorkerDiscoveryPacer.RoundObservation;
 import io.github.codingox.deferx.internal.worker.WorkerFailurePolicy.FailureDecision;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ReadIdsResult;
@@ -86,12 +87,7 @@ import java.util.function.Supplier;
 public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     private static final Log log = LogFactory.getLog(DeferXWorker.class);
-    private static final int INTERNAL_CANDIDATE_LIMIT = 32;
-    private static final long MAX_EMPTY_CLAIM_BACKOFF_MS = 200L;
-    private static final long MIN_REDIS_DISCOVERY_RETRY_MS = 1000L;
-    private static final int MAX_LOCK_BACKOFF_ENTRIES = 64;
-    private static final long MIN_LOCK_BACKOFF_MS = 50L;
-    private static final long MAX_LOCK_BACKOFF_MS = 10_000L;
+    private static final int INTERNAL_CANDIDATE_LIMIT = WorkerDiscoveryPacer.INTERNAL_CANDIDATE_LIMIT;
     private static final int MAX_WRITEBACK_ATTEMPTS = 3;
     private static final long[] WRITEBACK_RETRY_BACKOFF_MS = {150L, 300L};
     private static final long MIN_WRITEBACK_RETRY_WINDOW_MS = 1_000L;
@@ -99,8 +95,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     private final boolean enabled;
     private final int concurrency;
-    private final Duration scanInterval;
-    private final Duration offlineScanInterval;
     private final Duration recoveryInterval;
     private final Duration leaseDuration;
     private final Duration renewInterval;
@@ -109,35 +103,18 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final WorkerFailurePolicy failurePolicy;
     private final Semaphore slots;
     private final ConcurrentMap<UUID, RenewLeaseHandle> inFlight = new ConcurrentHashMap<>();
-    /** 纯 DB 候选因锁等待/SQL 异常领取失败后的有界短期避让表（taskId -> 避让截止单调时钟纳秒），防止队头锁死饿死后续任务。 */
-    private final ConcurrentMap<UUID, Long> claimLockCooldowns = new ConcurrentHashMap<>();
     private final WorkerLeaseStore leaseStore;
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
     private final DeferXRedisIndex redisIndex;
     private final WorkerObservability observability = new WorkerObservability();
-    private final Object monitor = new Object();
-    private long redisWakeVersion;
-    private long wakeSequence;
-    // 在 monitor 锁保护下记录下一次 Redis 弹出的精确唤醒来源
-    private DiscoverySource pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
+    private final WorkerDiscoveryPacer discoveryPacer;
     private final Object lifecycleLock = new Object();
     /** 仅保护关停闸门与执行池世代读写，绝不在其内部阻塞等待线程或 IO，避免与 stop() 互锁。 */
     private final Object handoffGateLock = new Object();
-    private final AtomicInteger fullLoadSkips = new AtomicInteger();
-    private final AtomicInteger redisPops = new AtomicInteger();
-    private final AtomicInteger dbFallbackScans = new AtomicInteger();
-    private volatile RedisHeadWait lastRedisHeadWait;
-    private volatile int redisPopsAtLastIdle;
-    private final AtomicInteger redisWakeSignals = new AtomicInteger();
-    private final AtomicInteger redisSubscriptionAcks = new AtomicInteger();
-    private int lastDiscoveryAck;
     private final AtomicInteger execThreadSeq = new AtomicInteger();
 
     private volatile boolean running;
-    private boolean redisDiscoveryAvailable = true;
-    private long redisDiscoveryRetryAtNanos;
-    private volatile long nextDbFallbackNanos;
     private Thread loopThread;
     private volatile ThreadPoolExecutor execPool;
     private volatile ScheduledThreadPoolExecutor renewScheduler;
@@ -212,8 +189,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         validateProperties(properties);
         this.enabled = properties.getWorker().isEnabled();
         this.concurrency = properties.getWorker().getConcurrency();
-        this.scanInterval = resolveScanInterval(properties, redisIndex);
-        this.offlineScanInterval = resolveScanInterval(properties, null);
+        Duration scanInterval = resolveScanInterval(properties, redisIndex);
+        Duration offlineScanInterval = resolveScanInterval(properties, null);
         this.recoveryInterval = properties.getWorker().getRecoveryInterval();
         this.leaseDuration = properties.getExecution().getLeaseDuration();
         this.renewInterval = properties.getExecution().getRenewInterval();
@@ -230,6 +207,8 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         this.redisIndex = redisIndex;
         this.observability.setTerminalFailureNotifiers(terminalFailureNotifiers);
         this.observability.setMetricsSink(metricsSink);
+        this.discoveryPacer = new WorkerDiscoveryPacer(
+                this.leaseStore, this.redisIndex, this.observability, scanInterval, offlineScanInterval);
     }
 
     /**
@@ -326,13 +305,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             if (running) {
                 return;
             }
-            claimLockCooldowns.clear();
-            synchronized (monitor) {
-                pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-            }
-            nextDbFallbackNanos = System.nanoTime() + scanInterval.toNanos();
-            redisDiscoveryAvailable = true;
-            redisDiscoveryRetryAtNanos = 0L;
+            discoveryPacer.resetOnStart();
             ThreadPoolExecutor generation = newExecPool();
             synchronized (handoffGateLock) {
                 running = true;
@@ -402,7 +375,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 pool = execPool;
                 execPool = null;
             }
-            wake();
+            discoveryPacer.wake();
             Thread thread = loopThread;
             loopThread = null;
             if (thread != null) {
@@ -475,42 +448,42 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
      * 测试可见接缝：本实例因本地满载（reserved==0）而未发起候选拉取的扫描次数。
      */
     public int fullLoadSkipCount() {
-        return fullLoadSkips.get();
+        return discoveryPacer.fullLoadSkipCount();
     }
 
     /**
      * 测试可见接缝：Lua 实际弹出并从 ZSET 移除的成员累计数。未接 Redis 或未真正弹出时恒为 0。
      */
     public int redisPopCount() {
-        return redisPops.get();
+        return discoveryPacer.redisPopCount();
     }
 
     /**
      * 测试可见接缝：Redis 模式下触发独立 DB 兜底扫描的次数（含按 scanInterval 周期兜底与 Redis 空/异常回退）。
      */
     public int dbFallbackScanCount() {
-        return dbFallbackScans.get();
+        return discoveryPacer.dbFallbackScanCount();
     }
 
     /** 测试可见接缝：实际按 Redis 非空队头进入等待时的分值和扫描前的订阅确认数。 */
     public RedisHeadWait lastRedisHeadWait() {
-        return lastRedisHeadWait;
+        return discoveryPacer.lastRedisHeadWait();
     }
 
     public record RedisHeadWait(long score, int subscriptionAcks) {}
 
     /** 测试可见接缝：最近进入空扫描等待时，该循环已处理完的 Redis 弹出成员数。 */
     public int redisPopsAtLastIdle() {
-        return redisPopsAtLastIdle;
+        return discoveryPacer.redisPopsAtLastIdle();
     }
 
     /** 测试可见接缝：收到频道消息后发出的信号数（不含订阅 ACK）。 */
     public int redisWakeSignalCount() {
-        return redisWakeSignals.get();
+        return discoveryPacer.redisWakeSignalCount();
     }
 
     public int redisSubscriptionAckCount() {
-        return redisSubscriptionAcks.get();
+        return discoveryPacer.redisSubscriptionAckCount();
     }
 
     private void runLoop(ThreadPoolExecutor generation) {
@@ -523,18 +496,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     return;
                 }
                 log.warn("DeferX Worker 扫描循环异常，将等待下次扫描", ex);
-                awaitIdle(scanInterval);
+                discoveryPacer.awaitScanExceptionBackoff(() -> running);
             }
         }
     }
 
     private void scanOnce(ThreadPoolExecutor generation) {
-        long observedWake;
-        int observedAck;
-        synchronized (monitor) {
-            observedWake = redisWakeVersion;
-            observedAck = redisSubscriptionAcks.get();
-        }
+        RoundObservation observation = discoveryPacer.observeBeforeRound();
         int availableBeforeReserve = slots.availablePermits();
         int want = Math.min(availableBeforeReserve, INTERNAL_CANDIDATE_LIMIT);
         int reserved = 0;
@@ -546,15 +514,14 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         if (reserved == 0) {
             // 满载只等还槽，不预领、不拉取候选
-            fullLoadSkips.incrementAndGet();
-            awaitSignal();
+            discoveryPacer.awaitFullLoadSlot(() -> running, slots::availablePermits);
             return;
         }
 
         int remaining = reserved;
         DiscoveryBatch discovered;
         try {
-            discovered = discoverDue(availableBeforeReserve, reserved);
+            discovered = discoveryPacer.discoverDue(availableBeforeReserve, reserved);
         } catch (Throwable ex) {
             releaseUnusedSlots(remaining);
             throw ex;
@@ -571,8 +538,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         if (due.isEmpty()) {
             // 空查归还未用槽后进入扫描等待，不能因此自唤醒空转；若存在避让中的队头，则在避让到期时及时回探
-            IdlePlan idlePlan = capIdlePlanByLockCooldown(waitForNextHead(observedAck));
-            awaitIdle(idlePlan, observedWake);
+            discoveryPacer.awaitEmptyDiscovery(observation, () -> running, slots::availablePermits);
             return;
         }
 
@@ -592,7 +558,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 StoreTxResult<ClaimedTask> claimResult = claim(
                         taskId, discovered.source(), discovered.discoveredAtNanos());
                 if (claimResult.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL) {
-                    claimLockCooldowns.remove(taskId);
+                    discoveryPacer.clearClaimLockCooldown(taskId);
                     // 纯 DB 多副本头部撞锁时，仅对尚未尝试的剩余候选一次性打散以降低连续冲突率；
                     // 无冲突场景与单副本严格保持原 FIFO 顺序。
                     if (canShuffleOnContention && !shuffledOnContention) {
@@ -607,7 +573,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     // 连接获取失败、锁超时/SQL 异常或提交未知都不是“明确失权”；
                     // 归还本地槽位且绝不启动监听或回退尝试计数
                     if (claimResult.outcome() == DbOutcomeKind.DB_LOCK_OR_SQL_FAILED) {
-                        recordClaimLockCooldown(taskId);
+                        discoveryPacer.recordClaimLockCooldown(taskId);
                     }
                     hadClaimError = true;
                     releaseUnusedSlots(1);
@@ -616,7 +582,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                             + ", outcome=" + claimResult.outcome(), claimResult.error());
                     continue;
                 }
-                claimLockCooldowns.remove(taskId);
+                discoveryPacer.clearClaimLockCooldown(taskId);
                 ClaimedTask claimed = claimResult.value();
                 if (isGenerationClosed(generation)) {
                     // 本轮闸门已关或 Worker 已进入新世代：不向新池交接，任务交由 DB 租约恢复
@@ -651,10 +617,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         // 候选非空但本轮零领取时必须短暂退避/等待，杜绝 0ms 热空转打满 CPU 与连接池；
         // 若刚把锁超时的队头记入避让表，下一轮可跳过队头继续消费后续任务，因此无需整段等待 scanInterval。
         if (running && claimedCount == 0) {
-            Duration backoff = hadClaimError && claimLockCooldowns.isEmpty()
-                    ? scanInterval
-                    : Duration.ofMillis(Math.min(Math.max(1L, scanInterval.toMillis()), MAX_EMPTY_CLAIM_BACKOFF_MS));
-            awaitIdle(backoff);
+            discoveryPacer.awaitZeroClaimBackoff(hadClaimError, () -> running);
         }
     }
 
@@ -666,176 +629,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         if (from < candidates.size() - 1) {
             Collections.shuffle(candidates.subList(from, candidates.size()), random);
         }
-    }
-
-    /**
-     * Redis 模式下按 {@code scanInterval} 保留独立 DB 兜底扫描机会，防止持续 Redis 流量饿死 DB 补偿；
-     * 未到 DB 兜底周期时优先走 Redis Lua 弹出，为空或异常再回退 {@code listDueTaskIds}。
-     */
-    private DiscoveryBatch discoverDue(int availableSlotsBeforeReserve, int reserved) {
-        if (redisIndex == null) {
-            observability.notifyBeforeDiscover("db", reserved);
-            List<UUID> due = queryDueIdsWithDiagnostics(reserved);
-            long discoveredAtNanos = System.nanoTime();
-            emitDiscovery("db", DiscoverySource.DB, discoveredAtNanos, availableSlotsBeforeReserve, reserved, due);
-            return new DiscoveryBatch(due, DiscoverySource.DB, discoveredAtNanos);
-        }
-        long nowNanos = System.nanoTime();
-        if (nowNanos - nextDbFallbackNanos >= 0L) {
-            // 先推进下次兜底时刻，避免本轮查空或异常时紧接着重复触发 DB 兜底
-            nextDbFallbackNanos = nowNanos + scanInterval.toNanos();
-            dbFallbackScans.incrementAndGet();
-            observability.notifyBeforeDiscover("db-fallback", reserved);
-            List<UUID> dbDue = queryDueIdsWithDiagnostics(reserved);
-            if (!dbDue.isEmpty()) {
-                // 周期兜底命中 DB 任务时，清除陈旧的 REDIS_HEAD_DUE 标记，保留并发新写入的唤醒标记
-                clearStaleRedisHeadDue();
-                long discoveredAtNanos = System.nanoTime();
-                emitDiscovery("db-fallback", DiscoverySource.DB_FALLBACK, discoveredAtNanos,
-                        availableSlotsBeforeReserve, reserved, dbDue);
-                return new DiscoveryBatch(dbDue, DiscoverySource.DB_FALLBACK, discoveredAtNanos);
-            }
-            observability.notifyBeforeDiscover("redis", reserved);
-            DiscoverySource redisSource = consumeRedisDiscoverySource();
-            List<UUID> popped = popFromRedis(reserved);
-            long discoveredAtNanos = System.nanoTime();
-            emitDiscovery("redis", redisSource, discoveredAtNanos, availableSlotsBeforeReserve, reserved, popped);
-            return new DiscoveryBatch(popped, redisSource, discoveredAtNanos);
-        }
-        observability.notifyBeforeDiscover("redis", reserved);
-        DiscoverySource redisSource = consumeRedisDiscoverySource();
-        List<UUID> popped = popFromRedis(reserved);
-        long redisDiscoveredAtNanos = System.nanoTime();
-        // Redis 空查同样发射发现事件，确保来源归因不依赖本轮是否先进入周期 DB 兜底。
-        emitDiscovery("redis", redisSource, redisDiscoveredAtNanos, availableSlotsBeforeReserve, reserved, popped);
-        if (!popped.isEmpty()) {
-            return new DiscoveryBatch(popped, redisSource, redisDiscoveredAtNanos);
-        }
-        nextDbFallbackNanos = System.nanoTime() + currentScanInterval().toNanos();
-        dbFallbackScans.incrementAndGet();
-        observability.notifyBeforeDiscover("db-fallback", reserved);
-        List<UUID> dbDue = queryDueIdsWithDiagnostics(reserved);
-        long discoveredAtNanos = System.nanoTime();
-        emitDiscovery("db-fallback", DiscoverySource.DB_FALLBACK, discoveredAtNanos,
-                availableSlotsBeforeReserve, reserved, dbDue);
-        return new DiscoveryBatch(dbDue, DiscoverySource.DB_FALLBACK, discoveredAtNanos);
-    }
-
-    private DiscoverySource consumeRedisDiscoverySource() {
-        synchronized (monitor) {
-            DiscoverySource source = pendingRedisDiscoverySource;
-            pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-            return source != null ? source : DiscoverySource.UNKNOWN;
-        }
-    }
-
-    private void clearStaleRedisHeadDue() {
-        synchronized (monitor) {
-            if (pendingRedisDiscoverySource == DiscoverySource.REDIS_HEAD_DUE) {
-                pendingRedisDiscoverySource = DiscoverySource.UNKNOWN;
-            }
-        }
-    }
-
-    private void emitDiscovery(
-            String source,
-            DiscoverySource discoverySource,
-            Long discoveredAtNanos,
-            int availableBeforeReserve,
-            int reserved,
-            List<UUID> ids) {
-        observability.emitDiscovery(new DiscoveryEvent(
-                source, availableBeforeReserve, reserved, reserved, ids.size(), List.copyOf(ids),
-                discoverySource, discoveredAtNanos));
-    }
-
-    private List<UUID> queryDueIdsWithDiagnostics(int limit) {
-        long nowNanos = System.nanoTime();
-        int activeCooldowns = pruneAndCountLockCooldowns(nowNanos);
-        if (activeCooldowns == 0) {
-            return unwrapReadOnlyIds(leaseStore.listDueTaskIds(limit));
-        }
-        int fetchLimit = Math.min(INTERNAL_CANDIDATE_LIMIT, Math.max(limit, limit + activeCooldowns));
-        List<UUID> raw = unwrapReadOnlyIds(leaseStore.listDueTaskIds(fetchLimit));
-        if (raw.isEmpty()) {
-            return raw;
-        }
-        List<UUID> filtered = new ArrayList<>(Math.min(limit, raw.size()));
-        for (UUID id : raw) {
-            Long cooldownUntil = claimLockCooldowns.get(id);
-            if (cooldownUntil != null && cooldownUntil - nowNanos > 0L) {
-                continue;
-            }
-            filtered.add(id);
-            if (filtered.size() >= limit) {
-                break;
-            }
-        }
-        return filtered;
-    }
-
-    private long claimLockBackoffNanos() {
-        long ms = Math.min(MAX_LOCK_BACKOFF_MS, Math.max(MIN_LOCK_BACKOFF_MS, scanInterval.toMillis() * 3L));
-        return TimeUnit.MILLISECONDS.toNanos(ms);
-    }
-
-    private void recordClaimLockCooldown(UUID taskId) {
-        long nowNanos = System.nanoTime();
-        pruneAndCountLockCooldowns(nowNanos);
-        if (claimLockCooldowns.size() >= MAX_LOCK_BACKOFF_ENTRIES && !claimLockCooldowns.containsKey(taskId)) {
-            UUID oldestId = null;
-            long earliestExpiry = Long.MAX_VALUE;
-            for (var entry : claimLockCooldowns.entrySet()) {
-                if (oldestId == null || entry.getValue() - earliestExpiry < 0L) {
-                    oldestId = entry.getKey();
-                    earliestExpiry = entry.getValue();
-                }
-            }
-            if (oldestId != null) {
-                claimLockCooldowns.remove(oldestId);
-            }
-        }
-        claimLockCooldowns.put(taskId, nowNanos + claimLockBackoffNanos());
-    }
-
-    private int pruneAndCountLockCooldowns(long nowNanos) {
-        if (claimLockCooldowns.isEmpty()) {
-            return 0;
-        }
-        int active = 0;
-        for (var entry : claimLockCooldowns.entrySet()) {
-            if (entry.getValue() - nowNanos <= 0L) {
-                claimLockCooldowns.remove(entry.getKey(), entry.getValue());
-            } else {
-                active++;
-            }
-        }
-        return active;
-    }
-
-    private IdlePlan capIdlePlanByLockCooldown(IdlePlan basePlan) {
-        if (claimLockCooldowns.isEmpty()) {
-            return basePlan;
-        }
-        long nowNanos = System.nanoTime();
-        long minRemainingNanos = Long.MAX_VALUE;
-        for (var entry : claimLockCooldowns.entrySet()) {
-            long rem = entry.getValue() - nowNanos;
-            if (rem <= 0L) {
-                claimLockCooldowns.remove(entry.getKey(), entry.getValue());
-            } else if (rem < minRemainingNanos) {
-                minRemainingNanos = rem;
-            }
-        }
-        if (minRemainingNanos == Long.MAX_VALUE) {
-            return basePlan;
-        }
-        Duration cooldownWait = Duration.ofMillis(Math.max(1L, TimeUnit.NANOSECONDS.toMillis(minRemainingNanos)));
-        if (cooldownWait.compareTo(basePlan.timeout()) < 0) {
-            // 锁冷却提前截短等待后，实际唤醒原因不再是 Redis 队头到期，必须清除 headDueBounded 防止误归因
-            return new IdlePlan(cooldownWait, basePlan.headWait(), false);
-        }
-        return basePlan;
     }
 
     private boolean isGenerationClosed(ThreadPoolExecutor expectedGeneration) {
@@ -858,27 +651,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private <T> StoreTxResult<T> dispatchDbCall(StoreTxResult<T> result) {
         observability.notifyDbCall(result.dbCall());
         return result;
-    }
-
-    private List<UUID> popFromRedis(int reserved) {
-        int ack = redisSubscriptionAcks.get();
-        if (!redisDiscoveryAvailable && ack == lastDiscoveryAck
-                && System.nanoTime() - redisDiscoveryRetryAtNanos < 0L) {
-            return List.of();
-        }
-        lastDiscoveryAck = ack;
-        try {
-            List<UUID> popped = redisIndex.popDue(Instant.now().toEpochMilli(), reserved);
-            redisDiscoveryAvailable = true;
-            redisDiscoveryRetryAtNanos = 0L;
-            if (!popped.isEmpty()) {
-                redisPops.addAndGet(popped.size());
-                return popped;
-            }
-        } catch (RuntimeException ex) {
-            redisDiscoveryFailed(ex);
-        }
-        return List.of();
     }
 
     /**
@@ -1107,7 +879,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 log.warn("DeferX 过期恢复后写入 Redis 索引失败: " + write.taskId(), ex);
             }
         }
-        wake();
+        discoveryPacer.wake();
     }
 
     private Throwable invokeListener(
@@ -1167,7 +939,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 log.warn("DeferX 失败重试后写入 Redis 索引失败: " + write.taskId(), ex);
             }
         }
-        wake();
+        discoveryPacer.wake();
     }
 
     /**
@@ -1320,164 +1092,22 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private void releaseUnusedSlots(int count) {
         if (count > 0) {
             slots.release(count);
-            // 失配还槽时新循环可能正停在 awaitSignal；只 release 不 wake 会漏扫后续到期任务。
-            wake();
+            // 失配还槽时新循环可能正停在 awaitFullLoadSlot；只 release 不 wake 会漏扫后续到期任务。
+            discoveryPacer.wake();
         }
     }
 
     private void releaseSlotAfterWork() {
         slots.release();
-        wake();
-    }
-
-    private void awaitSignal() {
-        synchronized (monitor) {
-            while (running && slots.availablePermits() == 0) {
-                try {
-                    monitor.wait();
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-            }
-        }
-    }
-
-    private void awaitIdle(Duration timeout) {
-        synchronized (monitor) {
-            if (!running) {
-                return;
-            }
-            long ms = timeout == null ? 1L : Math.max(1L, timeout.toMillis());
-            try {
-                monitor.wait(ms);
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    private IdlePlan waitForNextHead(int observedAck) {
-        if (redisIndex == null) {
-            return new IdlePlan(scanInterval, null, false);
-        }
-        if (!redisDiscoveryAvailable) {
-            return new IdlePlan(offlineScanInterval, null, false);
-        }
-        long baseMaxWait = Math.min(scanInterval.toMillis(),
-                TimeUnit.NANOSECONDS.toMillis(nextDbFallbackNanos - System.nanoTime()));
-        long maxWait = baseMaxWait;
-        RedisHeadWait headWait = null;
-        boolean headDueBounded = false;
-        try {
-            Long head = redisIndex.headEpochMillis();
-            if (head != null) {
-                long headWaitMs = Math.max(25L, head - System.currentTimeMillis());
-                // 仅当等待时长确实由 Redis 队头决定（未被扫描/兜底窗口截断）时才允许标记 REDIS_HEAD_DUE
-                headDueBounded = headWaitMs <= baseMaxWait;
-                maxWait = Math.min(baseMaxWait, headWaitMs);
-                headWait = new RedisHeadWait(head, observedAck);
-            }
-        } catch (RuntimeException ex) {
-            redisDiscoveryFailed(ex);
-            maxWait = Math.min(baseMaxWait, offlineScanInterval.toMillis());
-            headDueBounded = false;
-        }
-        return new IdlePlan(Duration.ofMillis(Math.max(1, maxWait)), headWait, headDueBounded);
-    }
-
-    private Duration currentScanInterval() {
-        return redisDiscoveryAvailable ? scanInterval : offlineScanInterval;
-    }
-
-    private void redisDiscoveryFailed(RuntimeException ex) {
-        if (redisDiscoveryAvailable) {
-            log.warn("DeferX Redis 发现失败，回退 DB: " + ex);
-        }
-        redisDiscoveryAvailable = false;
-        long retryAfterMillis = Math.max(MIN_REDIS_DISCOVERY_RETRY_MS, offlineScanInterval.toMillis());
-        redisDiscoveryRetryAtNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retryAfterMillis);
-    }
-
-    private record IdlePlan(Duration timeout, RedisHeadWait headWait, boolean headDueBounded) {}
-
-    private void awaitIdle(IdlePlan plan, long observedWake) {
-        synchronized (monitor) {
-            if (running && observedWake == redisWakeVersion) {
-                long wakeBefore = redisWakeVersion;
-                long plainWakeBefore = wakeSequence;
-                long waitMillis = Math.max(1L, plan.timeout().toMillis());
-                long waitStartNanos = System.nanoTime();
-                if (redisIndex != null) {
-                    redisPopsAtLastIdle = redisPops.get();
-                    lastRedisHeadWait = plan.headWait();
-                }
-                observability.notifyIdleWaitEntered(waitMillis, slots.availablePermits());
-                boolean interrupted = false;
-                try {
-                    monitor.wait(waitMillis);
-                } catch (InterruptedException ex) {
-                    interrupted = true;
-                    Thread.currentThread().interrupt();
-                }
-                long elapsedNanos = System.nanoTime() - waitStartNanos;
-                boolean noExternalWake = redisWakeVersion == wakeBefore && wakeSequence == plainWakeBefore;
-                String wakeReason;
-                if (interrupted) {
-                    wakeReason = "INTERRUPTED";
-                } else if (!running) {
-                    wakeReason = "STOPPED";
-                } else if (redisWakeVersion != wakeBefore) {
-                    wakeReason = "REDIS_WAKE";
-                } else if (wakeSequence != plainWakeBefore) {
-                    wakeReason = "SLOT_OR_INTERNAL_WAKE";
-                } else if (elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(waitMillis)) {
-                    wakeReason = "SCAN_TIMEOUT";
-                } else {
-                    wakeReason = "SPURIOUS";
-                }
-                observability.notifyIdleWaitExited(wakeReason, elapsedNanos);
-                if (redisIndex != null) {
-                    boolean waitCompleted = elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(waitMillis)
-                            || (plan.headWait() != null && System.currentTimeMillis() >= plan.headWait().score());
-                    if (!noExternalWake) {
-                        pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-                    } else if (plan.headDueBounded() && waitCompleted) {
-                        // 仅由非空队头截断等待、无外部信号且真正等待完成时才标记 REDIS_HEAD_DUE
-                        pendingRedisDiscoverySource = DiscoverySource.REDIS_HEAD_DUE;
-                    } else {
-                        pendingRedisDiscoverySource = DiscoverySource.UNKNOWN;
-                    }
-                }
-            } else if (redisIndex != null && observedWake != redisWakeVersion) {
-                pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-            }
-        }
+        discoveryPacer.wake();
     }
 
     public void signalRedisWake() {
-        synchronized (monitor) {
-            redisWakeSignals.incrementAndGet();
-            redisWakeVersion++;
-            pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-            monitor.notifyAll();
-        }
+        discoveryPacer.signalRedisWake();
     }
 
     public void signalRedisSubscribed() {
-        synchronized (monitor) {
-            redisSubscriptionAcks.incrementAndGet();
-            redisWakeVersion++;
-            pendingRedisDiscoverySource = DiscoverySource.REDIS_WAKE_OR_RECHECK;
-            monitor.notifyAll();
-        }
-    }
-
-    private void wake() {
-        synchronized (monitor) {
-            wakeSequence++;
-            monitor.notifyAll();
-        }
+        discoveryPacer.signalRedisSubscribed();
     }
 
     private static Duration resolveScanInterval(DeferXProperties properties, DeferXRedisIndex redisIndex) {
@@ -1487,9 +1117,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         // 未配置时：仅当 Redis 加速实际装配才默认 10s；纯 DB 或未装配时为 1s
         return redisIndex != null ? Duration.ofSeconds(10) : Duration.ofSeconds(1);
-    }
-
-    private record DiscoveryBatch(List<UUID> ids, DiscoverySource source, Long discoveredAtNanos) {
     }
 
     private record RoundTrace(DiscoverySource discoverySource, Long discoveredAtNanos, Long claimCommittedAtNanos) {
