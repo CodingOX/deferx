@@ -77,7 +77,18 @@
 ## 明确未验证边界
 
 - `CommitFaultDataSource` 通过显式 `commit()/rollback()` 后抛出 `08006` 模拟确认丢失/连接断开，未模拟底层 TCP RST / 网络丢包及物理连接池驱逐重建。
-- `COMPLETE_RETRY_PENDING` 与 `COMPLETE_TERMINAL_FAILED` 的同轮有界重试由 L1 单测覆盖；双库容器重点覆盖 `CLAIM` / `RENEW` / `COMPLETE_SUCCESS`。
+- ~~`COMPLETE_RETRY_PENDING` 与 `COMPLETE_TERMINAL_FAILED` 的同轮有界重试由 L1 单测覆盖；双库容器重点覆盖 `CLAIM` / `RENEW` / `COMPLETE_SUCCESS`。~~（已于 2026-12-28 补齐双库容器实测，见下文补充记录）
 - 切片 3 监听未加 `@Transactional`（由屏障显式借尽 A 池 2 条连接，避免业务表行锁阻塞 B 进入监听）。
 - 集中到期争抢仅含 2 副本、20 条任务样本，不含生产规模压测、打散调优或连接池配额公式。
 - 未覆盖 `#14`（C3 分阶段运行观测）与 V1 整体验收矩阵。
+
+## 2026-12-28 补充实测：`COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 双库容器提交未知
+
+- **范围与命令**（JDK `17.0.15`，加载权威 `deferx-mysql.sql` / `deferx-postgresql.sql`，零生产代码与 DDL 改动）：
+  ```bash
+  JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -B -Pcontainer-test \
+    -pl deferx-spring-boot-autoconfigure -am \
+    -Dsurefire.failIfNoSpecifiedTests=false \
+    -Dtest=MySqlIssue13CommitUnknownContainerTest,PostgresIssue13CommitUnknownContainerTest
+  ```
+- **实测结果**：扩展 `AbstractIssue13CommitUnknownContainerTest` 新增 4 条失败回写分支（`COMPLETE_RETRY_PENDING` 与 `COMPLETE_TERMINAL_FAILED` 的已提交丢确认 / 未提交断连接，并核验 `last_error` 脱敏且监听仅执行 1 次），MySQL `5.7.44` `10/0/0/0`（`24.98s`）、PostgreSQL `15.20` `10/0/0/0`（`18.17s`），合计 `20/0/0/0`（退出码 `0`）。

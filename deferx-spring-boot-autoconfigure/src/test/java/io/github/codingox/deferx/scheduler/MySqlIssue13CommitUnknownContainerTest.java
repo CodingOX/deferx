@@ -106,7 +106,8 @@ class MySqlIssue13CommitUnknownContainerTest extends AbstractIssue13CommitUnknow
         String sql = """
                 SELECT `status`, attempts, claim_token,
                        DATE_FORMAT(lease_until, '%Y-%m-%dT%H:%i:%s.%f') AS lease_until,
-                       DATE_FORMAT(finished_at, '%Y-%m-%dT%H:%i:%s.%f') AS finished_at
+                       DATE_FORMAT(finished_at, '%Y-%m-%dT%H:%i:%s.%f') AS finished_at,
+                       last_error
                 FROM deferx_task WHERE id = ?
                 """;
         try (PreparedStatement ps = observer.prepareStatement(sql)) {
@@ -121,7 +122,8 @@ class MySqlIssue13CommitUnknownContainerTest extends AbstractIssue13CommitUnknow
                         rs.getInt("attempts"),
                         tokenBytes == null ? null : bytesToUuid(tokenBytes),
                         leaseRaw == null ? null : parseMysqlUtc(leaseRaw),
-                        finishedRaw == null ? null : parseMysqlUtc(finishedRaw)
+                        finishedRaw == null ? null : parseMysqlUtc(finishedRaw),
+                        rs.getString("last_error")
                 );
             }
         }

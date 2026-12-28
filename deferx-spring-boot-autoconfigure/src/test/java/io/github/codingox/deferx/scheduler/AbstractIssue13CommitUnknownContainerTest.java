@@ -6,6 +6,7 @@ import io.github.codingox.deferx.DeferXKey;
 import io.github.codingox.deferx.DeferXListener;
 import io.github.codingox.deferx.DeferXScheduler;
 import io.github.codingox.deferx.DeferXType;
+import io.github.codingox.deferx.NonRetryableDeferXException;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics;
@@ -72,6 +73,7 @@ abstract class AbstractIssue13CommitUnknownContainerTest {
     protected static final short STATUS_PENDING = 0;
     protected static final short STATUS_PROCESSING = 1;
     protected static final short STATUS_SUCCESS = 2;
+    protected static final short STATUS_FAILED = 4;
     protected static final long ORDER_ID = 13201L;
     protected static final Duration EVENT_WAIT = Duration.ofSeconds(15);
     protected static final Duration POLL_TICK = Duration.ofMillis(40);
@@ -549,6 +551,242 @@ abstract class AbstractIssue13CommitUnknownContainerTest {
                 + " finalStatus=" + finalRow.status());
     }
 
+    /**
+     * 分支 4a：Writeback COMPLETE_RETRY_PENDING COMMIT_UNKNOWN（实际已提交）→
+     * 同轮有界重试命中 EXPLICIT_REFUSAL 立即停止，DB 保持 PENDING/attempts=1 与脱敏 last_error，监听调用次数 = 1。
+     */
+    @Test
+    void shouldStopAfterExplicitRefusalOnCommittedWritebackRetryPendingWithoutRerunningListener() throws SQLException {
+        ListenerState.failureToThrow = new RuntimeException("transient-secret-123");
+        // initialBackoff=3s 确保回写 PENDING 后不会在回写重试观察窗内被立即再次领取
+        startWorkerApp(
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(60),
+                Duration.ofSeconds(30),
+                Duration.ofSeconds(60),
+                Duration.ofMillis(200),
+                Duration.ofSeconds(3));
+        insertOrderRow();
+        ArmedFault fault = faultDataSource.armOneShot(FaultOp.COMPLETE_RETRY_PENDING, FaultMode.COMMITTED_ACK_LOST);
+
+        UUID taskId = schedulePastDueOrder();
+
+        DualReplicaTestHarness.awaitLatch(fault.injected(), EVENT_WAIT, "等待 COMPLETE_RETRY_PENDING 已提交丢确认注入");
+        DbCallEvent firstAttempt = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_RETRY_PENDING
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.COMMIT_UNKNOWN,
+                EVENT_WAIT,
+                "等待首次 COMPLETE_RETRY_PENDING COMMIT_UNKNOWN");
+        assertThat(firstAttempt.writeStarted()).isTrue();
+        UUID claimToken = firstAttempt.claimToken();
+
+        DbCallEvent retryRefusal = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_RETRY_PENDING
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL,
+                Duration.ofSeconds(4),
+                "等待同轮回写重试命中 EXPLICIT_REFUSAL");
+        assertThat(retryRefusal.claimToken()).isEqualTo(claimToken);
+
+        // 等待超过第二次重试退避（300ms），确认遇 EXPLICIT_REFUSAL 立即停止不再发第 3 次
+        tick(Duration.ofMillis(500));
+        List<DbCallEvent> writebacks = observerEvents.list(
+                e -> e.operation() == DbOperation.COMPLETE_RETRY_PENDING && taskId.equals(e.taskId()));
+        assertThat(writebacks).hasSize(2);
+        assertThat(writebacks.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(writebacks.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
+
+        TaskRow finalRow = readRow(taskId);
+        assertThat(finalRow.status()).isEqualTo(STATUS_PENDING);
+        assertThat(finalRow.attempts()).isEqualTo(1);
+        assertThat(finalRow.claimToken()).isNull();
+        assertThat(finalRow.finishedAt()).isNull();
+        assertThat(finalRow.lastError()).isEqualTo("LISTENER:RuntimeException");
+        assertThat(ListenerState.entries.get()).as("同轮回写重试绝不得重跑监听").isEqualTo(1);
+
+        System.out.println("[Issue13-Slice2 GREEN WritebackRetryPendingCommitted] db=" + dbLabel()
+                + " claimToken=" + claimToken
+                + " writebacks=" + writebacks.stream().map(DbCallEvent::outcome).toList()
+                + " listenerEntries=" + ListenerState.entries.get()
+                + " lastError=" + finalRow.lastError());
+    }
+
+    /**
+     * 分支 4b：Writeback COMPLETE_RETRY_PENDING COMMIT_UNKNOWN（实际未提交）→
+     * 在有界回写预算内以同一 claimToken 重试并最终写回 PENDING，监听调用次数 = 1。
+     */
+    @Test
+    void shouldRetryUncommittedWritebackRetryPendingWithSameTokenWithoutRerunningListener() throws SQLException {
+        ListenerState.failureToThrow = new RuntimeException("transient-uncommitted-456");
+        startWorkerApp(
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(60),
+                Duration.ofSeconds(30),
+                Duration.ofSeconds(60),
+                Duration.ofMillis(200),
+                Duration.ofSeconds(3));
+        insertOrderRow();
+        ArmedFault fault = faultDataSource.armOneShot(FaultOp.COMPLETE_RETRY_PENDING, FaultMode.UNCOMMITTED_DROPPED);
+
+        UUID taskId = schedulePastDueOrder();
+
+        DualReplicaTestHarness.awaitLatch(fault.injected(), EVENT_WAIT, "等待 COMPLETE_RETRY_PENDING 未提交断连接注入");
+        DbCallEvent firstAttempt = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_RETRY_PENDING
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.COMMIT_UNKNOWN,
+                EVENT_WAIT,
+                "等待首次 COMPLETE_RETRY_PENDING COMMIT_UNKNOWN");
+        assertThat(firstAttempt.writeStarted()).isTrue();
+        UUID claimToken = firstAttempt.claimToken();
+
+        DbCallEvent retryCommitted = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_RETRY_PENDING
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.COMMITTED,
+                Duration.ofSeconds(3),
+                "等待同轮有界回写重试以同一 claimToken 提交 PENDING");
+        assertThat(retryCommitted.claimToken()).isEqualTo(claimToken);
+
+        List<DbCallEvent> writebacks = observerEvents.list(
+                e -> e.operation() == DbOperation.COMPLETE_RETRY_PENDING && taskId.equals(e.taskId()));
+        assertThat(writebacks).hasSize(2);
+        assertThat(writebacks.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(writebacks.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+
+        TaskRow finalRow = readRow(taskId);
+        assertThat(finalRow.status()).isEqualTo(STATUS_PENDING);
+        assertThat(finalRow.attempts()).isEqualTo(1);
+        assertThat(finalRow.claimToken()).isNull();
+        assertThat(finalRow.finishedAt()).isNull();
+        assertThat(finalRow.lastError()).isEqualTo("LISTENER:RuntimeException");
+        assertThat(ListenerState.entries.get()).as("同轮回写重试绝不得重跑监听").isEqualTo(1);
+
+        System.out.println("[Issue13-Slice2 GREEN WritebackRetryPendingUncommitted] db=" + dbLabel()
+                + " claimToken=" + claimToken
+                + " writebacks=" + writebacks.stream().map(DbCallEvent::outcome).toList()
+                + " listenerEntries=" + ListenerState.entries.get()
+                + " lastError=" + finalRow.lastError());
+    }
+
+    /**
+     * 分支 5a：Writeback COMPLETE_TERMINAL_FAILED COMMIT_UNKNOWN（实际已提交）→
+     * 同轮有界重试命中 EXPLICIT_REFUSAL 立即停止，DB 保持 FAILED/finished_at 与脱敏 last_error，监听调用次数 = 1。
+     */
+    @Test
+    void shouldStopAfterExplicitRefusalOnCommittedWritebackTerminalFailedWithoutRerunningListener() throws SQLException {
+        ListenerState.failureToThrow = new NonRetryableDeferXException("fatal-secret-789");
+        startWorkerApp(
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(60),
+                Duration.ofSeconds(30),
+                Duration.ofSeconds(60),
+                Duration.ofMillis(200),
+                Duration.ofMillis(300));
+        insertOrderRow();
+        ArmedFault fault = faultDataSource.armOneShot(FaultOp.COMPLETE_TERMINAL_FAILED, FaultMode.COMMITTED_ACK_LOST);
+
+        UUID taskId = schedulePastDueOrder();
+
+        DualReplicaTestHarness.awaitLatch(fault.injected(), EVENT_WAIT, "等待 COMPLETE_TERMINAL_FAILED 已提交丢确认注入");
+        DbCallEvent firstAttempt = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_TERMINAL_FAILED
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.COMMIT_UNKNOWN,
+                EVENT_WAIT,
+                "等待首次 COMPLETE_TERMINAL_FAILED COMMIT_UNKNOWN");
+        assertThat(firstAttempt.writeStarted()).isTrue();
+        UUID claimToken = firstAttempt.claimToken();
+
+        DbCallEvent retryRefusal = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_TERMINAL_FAILED
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.EXPLICIT_REFUSAL,
+                Duration.ofSeconds(4),
+                "等待同轮回写重试命中 EXPLICIT_REFUSAL");
+        assertThat(retryRefusal.claimToken()).isEqualTo(claimToken);
+
+        tick(Duration.ofMillis(500));
+        List<DbCallEvent> writebacks = observerEvents.list(
+                e -> e.operation() == DbOperation.COMPLETE_TERMINAL_FAILED && taskId.equals(e.taskId()));
+        assertThat(writebacks).hasSize(2);
+        assertThat(writebacks.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(writebacks.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
+
+        TaskRow finalRow = readRow(taskId);
+        assertThat(finalRow.status()).isEqualTo(STATUS_FAILED);
+        assertThat(finalRow.attempts()).isEqualTo(1);
+        assertThat(finalRow.claimToken()).isNull();
+        assertThat(finalRow.finishedAt()).isNotNull();
+        assertThat(finalRow.lastError()).isEqualTo("LISTENER:NonRetryableDeferXException");
+        assertThat(ListenerState.entries.get()).as("同轮回写重试绝不得重跑监听").isEqualTo(1);
+
+        System.out.println("[Issue13-Slice2 GREEN WritebackTerminalFailedCommitted] db=" + dbLabel()
+                + " claimToken=" + claimToken
+                + " writebacks=" + writebacks.stream().map(DbCallEvent::outcome).toList()
+                + " listenerEntries=" + ListenerState.entries.get()
+                + " lastError=" + finalRow.lastError());
+    }
+
+    /**
+     * 分支 5b：Writeback COMPLETE_TERMINAL_FAILED COMMIT_UNKNOWN（实际未提交）→
+     * 在有界回写预算内以同一 claimToken 重试并最终写回 FAILED，监听调用次数 = 1。
+     */
+    @Test
+    void shouldRetryUncommittedWritebackTerminalFailedWithSameTokenWithoutRerunningListener() throws SQLException {
+        ListenerState.failureToThrow = new NonRetryableDeferXException("fatal-uncommitted-999");
+        startWorkerApp(
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(60),
+                Duration.ofSeconds(30),
+                Duration.ofSeconds(60),
+                Duration.ofMillis(200),
+                Duration.ofMillis(300));
+        insertOrderRow();
+        ArmedFault fault = faultDataSource.armOneShot(FaultOp.COMPLETE_TERMINAL_FAILED, FaultMode.UNCOMMITTED_DROPPED);
+
+        UUID taskId = schedulePastDueOrder();
+
+        DualReplicaTestHarness.awaitLatch(fault.injected(), EVENT_WAIT, "等待 COMPLETE_TERMINAL_FAILED 未提交断连接注入");
+        DbCallEvent firstAttempt = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_TERMINAL_FAILED
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.COMMIT_UNKNOWN,
+                EVENT_WAIT,
+                "等待首次 COMPLETE_TERMINAL_FAILED COMMIT_UNKNOWN");
+        assertThat(firstAttempt.writeStarted()).isTrue();
+        UUID claimToken = firstAttempt.claimToken();
+
+        DbCallEvent retryCommitted = observerEvents.awaitEvent(
+                e -> e.operation() == DbOperation.COMPLETE_TERMINAL_FAILED
+                        && taskId.equals(e.taskId())
+                        && e.outcome() == DbOutcomeKind.COMMITTED,
+                Duration.ofSeconds(3),
+                "等待同轮有界回写重试以同一 claimToken 提交 FAILED");
+        assertThat(retryCommitted.claimToken()).isEqualTo(claimToken);
+
+        List<DbCallEvent> writebacks = observerEvents.list(
+                e -> e.operation() == DbOperation.COMPLETE_TERMINAL_FAILED && taskId.equals(e.taskId()));
+        assertThat(writebacks).hasSize(2);
+        assertThat(writebacks.get(0).outcome()).isEqualTo(DbOutcomeKind.COMMIT_UNKNOWN);
+        assertThat(writebacks.get(1).outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+
+        TaskRow finalRow = readRow(taskId);
+        assertThat(finalRow.status()).isEqualTo(STATUS_FAILED);
+        assertThat(finalRow.attempts()).isEqualTo(1);
+        assertThat(finalRow.claimToken()).isNull();
+        assertThat(finalRow.finishedAt()).isNotNull();
+        assertThat(finalRow.lastError()).isEqualTo("LISTENER:NonRetryableDeferXException");
+        assertThat(ListenerState.entries.get()).as("同轮回写重试绝不得重跑监听").isEqualTo(1);
+
+        System.out.println("[Issue13-Slice2 GREEN WritebackTerminalFailedUncommitted] db=" + dbLabel()
+                + " claimToken=" + claimToken
+                + " writebacks=" + writebacks.stream().map(DbCallEvent::outcome).toList()
+                + " listenerEntries=" + ListenerState.entries.get()
+                + " lastError=" + finalRow.lastError());
+    }
+
     private void startWorkerApp(
             Duration leaseDuration,
             Duration renewInterval,
@@ -653,7 +891,8 @@ abstract class AbstractIssue13CommitUnknownContainerTest {
             int attempts,
             UUID claimToken,
             Instant leaseUntil,
-            Instant finishedAt) {
+            Instant finishedAt,
+            String lastError) {
     }
 
     static final class RecordingObserver implements WorkerDiagnostics.WorkerDiagnosticObserver {
@@ -699,12 +938,14 @@ abstract class AbstractIssue13CommitUnknownContainerTest {
     static final class ListenerState {
         static final AtomicInteger entries = new AtomicInteger();
         static volatile boolean blockInside;
+        static volatile RuntimeException failureToThrow;
         static volatile CountDownLatch entered = new CountDownLatch(1);
         static volatile CountDownLatch allowReturn = new CountDownLatch(1);
 
         static void reset() {
             entries.set(0);
             blockInside = false;
+            failureToThrow = null;
             entered = new CountDownLatch(1);
             allowReturn = new CountDownLatch(1);
         }
@@ -725,6 +966,11 @@ abstract class AbstractIssue13CommitUnknownContainerTest {
         @Transactional
         public void onTimeout(OrderTimeoutEvent event) {
             ListenerState.entries.incrementAndGet();
+            RuntimeException failure = ListenerState.failureToThrow;
+            if (failure != null) {
+                ListenerState.entered.countDown();
+                throw failure;
+            }
             jdbcTemplate.update("UPDATE demo_orders SET closed = 1 WHERE order_id = ?", event.orderId());
             ListenerState.entered.countDown();
             if (ListenerState.blockInside) {

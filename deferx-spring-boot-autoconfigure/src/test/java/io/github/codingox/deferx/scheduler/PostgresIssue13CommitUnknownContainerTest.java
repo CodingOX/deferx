@@ -97,7 +97,7 @@ class PostgresIssue13CommitUnknownContainerTest extends AbstractIssue13CommitUnk
     @Override
     protected TaskRow readTaskRow(Connection observer, UUID taskId) throws SQLException {
         String sql = """
-                SELECT status, attempts, claim_token, lease_until, finished_at
+                SELECT status, attempts, claim_token, lease_until, finished_at, last_error
                 FROM deferx_task WHERE id = ?
                 """;
         try (PreparedStatement ps = observer.prepareStatement(sql)) {
@@ -111,7 +111,8 @@ class PostgresIssue13CommitUnknownContainerTest extends AbstractIssue13CommitUnk
                         rs.getInt("attempts"),
                         rs.getObject("claim_token", UUID.class),
                         lease == null ? null : lease.toInstant(),
-                        finished == null ? null : finished.toInstant()
+                        finished == null ? null : finished.toInstant(),
+                        rs.getString("last_error")
                 );
             }
         }
