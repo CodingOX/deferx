@@ -57,7 +57,7 @@ jobs:
           echo "准备发布版本: $VERSION (tag=v$VERSION, auto_publish=$AUTO_PUBLISH)"
 
       - name: 配置 Temurin JDK 17、Central 凭据与 GPG
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -94,6 +94,10 @@ jobs:
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
+          if [ -z "${MAVEN_GPG_PASSPHRASE}" ]; then
+            echo "::error::Secret GPG_PASSPHRASE 为空，请确认已在 GitHub Secrets 正确配置。"
+            exit 1
+          fi
           mvn -B -ntp clean deploy \
             -P oss-release \
             -Dcentral.autoPublish="${{ steps.meta.outputs.auto_publish }}" \
