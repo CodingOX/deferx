@@ -94,8 +94,8 @@
 
 下列项目在本次 V1 验收中**未覆盖或未验证**，不得外推为已通过：
 
-1. **Spring Boot 3.1～3.4 中间小版本**：`NOT VERIFIED`（本轮仅实测 Boot `3.0.13` 与 `3.5.16`；历史仅做过极简 UUID 启动探针，不含完整 Starter 实库验收）。
-2. **Spring Boot 3.5.16 + Connector/J 9.x 对 MySQL 5.7.44**：`NOT VERIFIED`（Run 3/Run 4 显式排除 `mysql57`，官方支持矩阵下未测 9.x 驱动连接 5.7）。
+1. **Spring Boot 3.1～3.4 中间小版本**：`VERIFIED`（历史 Run 3/4 仅测 Boot `3.0.13` 与 `3.5.16`；**已于 2026-12-28 基于已发布的 `0.1.0-RC1` 制品在 `examples/order-timeout-demo` 上补齐 `3.1.12` / `3.2.12` / `3.3.13` / `3.4.13` 全量双库验收，每格 `24/0/0/0`，见文末补充记录**）。
+2. **Spring Boot 3.5.16 + Connector/J 9.x 对 MySQL 5.7.44**：`VERIFIED`（历史 Run 3/4 显式排除 `mysql57`；**已于 2026-12-28 基于已发布的 `0.1.0-RC1` 制品实测 Boot `3.5.16` + `mysql-connector-j:9.7.0` 对 MySQL `5.7.44`（`7/0/0/0`），以及 Boot `3.4.13` + `mysql-connector-j:9.5.0` 对 MySQL `5.7.44`（`7/0/0/0`），见文末补充记录**）。
 3. **W-02 / W-03 / C1 / C2 的 Redis 路径**：`VERIFIED`（历史 Run 5b 仅测纯 DB 路径；**W-02 过期恢复、C2 失败重试/终态失败、C1 双向兼容发布与 W-03 关停跨越领取提交的 Redis 6.2 路径均已于 2026-12-28 补齐双库实测，见文末补充记录**）。
 4. **W-03 规格「附小对照：已开始的监听在关停窗口内完成或超时」的双库容器用例**：`NOT VERIFIED`（历史 Run 5b 时未单开容器切片；**已于 2026-12-28 补充实测通过，见文末补充核验记录**）。
 5. **`#13` 底层 TCP RST / 网络丢包与 `COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 容器提交未知**：`NOT VERIFIED`（历史 Run 5b 容器侧仅覆盖 `CLAIM`/`RENEW`/`COMPLETE_SUCCESS`；**`COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED` 容器提交未知已于 2026-12-28 补齐双库实测，见文末补充记录**；底层 TCP RST / 网络丢包仍未模拟）。
@@ -164,3 +164,10 @@
 - **`#13` 失败回写（`COMPLETE_RETRY_PENDING` / `COMPLETE_TERMINAL_FAILED`）双库容器提交未知**：`VERIFIED`（MySQL `5.7.44` + PostgreSQL `15.20`，JDK `17.0.15`）。扩展 `AbstractIssue13CommitUnknownContainerTest` 新增 4 条分支（已提交丢确认命中 `EXPLICIT_REFUSAL` 立即停止、未提交断连接同 `claimToken` 重试提交，核验 `last_error` 脱敏且监听仅执行 1 次），`MySqlIssue13CommitUnknownContainerTest`（`10/0/0/0`、`24.98s`）与 `PostgresIssue13CommitUnknownContainerTest`（`10/0/0/0`、`18.17s`）合计 `20/0/0/0` 全绿，详见 [2026-12-24-issue13-verification.md](2026-12-24-issue13-verification.md#2026-12-28-补充实测complete_retry_pending--complete_terminal_failed-双库容器提交未知)。
 - **W-02 过期恢复 / C2 失败重试与终态失败 / C1 双向兼容发布的 Redis 6.2 加速路径**：`VERIFIED`（MySQL `5.7.44` / PostgreSQL `15.20` × Redis `6.2.24` 单机，JDK `17.0.15`）。新增 `AbstractRedisPathW02C2C1ContainerTest` 及双库子类 `MySqlRedisPathW02C2C1ContainerTest`（`3/0/0/0`、`17.25s`）与 `PostgresRedisPathW02C2C1ContainerTest`（`3/0/0/0`、`6.91s`），在 `scan-interval=20s` 下通过 `DiscoveryEvent` 逐条证实重试与过期恢复回灌 ZSET 后均由 `REDIS_HEAD_DUE` / `REDIS_WAKE_OR_RECHECK` 快速弹出（非 DB 兜底），终态 ZSET 零残留，且 C1 V1↔V2 双向兼容与活跃唯一去重在 Redis 路径通过。
 - **W-03 关停跨越领取提交的 Redis 6.2 加速路径（同日续补）**：`VERIFIED`（MySQL `5.7.44` / PostgreSQL `15.20` × Redis `6.2.24` 单机，JDK `17.0.15`）。在 `AbstractRedisPathW02C2C1ContainerTest` 中新增第 4 个场景 `shouldSkipLateClaimHandoffOnShutdownAndRecoverViaRedisWithoutZsetResidue`（`GatedTransactionManager` 拦截 `"deferx-worker"` 提交前屏障）：验证副本 A 经 Redis 加速弹出后关停闸门先关闭、迟到提交消耗一次尝试但不进入 A 监听且 ZSET 无残留；租约到期后副本 B 恢复并回灌 ZSET，在 `scan-interval=20s` 下仍经 `REDIS_HEAD_DUE` 快速再领完成 `SUCCESS`（`executeAt` 到 `finishedAt` 均约 `57ms`、`attempts=2`、`lastError=LEASE:expired`、ZSET 零残留）。复跑 `MySqlRedisPathW02C2C1ContainerTest`（`4/0/0/0`、`20.70s`）与 `PostgresRedisPathW02C2C1ContainerTest`（`4/0/0/0`、`11.17s`）全部通过。至此 W-02/W-03/C1/C2 的单机 Redis 6.2 路径均已补齐双库实测（**不改变历史 Run 5b 表格，也不外推至 Redis Cluster / 哨兵 / 托管代理 / 5.0 实机**）。
+- **Spring Boot `3.1`～`3.4` 中间小版本与 Boot `3.5.16` + Connector/J `9.x` 对 MySQL `5.7.44`（同日续补，基于已发布 `0.1.0-RC1`）**：`VERIFIED`（JDK `17.0.15`，`examples/order-timeout-demo` 显式传入 `-Ddeferx.version=0.1.0-RC1`，MySQL `5.7.44` 为 `linux/amd64` 仿真，MySQL `8.0.45` 与 PostgreSQL `15.20` 为 `linux/arm64`；**不改变历史 Run 3/4 表格**）：
+  - Boot `3.1.12`（`mysql-connector-j-8.0.33`）：`24/0/0/0`（MySQL 8.0 `7` / MySQL 5.7 `7` / PG 15 `7` / 契约 `3`）
+  - Boot `3.2.12`（`mysql-connector-j-8.3.0`）：`24/0/0/0`（MySQL 8.0 `7` / MySQL 5.7 `7` / PG 15 `7` / 契约 `3`）
+  - Boot `3.3.13`（`mysql-connector-j-8.3.0`）：`24/0/0/0`（MySQL 8.0 `7` / MySQL 5.7 `7` / PG 15 `7` / 契约 `3`）
+  - Boot `3.4.13`（`mysql-connector-j-9.5.0`）：`24/0/0/0`（MySQL 8.0 `7` / MySQL 5.7 `7` / PG 15 `7` / 契约 `3`）
+  - Boot `3.5.16`（`mysql-connector-j-9.7.0`）定向 `MySql57OrderTimeoutDemoContainerTest`：`7/0/0/0`（`21.70s`）
+  - 边界说明：本轮仅在 `examples/order-timeout-demo` 与 JDK `17.0.15` 上补齐上述 Boot 版本矩阵，未在 JDK 21 或 `examples/kotlin-demo` 上重跑 `3.1`～`3.4`（且不外推至 MySQL 5.7 官方不支持的 9.x 驱动未来小版本行为）。
