@@ -6,11 +6,13 @@
 
 暂无新增内容；下一版本变更将在此记录。
 
-## [0.1.0-RC1] - 待发布
+## [0.1.0-RC1] - 2026-12-28
 
-> **状态：待发布（尚未发布）。** 本节仅记录 0.1.0-RC1 的发布准备内容；当前源码与 Maven 版本仍为 `0.1.0-SNAPSHOT`，
-> 尚未创建正式 Git Tag，未对 POM 做发布版本替换或 GPG 签名，未向 Maven Central、GitHub Packages 或任何远端仓库部署制品。
-> 在发布执行者完成下方清单前，不应把本节理解为已发布版本。
+> **状态：已发布（候选版 Pre-release）。**
+> 仓库源码 `main` 保持 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`；正式附注 Tag `v0.1.0-RC1`（指向 `364e698`）触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)（Run `52277482993` / Job `161670915591`），
+> 已完成构建期版本替换（`0.1.0-RC1`）与 SCM `<tag>v0.1.0-RC1</tag>` 注入、L1 全量测试（199/0/0/0）、GPG 签名与 Maven Central 发布（Deployment `39551248-eb6f-4238-b154-1d7a8cf88152`，状态 `PUBLISHED`），
+> GitHub Pre-release 已创建（[`DeferX v0.1.0-RC1`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0-RC1)）。
+> `2026-12-28` 已核验 `repo1.maven.org` 全部 4 个 POM + 9 个 JAR 及 `.sha1` 校验和返回 `HTTP 200`，并通过全新空本地 Maven 仓库完成两个独立示范工程的双库容器验收。
 
 ### Added
 - **V1 核心调度与持久化**：三模块结构（`deferx-core` / `deferx-spring-boot-autoconfigure` / `deferx-spring-boot-starter`），基于 Java 17 与 Spring Boot 3.x，支持 MySQL 5.7/8.0（InnoDB）与 PostgreSQL 15 双库一致单表契约（`deferx_task`）。
@@ -29,16 +31,16 @@
 - 收口 `README.md` 门面，移除顶部过程性研发流水账，改为精简版本说明、5 分钟快速接入示例、19 项配置概览表与分类文档导航。
 - 当前版本由 Apache-2.0 切换为 [MITNC-1.1](LICENSE)（`LicenseRef-MITNC-1.1`，源码可用，非 OSI 开源），版权署名为 `Copyright (c) 2026 CodingOX`。此前已按 Apache-2.0 公开的修订不受此变更影响。三个发布模块的主 JAR、源码与 Javadoc 附件均附带 `META-INF/LICENSE`。
 
-### 发布检查清单（0.1.0-RC1，待发布）
+### 发布检查清单（0.1.0-RC1，已发布）
 
 - [x] **构建与附件**：JDK 17.0.15 下 `mvn -B clean verify` 通过，三模块 L1 测试共 140 项（`core` 3、`autoconfigure` 133、`starter` 4；0 失败、0 错误、0 跳过）。三模块主 JAR、`-sources.jar`、`-javadoc.jar` 共 9 个归档的 `META-INF/LICENSE` 均与仓库根许可证逐字节一致；`core` 和 `autoconfigure` 的源码归档与 `src/main/java` 的 Java 文件集合一致，Javadoc 附件包含真实 API 页面；`starter` 的归档仅含许可证与 Maven 归档元数据。
 - [x] **有效 POM 元数据**：父 POM 与三个模块的有效 POM 均声明 `MITNC-1.1`，仓库 URL、SCM、开发者与 `0.1.0-SNAPSHOT` 版本保持一致。
 - [x] **聚合 Starter 依赖树**：以 `dependency:tree -pl deferx-spring-boot-starter -am` 检查聚合 Starter 的实际有效依赖树，`spring-jdbc`、`spring-data-redis`、`lettuce`、`jedis`、`redisson`、`kotlin-stdlib`、`kotlin-reflect`、`micrometer-core`、`spring-boot-configuration-processor` 命中数均为 0；JDBC/Redis/Micrometer/配置处理器仅保留在自动配置模块的 optional/test 范围。
 - [x] **Kotlin 兼容矩阵**：独立 Kotlin 样例在真实 Temurin JDK 17.0.15 / 21.0.11 × Spring Boot 3.0.13 / 3.5.16 四格中，每格均对 MySQL 8.0.45 与 PostgreSQL 15.20 各执行 5 个真实容器测试（共 10 个/格，全部通过）。测试夹具在上下文 refresh 前显式注册直连当次容器的可关闭 HikariDataSource（经实际 `DatabaseMetaData.url`、JdbcTemplate 与事务管理器同实例核对），外部 `SPRING_DATASOURCE_HIKARI_JDBC_URL` 覆盖回归在 Boot 3.0.13 与 3.5.16 双库先真实红、修复夹具后双库绿；切片 1/3/4 由 Worker 禁用的生产者上下文完成调度、`find`、`AlreadyExists`、原载荷与外层事务审计断言，再由独立 Worker 启用消费者上下文真实投递与终态确认，不依赖短延时抢跑。原始红/绿日志与 Surefire 报告已归档供本次发布准备复核（不入仓原始日志）。
-- [ ] **版本替换（完整 reactor）**：发布执行者将父 POM `deferx-parent` 与三个模块 POM（`deferx-core`、`deferx-spring-boot-autoconfigure`、`deferx-spring-boot-starter`）的版本统一从 `0.1.0-SNAPSHOT` 更新为 `0.1.0-RC1` 并在最终提交上重新构建；当前版本与本节以上验证均保持 `0.1.0-SNAPSHOT`，不代表 RC1 已发布。
-- [ ] **完整发布制品集合**：正式发布须包含完整 reactor 的 **4 个 POM**（父 POM `deferx-parent`，packaging 为 `pom`，不产出也不应上传 JAR 附件；三个模块 POM）以及每个模块的 **主 JAR、`-sources.jar`、`-javadoc.jar` 共 9 个 JAR**，即合计 13 个制品；发布执行者须核对目标仓库中 4 个 POM 与 9 个 JAR 均存在、坐标/版本为 `0.1.0-RC1`、校验和与发布回执一致。本次仅验证本地 SNAPSHOT 构建产出上述 4 个 POM 与 9 个 JAR，未执行正式部署。
-- [ ] **正式发布后独立消费者验收**：仅在 0.1.0-RC1 制品实际发布后，发布执行者使用隔离/干净本地 Maven 仓库（全新空仓库或专用仓库，不预置 DeferX SNAPSHOT 或本地构建产物，也不依赖根 reactor）运行独立消费者（`examples/kotlin-demo` 及既有独立 Java 示范），显式传入 `-Ddeferx.version=0.1.0-RC1`，确认实际解析到已发布的 RC1 制品并完成双库验证；本次未发布 RC1，因此该项尚未执行，现有四格矩阵仅使用本地 `0.1.0-SNAPSHOT` 工件。
-- [ ] **正式 Tag**：发布执行者基于最终发布提交创建并推送正式 Git Tag（如 `v0.1.0-RC1`），并确认 SCM `tag` 与目标仓库中的最终 POM 一致；本次仅将 SCM `tag` 记录为 `HEAD`，未获授权且未创建、未推送任何 Tag。
-- [ ] **分发许可确认**：若选择 Maven Central，先向 Sonatype 确认 MITNC-1.1 的限制与其[制品分发条款](https://central.sonatype.org/publish/producer-terms/#b-license-grant)是否兼容，再上传。
-- [ ] **签名与部署**：发布执行者配置并核验发布凭据/GPG 签名后，将完整 reactor 的 4 个 POM（父 POM + 三模块 POM）与 9 个 JAR（各模块主 JAR、sources、javadoc）部署至目标仓库（如 Maven Central 发布流程）；本次未配置发布凭据、未签名、未执行 `deploy`、未上传任何制品。
-- [ ] **发布后收尾**：核对远端正交校验和与 Release Notes，将本节状态从「待发布」改为实际发布日期并留存远端发布回执；若发布目标要求修复既有源码 Javadoc 的缺注释警告，由发布执行者另行评估（本次受工单范围限制未修改 Java 生产源码）。
+- [x] **版本替换（完整 reactor，CI 构建期执行）**：`v0.1.0-RC1` 流水线（Run `52277482993` / Job `161670915591`）通过 `versions:set` 将父 POM `deferx-parent` 与三个模块 POM 统一替换为 `0.1.0-RC1`，并将四处 `<tag>HEAD</tag>` 替换为 `<tag>v0.1.0-RC1</tag>`；`main` 源码保持 `0.1.0-SNAPSHOT`（与 `CodingOX/forest` 惯例一致）。
+- [x] **正式 Tag 与 GitHub Pre-release**：基于 `364e698` 创建并推送附注 Tag `v0.1.0-RC1`；GitHub Pre-release [`DeferX v0.1.0-RC1`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0-RC1) 已自动创建（`isPrerelease: true`、`isDraft: false`）。
+- [x] **签名、上传与 Central 校验发布**：Run `52277482993` / Job `161670915591` 通过全量 L1 测试（`core` 3、`autoconfigure` 192、`starter` 4，合计 199/0/0/0）、GPG 签名与校验上传，正式 Deployment `39551248-eb6f-4238-b154-1d7a8cf88152` 达到 `validated` 后由发布人手动点击 `Publish` 并变为 `PUBLISHED`（此前草稿 `201ecc0c-71f9-4b10-9aeb-5dccc8497113` 与首次 Tag 上传 `eb674df5-edb2-47ac-8ec3-e5d4f80f32db` 均已 `Drop`）。
+- [x] **完整发布制品集合（远端同步核验）**：直连 `https://repo1.maven.org/maven2/io/github/codingox/` 核验 4 个 POM（`deferx-parent` + 3 模块）、9 个 JAR（各模块主 JAR、`-sources.jar`、`-javadoc.jar`）以及全部对应 `.sha1` 与 `deferx-parent` `.asc` 均返回 `HTTP 200`（`MISSING=0`）；下载的 4 个 POM 均含 `<tag>v0.1.0-RC1</tag>`。
+- [x] **正式发布后独立消费者验收**：在 JDK 17.0.15 下使用全新空本地 Maven 仓库（`-Dmaven.repo.local=.../scratch/clean-m2-rc1`，不含任何本地 SNAPSHOT）显式传入 `-Ddeferx.version=0.1.0-RC1`（经本机 Maven `settings.xml` 所配置的远端镜像解析下载已同步制品）运行两个独立示范工程：`examples/order-timeout-demo` **24/0/0/0**（MySQL 8.0 / MySQL 5.7 / PostgreSQL 15 各 7 项 + 契约单测 3 项，BUILD SUCCESS），`examples/kotlin-demo` **10/0/0/0**（PostgreSQL 15 与 MySQL 8.0 各 5 项，BUILD SUCCESS）。
+- [ ] **分发许可确认**：MITNC-1.1（`LicenseRef-MITNC-1.1`，源码可用、非 OSI 开源）已随 Deployment `39551248-eb6f-4238-b154-1d7a8cf88152` 发布上线；转正式版 `0.1.0` 前或需书面留痕时，请确认其限制与 Sonatype [制品分发条款](https://central.sonatype.org/publish/producer-terms/#b-license-grant)兼容。
+- [x] **发布后收尾**：`0.1.0-RC1` 状态已更新为 `2026-12-28` 已发布并留存 Deployment ID `39551248-eb6f-4238-b154-1d7a8cf88152` 与 `repo1.maven.org` 验收结果；既有源码 Javadoc 的缺注释/缺 `@param` 警告不影响本次发版，后续按需清理。
