@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -56,7 +57,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
     private final Duration successRetention;
     private final Duration cancelledRetention;
     private final Optional<Duration> failedRetention;
-    private final DeferXTaskRepository taskRepository;
+    private final CleanupTaskStore taskStore;
     private final int batchLimit;
     private final int roundLimit;
     private final Object lifecycleLock = new Object();
@@ -71,18 +72,37 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
     private volatile List<Short> lastQueriedStatuses = List.of();
 
     public DeferXCleanup(DeferXJdbcResources resources, DeferXProperties properties) {
-        this(properties, new DeferXTaskRepository(resources));
+        this(resources, properties, new DeferXTaskRepository(resources));
     }
 
-    public DeferXCleanup(DeferXProperties properties, DeferXTaskRepository taskRepository) {
-        this(properties, taskRepository, INTERNAL_BATCH_LIMIT, INTERNAL_ROUND_LIMIT);
+    public DeferXCleanup(
+            DeferXJdbcResources resources, DeferXProperties properties, DeferXTaskRepository taskRepository) {
+        this(resources, properties, taskRepository, INTERNAL_BATCH_LIMIT, INTERNAL_ROUND_LIMIT);
     }
 
     /**
      * 供内部测试覆写批/轮预算上限，不增加公开配置项。
      */
     public DeferXCleanup(
-            DeferXProperties properties, DeferXTaskRepository taskRepository, int batchLimit, int roundLimit) {
+            DeferXJdbcResources resources,
+            DeferXProperties properties,
+            DeferXTaskRepository taskRepository,
+            int batchLimit,
+            int roundLimit) {
+        this(properties, new JdbcCleanupTaskStore(resources, taskRepository), batchLimit, roundLimit);
+    }
+
+    /**
+     * 包私有测试构造器：注入 {@link CleanupTaskStore} 窄接缝，支持无 JDBC 代理的纯内存行为验证。
+     */
+    DeferXCleanup(DeferXProperties properties, CleanupTaskStore taskStore) {
+        this(properties, taskStore, INTERNAL_BATCH_LIMIT, INTERNAL_ROUND_LIMIT);
+    }
+
+    /**
+     * 包私有完整构造器：注入 {@link CleanupTaskStore} 与自定义批/轮上限。
+     */
+    DeferXCleanup(DeferXProperties properties, CleanupTaskStore taskStore, int batchLimit, int roundLimit) {
         if (batchLimit < 1) {
             throw new IllegalArgumentException("batchLimit 必须大于等于 1，当前: " + batchLimit);
         }
@@ -98,7 +118,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
         this.cancelledRetention = requireAtLeastOneMillis(
                 cleanup.getCancelledRetention(), "deferx.cleanup.cancelled-retention");
         this.failedRetention = parseFailedRetention(cleanup.getFailedRetention());
-        this.taskRepository = taskRepository;
+        this.taskStore = Objects.requireNonNull(taskStore, "taskStore 不能为空");
         this.batchLimit = batchLimit;
         this.roundLimit = roundLimit;
     }
@@ -305,7 +325,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
                 StatusPlan plan = plans.get(i);
                 int want = Math.min(batchLimit, remainingBudget);
                 try {
-                    Instant dbNow = taskRepository.queryWorkerDbNow();
+                    Instant dbNow = taskStore.queryDbNow();
                     Optional<Instant> cutoffOpt = computeSafeCutoff(dbNow, plan.retention());
                     if (cutoffOpt.isEmpty()) {
                         done[i] = true;
@@ -314,12 +334,12 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
                     Instant cutoff = cutoffOpt.get();
                     queried.add(plan.status());
                     limits.add(want);
-                    List<UUID> ids = taskRepository.listFinishedIds(plan.status(), cutoff, want);
+                    List<UUID> ids = taskStore.listFinishedIds(plan.status(), cutoff, want);
                     if (ids.isEmpty()) {
                         done[i] = true;
                         continue;
                     }
-                    int n = taskRepository.deleteFinishedBounded(ids, plan.status(), cutoff);
+                    int n = taskStore.deleteFinishedBounded(ids, plan.status(), cutoff);
                     deleted += n;
                     // 无论实际删除几行，均按扫描候选数扣减单轮预算，防止并发零行删除突破上限或死循环
                     remainingBudget -= ids.size();

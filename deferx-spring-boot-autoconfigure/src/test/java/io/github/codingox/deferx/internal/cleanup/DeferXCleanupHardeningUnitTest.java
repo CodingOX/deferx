@@ -22,6 +22,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,13 +42,15 @@ class DeferXCleanupHardeningUnitTest {
         List<Integer> statementTimeouts = new CopyOnWriteArrayList<>();
         List<String> executedSqls = new CopyOnWriteArrayList<>();
         AtomicBoolean returnedOnce = new AtomicBoolean(false);
+        AtomicInteger txBegins = new AtomicInteger();
+        AtomicInteger txCommits = new AtomicInteger();
 
         DataSource ds = (DataSource) Proxy.newProxyInstance(
                 DataSource.class.getClassLoader(),
                 new Class<?>[]{DataSource.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getConnection" -> newPostgresConnection(
-                            candidateId, statementTimeouts, executedSqls, returnedOnce);
+                            candidateId, statementTimeouts, executedSqls, returnedOnce, txBegins, txCommits);
                     case "toString" -> "CleanupPgTimeoutStubDs";
                     case "hashCode" -> System.identityHashCode(proxy);
                     case "equals" -> proxy == args[0];
@@ -67,6 +70,10 @@ class DeferXCleanupHardeningUnitTest {
         int deleted = cleanup.runOnce();
 
         assertThat(deleted).isEqualTo(1);
+        assertThat(txBegins.get())
+                .as("JdbcCleanupTaskStore 必须通过 REQUIRES_NEW 独立短事务执行终态删除")
+                .isEqualTo(1);
+        assertThat(txCommits.get()).isEqualTo(1);
         assertThat(statementTimeouts)
                 .as("清理器取时、候选查询及删除语句均必须设置有限 queryTimeout")
                 .isNotEmpty()
@@ -82,7 +89,9 @@ class DeferXCleanupHardeningUnitTest {
             UUID candidateId,
             List<Integer> statementTimeouts,
             List<String> executedSqls,
-            AtomicBoolean returnedOnce) {
+            AtomicBoolean returnedOnce,
+            AtomicInteger txBegins,
+            AtomicInteger txCommits) {
         boolean[] autoCommit = {true};
         boolean[] closed = {false};
         return (Connection) Proxy.newProxyInstance(
@@ -136,7 +145,11 @@ class DeferXCleanupHardeningUnitTest {
                     }
                     case "getAutoCommit" -> autoCommit[0];
                     case "setAutoCommit" -> {
-                        autoCommit[0] = (Boolean) args[0];
+                        boolean next = (Boolean) args[0];
+                        if (autoCommit[0] && !next) {
+                            txBegins.incrementAndGet();
+                        }
+                        autoCommit[0] = next;
                         yield null;
                     }
                     case "isClosed" -> closed[0];
@@ -144,7 +157,11 @@ class DeferXCleanupHardeningUnitTest {
                         closed[0] = true;
                         yield null;
                     }
-                    case "commit", "rollback" -> null;
+                    case "commit" -> {
+                        txCommits.incrementAndGet();
+                        yield null;
+                    }
+                    case "rollback" -> null;
                     default -> defaultReturn(method.getReturnType());
                 });
     }

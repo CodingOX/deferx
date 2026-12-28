@@ -6,6 +6,7 @@ import io.github.codingox.deferx.DeferXType;
 import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.cleanup.DeferXCleanup;
+import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.worker.DeferXWorker;
 import io.github.codingox.deferx.probe.AuthoritativeDdlLoader;
@@ -76,6 +77,7 @@ class PostgresIssue12CleanupContainerTest {
     private static DriverManagerDataSource dataSource;
     private static ConfigurableApplicationContext context;
     private static DeferXCleanup cleanup;
+    private static DeferXJdbcResources jdbcResources;
     private static DeferXTaskRepository taskRepository;
     private static DeferXScheduler scheduler;
 
@@ -107,6 +109,7 @@ class PostgresIssue12CleanupContainerTest {
                 "--deferx.cleanup.failed-retention=never"
         );
         cleanup = context.getBean(DeferXCleanup.class);
+        jdbcResources = context.getBean(DeferXJdbcResources.class);
         taskRepository = context.getBean(DeferXTaskRepository.class);
         scheduler = context.getBean(DeferXScheduler.class);
         assertThat(context.getBean(DeferXWorker.class).isRunning()).isFalse();
@@ -228,7 +231,7 @@ class PostgresIssue12CleanupContainerTest {
         props.getCleanup().setSuccessRetention(Duration.ofHours(1));
         props.getCleanup().setCancelledRetention(Duration.ofHours(2));
         props.getCleanup().setFailedRetention("3h");
-        DeferXCleanup distinct = new DeferXCleanup(props, taskRepository);
+        DeferXCleanup distinct = new DeferXCleanup(jdbcResources, props, taskRepository);
 
         Instant now = taskRepository.queryDbNow();
         UUID successExpired = UUID.randomUUID();
@@ -271,7 +274,7 @@ class PostgresIssue12CleanupContainerTest {
         smallProps.getCleanup().setSuccessRetention(Duration.ofHours(1));
         smallProps.getCleanup().setCancelledRetention(Duration.ofHours(1));
         smallProps.getCleanup().setFailedRetention("never");
-        DeferXCleanup smallBudget = new DeferXCleanup(smallProps, taskRepository, 32, 256);
+        DeferXCleanup smallBudget = new DeferXCleanup(jdbcResources, smallProps, taskRepository, 32, 256);
 
         try (Connection conn = openIndependent()) {
             for (int i = 0; i < 40; i++) {
@@ -384,8 +387,8 @@ class PostgresIssue12CleanupContainerTest {
         props.getCleanup().setSuccessRetention(Duration.ofHours(1));
         props.getCleanup().setCancelledRetention(Duration.ofHours(1));
         props.getCleanup().setFailedRetention("never");
-        DeferXCleanup peerA = new DeferXCleanup(props, taskRepository);
-        DeferXCleanup peerB = new DeferXCleanup(props, taskRepository);
+        DeferXCleanup peerA = new DeferXCleanup(jdbcResources, props, taskRepository);
+        DeferXCleanup peerB = new DeferXCleanup(jdbcResources, props, taskRepository);
         CountDownLatch gate = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {
@@ -424,7 +427,7 @@ class PostgresIssue12CleanupContainerTest {
         props.getCleanup().setSuccessRetention(Duration.ofHours(1));
         props.getCleanup().setCancelledRetention(Duration.ofHours(1));
         props.getCleanup().setFailedRetention("never");
-        DeferXCleanup scheduled = new DeferXCleanup(props, taskRepository);
+        DeferXCleanup scheduled = new DeferXCleanup(jdbcResources, props, taskRepository);
         scheduled.start();
         try {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
