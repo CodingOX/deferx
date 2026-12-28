@@ -95,34 +95,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             DeferXJdbcResources resources,
             DeferXEventRegistry eventRegistry,
             DeferXProperties properties,
-            DeferXEventCodec eventCodec) {
-        this(resources, eventRegistry, properties, eventCodec, new DeferXTaskRepository(resources), null);
-    }
-
-    public DeferXWorker(
-            DeferXJdbcResources resources,
-            DeferXEventRegistry eventRegistry,
-            DeferXProperties properties,
-            DeferXEventCodec eventCodec,
-            DeferXRedisIndex redisIndex) {
-        this(resources, eventRegistry, properties, eventCodec, new DeferXTaskRepository(resources), redisIndex);
-    }
-
-    public DeferXWorker(
-            DeferXJdbcResources resources,
-            DeferXEventRegistry eventRegistry,
-            DeferXProperties properties,
-            DeferXEventCodec eventCodec,
-            DeferXTaskRepository taskRepository,
-            DeferXRedisIndex redisIndex) {
-        this(resources, eventRegistry, properties, eventCodec, taskRepository, redisIndex,
-                List.of(), WorkerObservability.MetricsSink.NO_OP);
-    }
-
-    public DeferXWorker(
-            DeferXJdbcResources resources,
-            DeferXEventRegistry eventRegistry,
-            DeferXProperties properties,
             DeferXEventCodec eventCodec,
             DeferXTaskRepository taskRepository,
             DeferXRedisIndex redisIndex,
@@ -424,8 +396,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     public RedisHeadWait lastRedisHeadWait() {
         return discoveryPacer.lastRedisHeadWait();
     }
-
-    public record RedisHeadWait(long score, int subscriptionAcks) {}
 
     /** 测试可见接缝：最近进入空扫描等待时，该循环已处理完的 Redis 弹出成员数。 */
     public int redisPopsAtLastIdle() {

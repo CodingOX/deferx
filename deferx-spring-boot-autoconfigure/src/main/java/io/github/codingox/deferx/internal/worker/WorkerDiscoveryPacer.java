@@ -1,7 +1,6 @@
 package io.github.codingox.deferx.internal.worker;
 
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
-import io.github.codingox.deferx.internal.worker.DeferXWorker.RedisHeadWait;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoveryEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ReadIdsResult;

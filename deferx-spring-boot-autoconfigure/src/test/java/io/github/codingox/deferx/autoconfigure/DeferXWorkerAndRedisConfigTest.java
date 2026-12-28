@@ -160,6 +160,103 @@ class DeferXWorkerAndRedisConfigTest {
     }
 
     @Test
+    void shouldRejectInvalidGlobalRetryPropertiesAtStartup() {
+        String[][] invalidCases = {
+                {"deferx.retry.max-attempts=0", "deferx.retry.max-attempts"},
+                {"deferx.retry.max-attempts=-1", "deferx.retry.max-attempts"},
+                {"deferx.retry.initial-backoff=0s", "deferx.retry.initial-backoff"},
+                {"deferx.retry.initial-backoff=-1s", "deferx.retry.initial-backoff"},
+                {"deferx.retry.max-backoff=0s", "deferx.retry.max-backoff"},
+                {"deferx.retry.max-backoff=-1s", "deferx.retry.max-backoff"},
+                {"deferx.retry.initial-backoff=2m", "deferx.retry.initial-backoff"}
+        };
+        for (String[] item : invalidCases) {
+            new ApplicationContextRunner()
+                    .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                    .withUserConfiguration(StubJdbcOnlyBeans.class)
+                    .withPropertyValues(
+                            "deferx.redis.enabled=false",
+                            "deferx.worker.enabled=false",
+                            "deferx.cleanup.enabled=false",
+                            item[0]
+                    )
+                    .run(context -> {
+                        assertThat(context.getStartupFailure())
+                                .as("非法全局重试配置 %s 应在启动期失败", item[0])
+                                .isNotNull();
+                        assertThat(hasCauseOfType(context.getStartupFailure(), IllegalStateException.class))
+                                .as("非法全局重试配置 %s 应抛 IllegalStateException，实际：%s",
+                                        item[0], flattenMessages(context.getStartupFailure()))
+                                .isTrue();
+                        assertThat(flattenMessages(context.getStartupFailure()))
+                                .contains(item[1]);
+                    });
+        }
+
+        // 显式 null 退避值：确认 DeferXWorker 构造期不会抢先抛 NPE，而在启动校验阶段报明确 IllegalStateException
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withBean("nullInitialBackoffCustomizer", org.springframework.beans.factory.config.BeanPostProcessor.class,
+                        () -> new org.springframework.beans.factory.config.BeanPostProcessor() {
+                            @Override
+                            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                                if (bean instanceof DeferXProperties props) {
+                                    props.getRetry().setInitialBackoff(null);
+                                }
+                                return bean;
+                            }
+                        })
+                .withPropertyValues("deferx.redis.enabled=false", "deferx.worker.enabled=false", "deferx.cleanup.enabled=false")
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).isNotNull();
+                    assertThat(hasCauseOfType(context.getStartupFailure(), IllegalStateException.class)).isTrue();
+                    assertThat(hasCauseOfType(context.getStartupFailure(), NullPointerException.class)).isFalse();
+                    assertThat(flattenMessages(context.getStartupFailure())).contains("deferx.retry.initial-backoff");
+                });
+
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withBean("nullMaxBackoffCustomizer", org.springframework.beans.factory.config.BeanPostProcessor.class,
+                        () -> new org.springframework.beans.factory.config.BeanPostProcessor() {
+                            @Override
+                            public Object postProcessAfterInitialization(Object bean, String beanName) {
+                                if (bean instanceof DeferXProperties props) {
+                                    props.getRetry().setMaxBackoff(null);
+                                }
+                                return bean;
+                            }
+                        })
+                .withPropertyValues("deferx.redis.enabled=false", "deferx.worker.enabled=false", "deferx.cleanup.enabled=false")
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).isNotNull();
+                    assertThat(hasCauseOfType(context.getStartupFailure(), IllegalStateException.class)).isTrue();
+                    assertThat(hasCauseOfType(context.getStartupFailure(), NullPointerException.class)).isFalse();
+                    assertThat(flattenMessages(context.getStartupFailure())).contains("deferx.retry.max-backoff");
+                });
+    }
+
+    @Test
+    void shouldAllowSubMillisecondPositiveScanIntervalAtStartup() {
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DeferXAutoConfiguration.class))
+                .withUserConfiguration(StubJdbcOnlyBeans.class)
+                .withPropertyValues(
+                        "deferx.redis.enabled=false",
+                        "deferx.worker.enabled=false",
+                        "deferx.cleanup.enabled=false",
+                        "deferx.worker.scan-interval=PT0.0005S"
+                )
+                .run(context -> {
+                    assertThat(context.getStartupFailure())
+                            .as("正时长亚毫秒 scan-interval 符合文档契约，启动应通过")
+                            .isNull();
+                    assertThat(context.getBean(DeferXWorker.class)).isNotNull();
+                });
+    }
+
+    @Test
     void shouldRejectInvalidCleanupPropertiesAtStartup() {
         String[][] invalidCases = {
                 {"--deferx.cleanup.interval=0s"},

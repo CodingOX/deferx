@@ -1,7 +1,6 @@
 package io.github.codingox.deferx.internal.worker;
 
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
-import io.github.codingox.deferx.internal.worker.DeferXWorker.RedisHeadWait;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoveryEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
@@ -349,6 +348,40 @@ class WorkerDiscoveryPacerUnitTest {
         pacer.wake();
         assertThat(exited.await(2, TimeUnit.SECONDS)).isTrue();
         assertThat(pacer.fullLoadSkipCount()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldFloorSubMillisecondScanIntervalWaitAtOneMillisecond() {
+        Duration subMs = Duration.ofNanos(500_000);
+        FakeWorkerLeaseStore store = new FakeWorkerLeaseStore();
+        WorkerObservability observability = new WorkerObservability();
+        List<Long> waitMillisSeen = new CopyOnWriteArrayList<>();
+        observability.setDiagnosticObserver(new WorkerDiagnosticObserver() {
+            @Override
+            public void onIdleWaitEntered(long waitMillis, int availableSlots) {
+                waitMillisSeen.add(waitMillis);
+            }
+        });
+
+        WorkerDiscoveryPacer dbPacer = new WorkerDiscoveryPacer(
+                store, null, observability, subMs, subMs);
+        assertThat(dbPacer.computeZeroClaimBackoff(false))
+                .as("亚毫秒 scan-interval 零领取退避应按 1ms 托底")
+                .isEqualTo(Duration.ofMillis(1));
+        dbPacer.awaitEmptyDiscovery(dbPacer.observeBeforeRound(), () -> true, () -> 1);
+        assertThat(waitMillisSeen)
+                .as("亚毫秒 scan-interval 进入空闲等待时必须按 1ms 托底，不得 0ms 忙等")
+                .containsExactly(1L);
+
+        StubRedisIndex redis = new StubRedisIndex(
+                new AtomicReference<>(List.of()), new AtomicReference<>(null), new AtomicBoolean(false));
+        AtomicLong nanos = new AtomicLong(1_000_000L);
+        WorkerDiscoveryPacer redisPacer = new WorkerDiscoveryPacer(
+                store, redis, new WorkerObservability(), subMs, subMs,
+                nanos::get, () -> 1_700_000_000_000L);
+        assertThat(redisPacer.planEmptyDiscoveryWait(0).timeout())
+                .as("Redis 模式下亚毫秒 scan-interval 的等待计划同样应按 1ms 托底")
+                .isEqualTo(Duration.ofMillis(1));
     }
 
     private static final class StubRedisIndex implements DeferXRedisIndex {
