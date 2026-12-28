@@ -330,6 +330,7 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
         String upper = sql.toUpperCase(Locale.ROOT);
         boolean insert = upper.startsWith("INSERT ");
         boolean lock = upper.contains("FOR UPDATE");
+        boolean readMutationRow = upper.startsWith("SELECT ") && upper.contains("SCHEDULED_AT");
         boolean cancel = upper.contains("STATUS` = 3") || upper.contains("STATUS = 3");
         boolean reschedule = upper.contains("EXECUTE_AT");
         return (PreparedStatement) Proxy.newProxyInstance(
@@ -339,6 +340,9 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
                     case "executeQuery" -> {
                         if (lock) {
                             lockCalls.incrementAndGet();
+                            yield mutationRowResultSet(task);
+                        }
+                        if (readMutationRow) {
                             yield mutationRowResultSet(task);
                         }
                         yield emptyResultSet();

@@ -60,12 +60,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -110,7 +113,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private final Duration defaultInitialBackoff;
     private final Duration defaultMaxBackoff;
     private final Semaphore slots;
-    private final ConcurrentMap<UUID, ClaimedTask> inFlight = new ConcurrentHashMap<>();
+    private final ConcurrentMap<UUID, RenewLeaseHandle> inFlight = new ConcurrentHashMap<>();
     private final DeferXTaskRepository taskRepository;
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
@@ -141,7 +144,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private volatile long nextDbFallbackNanos;
     private Thread loopThread;
     private volatile ThreadPoolExecutor execPool;
-    private volatile ScheduledExecutorService renewScheduler;
+    private volatile ScheduledThreadPoolExecutor renewScheduler;
     private volatile ScheduledExecutorService recoveryScheduler;
 
     public DeferXWorker(
@@ -323,14 +326,17 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
     }
 
-    private ScheduledExecutorService newRenewScheduler() {
+    private ScheduledThreadPoolExecutor newRenewScheduler() {
         AtomicInteger renewThreadSeq = new AtomicInteger();
-        // 续租并发与执行槽同宽：单个任务的行锁等待不能占满全部续租能力
-        return Executors.newScheduledThreadPool(Math.max(1, concurrency), r -> {
+        // 续租并发与执行槽同宽：单个任务的行锁等待不能占满全部续租能力；
+        // 开启 removeOnCancelPolicy 确保短任务完成后取消的续租任务立即移出延迟队列，不积压内存。
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(Math.max(1, concurrency), r -> {
             Thread t = new Thread(r, "deferx-worker-renew-" + renewThreadSeq.incrementAndGet());
             t.setDaemon(true);
             return t;
         });
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
     }
 
     private ScheduledExecutorService newRecoveryScheduler() {
@@ -880,8 +886,10 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             completeRoutingFailure(claimed);
             return;
         }
-        // 先按本轮领取登记，避免解码停顿期间被同任务新领取覆盖后续续租表项
-        inFlight.put(claimed.taskId(), claimed);
+        // 先按本轮领取登记轻量续租句柄（不含载荷），避免解码停顿期间被同任务新领取覆盖后续续租表项
+        RenewLeaseHandle renewHandle = new RenewLeaseHandle(
+                claimed.taskId(), claimed.claimToken(), claimed.ownershipLost());
+        inFlight.put(claimed.taskId(), renewHandle);
         try {
             Object event;
             try {
@@ -899,7 +907,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 completeDecodeFailure(claimed, metadata, ex);
                 return;
             }
-            scheduleNextRenew(claimed);
+            scheduleNextRenew(renewHandle);
             // 领取提交确认之后、监听入口计时之前触发，仅供受控注入交接等待
             notifyBeforeHandoffSafely(claimed);
             if (claimed.ownershipLost().get()) {
@@ -922,57 +930,73 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             }
             completeOrdinaryFailure(claimed, metadata, failure);
         } finally {
-            inFlight.remove(claimed.taskId(), claimed);
+            // 立即取消本轮在途续租定时任务并清理队列引用，防止已完成任务的定时闭包长期滞留
+            renewHandle.finish();
+            inFlight.remove(claimed.taskId(), renewHandle);
         }
     }
 
     /**
-     * 按 renew-interval 为在途任务排队下一次续租。在途续租未结束前不重叠发起；已明确失权后不再续租。
+     * 按 renew-interval 为在途任务排队下一次续租。在途续租未结束前不重叠发起；已明确失权或完成后不再续租。
      */
-    private void scheduleNextRenew(ClaimedTask claimed) {
-        ScheduledExecutorService scheduler = renewScheduler;
-        if (scheduler == null || claimed.ownershipLost().get() || inFlight.get(claimed.taskId()) != claimed) {
+    private void scheduleNextRenew(RenewLeaseHandle handle) {
+        ScheduledThreadPoolExecutor scheduler = renewScheduler;
+        if (scheduler == null || !handle.isActive() || inFlight.get(handle.taskId()) != handle) {
             return;
         }
         try {
-            scheduler.schedule(() -> runOneRenew(claimed), renewInterval.toMillis(), TimeUnit.MILLISECONDS);
+            ScheduledFuture<?> future = scheduler.schedule(
+                    () -> runOneRenew(handle), renewInterval.toMillis(), TimeUnit.MILLISECONDS);
+            handle.track(future);
+            if (inFlight.get(handle.taskId()) != handle) {
+                handle.cancelCurrent(future);
+            }
         } catch (RejectedExecutionException ignored) {
             // 续租调度器已关停，不再发起
         }
     }
 
-    private void runOneRenew(ClaimedTask claimed) {
-        if (claimed.ownershipLost().get() || inFlight.get(claimed.taskId()) != claimed) {
+    private void runOneRenew(RenewLeaseHandle handle) {
+        if (!handle.isActive() || inFlight.get(handle.taskId()) != handle) {
             return;
         }
         try {
-            DbOutcomeKind outcome = renewLease(claimed);
+            DbOutcomeKind outcome = renewLease(handle);
             if (outcome == DbOutcomeKind.EXPLICIT_REFUSAL) {
                 // 仅 DB 锁后明确拒绝才标记失权并停止后续续租
-                claimed.ownershipLost().set(true);
+                handle.ownershipLost().set(true);
+                handle.finish();
                 return;
             }
             if (outcome != DbOutcomeKind.COMMITTED) {
                 log.warn("DeferX 续租未确认成功（不视为明确失权）: taskId="
-                        + claimed.taskId() + ", outcome=" + outcome);
+                        + handle.taskId() + ", outcome=" + outcome);
             }
         } catch (RuntimeException ex) {
             // 锁超时或 SQL 异常不是明确失权，由独立恢复流程按 DB 实际租约处理
-            log.warn("DeferX 续租失败: " + claimed.taskId(), ex);
+            log.warn("DeferX 续租失败: " + handle.taskId(), ex);
         } finally {
-            if (!claimed.ownershipLost().get() && inFlight.get(claimed.taskId()) == claimed) {
-                scheduleNextRenew(claimed);
+            if (handle.isActive() && inFlight.get(handle.taskId()) == handle) {
+                scheduleNextRenew(handle);
             }
         }
     }
 
     /**
-     * 短事务锁主键后另采 DB 时间：租约仍有效才延长；跨过旧租约则明确拒绝，影响行数 0，租约保持原值。
+     * 兼容既有反射单测的续租入口。
      */
     private DbOutcomeKind renewLease(ClaimedTask claimed) {
+        return renewLease(new RenewLeaseHandle(
+                claimed.taskId(), claimed.claimToken(), claimed.ownershipLost()));
+    }
+
+    /**
+     * 短事务锁主键后另采 DB 时间：租约仍有效才延长；跨过旧租约则明确拒绝，影响行数 0，租约保持原值。
+     */
+    private DbOutcomeKind renewLease(RenewLeaseHandle handle) {
         TxResult<Boolean> result = executeShortTx(
-                DbOperation.RENEW, claimed.taskId(), claimed.claimToken(), ctx -> {
-                    var locked = taskRepository.lockByIdForUpdate(claimed.taskId());
+                DbOperation.RENEW, handle.taskId(), handle.claimToken(), ctx -> {
+                    var locked = taskRepository.lockByIdForUpdate(handle.taskId());
                     if (locked.isEmpty()) {
                         ctx.setDetail("row-missing");
                         return TxDecision.refused();
@@ -985,7 +1009,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                         ctx.setDetail("status-not-processing");
                         return TxDecision.refused();
                     }
-                    if (!claimed.claimToken().equals(row.claimToken())) {
+                    if (!handle.claimToken().equals(row.claimToken())) {
                         ctx.setDetail("token-mismatch");
                         return TxDecision.refused();
                     }
@@ -1004,7 +1028,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     }
                     ctx.markWriteStarted();
                     boolean updated = taskRepository.markLeaseRenewed(
-                            claimed.taskId(), claimed.claimToken(), newLease, dbNow);
+                            handle.taskId(), handle.claimToken(), newLease, dbNow);
                     if (!updated) {
                         ctx.setDetail("update-zero-rows");
                         return TxDecision.refused();
@@ -2070,6 +2094,64 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 String detail) {
             return new TxResult<>(outcome, null, error,
                     durationNanos, null, eventType, taskExecuteAt, dbNowAfterLock, detail);
+        }
+    }
+
+    /**
+     * 轻量续租句柄：仅持有任务标识、本轮领取标识、失权状态与在途定时 Future，
+     * 绝不引用 {@link ClaimedTask} 或原始载荷，确保短任务完成后可立刻取消并释放堆内存。
+     */
+    private static final class RenewLeaseHandle {
+        private final UUID taskId;
+        private final UUID claimToken;
+        private final AtomicBoolean ownershipLost;
+        private final AtomicBoolean finished = new AtomicBoolean(false);
+        private final AtomicReference<ScheduledFuture<?>> nextRenew = new AtomicReference<>();
+
+        private RenewLeaseHandle(UUID taskId, UUID claimToken, AtomicBoolean ownershipLost) {
+            this.taskId = taskId;
+            this.claimToken = claimToken;
+            this.ownershipLost = ownershipLost;
+        }
+
+        UUID taskId() {
+            return taskId;
+        }
+
+        UUID claimToken() {
+            return claimToken;
+        }
+
+        AtomicBoolean ownershipLost() {
+            return ownershipLost;
+        }
+
+        boolean isActive() {
+            return !finished.get() && !ownershipLost.get();
+        }
+
+        void track(ScheduledFuture<?> future) {
+            ScheduledFuture<?> previous = nextRenew.getAndSet(future);
+            if (previous != null && previous != future) {
+                previous.cancel(false);
+            }
+            if (!isActive() && nextRenew.compareAndSet(future, null)) {
+                future.cancel(false);
+            }
+        }
+
+        void cancelCurrent(ScheduledFuture<?> future) {
+            if (nextRenew.compareAndSet(future, null)) {
+                future.cancel(false);
+            }
+        }
+
+        void finish() {
+            finished.set(true);
+            ScheduledFuture<?> current = nextRenew.getAndSet(null);
+            if (current != null) {
+                current.cancel(false);
+            }
         }
     }
 

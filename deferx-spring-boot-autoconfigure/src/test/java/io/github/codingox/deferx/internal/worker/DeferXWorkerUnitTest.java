@@ -419,33 +419,42 @@ class DeferXWorkerUnitTest {
             }
         });
 
-        Class<?> claimedType = claimedTaskType();
-        Object claimed = newClaimedTask(claimedType, taskId, token, "TEST_UNIT", "{\"value\":\"ok\"}");
+        Class<?> renewHandleType = null;
+        for (Class<?> nested : DeferXWorker.class.getDeclaredClasses()) {
+            if ("RenewLeaseHandle".equals(nested.getSimpleName())) {
+                renewHandleType = nested;
+                break;
+            }
+        }
+        assertThat(renewHandleType).isNotNull();
+        AtomicBoolean ownershipLost = new AtomicBoolean(false);
+        Constructor<?> handleCtor = renewHandleType.getDeclaredConstructor(
+                UUID.class, UUID.class, AtomicBoolean.class);
+        handleCtor.setAccessible(true);
+        Object renewHandle = handleCtor.newInstance(taskId, token, ownershipLost);
         Field inFlightField = DeferXWorker.class.getDeclaredField("inFlight");
         inFlightField.setAccessible(true);
         @SuppressWarnings("unchecked")
         Map<UUID, Object> inFlight = (Map<UUID, Object>) inFlightField.get(worker);
-        inFlight.put(taskId, claimed);
+        inFlight.put(taskId, renewHandle);
 
-        Method runOneRenew = DeferXWorker.class.getDeclaredMethod("runOneRenew", claimedType);
+        Method runOneRenew = DeferXWorker.class.getDeclaredMethod("runOneRenew", renewHandleType);
         runOneRenew.setAccessible(true);
-        runOneRenew.invoke(worker, claimed);
+        runOneRenew.invoke(worker, renewHandle);
         assertThat(events).hasSize(1);
         assertThat(events.get(0).outcome()).isEqualTo(DbOutcomeKind.DB_LOCK_OR_SQL_FAILED);
-        Method ownershipLost = claimedType.getDeclaredMethod("ownershipLost");
-        ownershipLost.setAccessible(true);
-        assertThat(((AtomicBoolean) ownershipLost.invoke(claimed)).get())
+        assertThat(ownershipLost.get())
                 .as("锁/SQL 失败不得置明确失权")
                 .isFalse();
 
-        runOneRenew.invoke(worker, claimed);
+        runOneRenew.invoke(worker, renewHandle);
         assertThat(events).hasSize(2);
         assertThat(events.get(1).outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
-        assertThat(((AtomicBoolean) ownershipLost.invoke(claimed)).get())
+        assertThat(ownershipLost.get())
                 .as("DB 明确拒绝必须置失权标记以停止续租")
                 .isTrue();
 
-        runOneRenew.invoke(worker, claimed);
+        runOneRenew.invoke(worker, renewHandle);
         assertThat(events)
                 .as("明确失权后再次触发 runOneRenew 必须直接跳过")
                 .hasSize(2);

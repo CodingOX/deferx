@@ -305,7 +305,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
                 StatusPlan plan = plans.get(i);
                 int want = Math.min(batchLimit, remainingBudget);
                 try {
-                    Instant dbNow = taskRepository.queryDbNow();
+                    Instant dbNow = taskRepository.queryWorkerDbNow();
                     Optional<Instant> cutoffOpt = computeSafeCutoff(dbNow, plan.retention());
                     if (cutoffOpt.isEmpty()) {
                         done[i] = true;
@@ -319,7 +319,7 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
                         done[i] = true;
                         continue;
                     }
-                    int n = taskRepository.deleteFinished(ids, plan.status(), cutoff);
+                    int n = taskRepository.deleteFinishedBounded(ids, plan.status(), cutoff);
                     deleted += n;
                     // 无论实际删除几行，均按扫描候选数扣减单轮预算，防止并发零行删除突破上限或死循环
                     remainingBudget -= ids.size();

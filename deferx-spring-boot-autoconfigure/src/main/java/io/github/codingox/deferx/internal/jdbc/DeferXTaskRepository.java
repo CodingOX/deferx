@@ -5,6 +5,9 @@ import io.github.codingox.deferx.DeferXSnapshot;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.nio.ByteBuffer;
@@ -315,6 +318,20 @@ public final class DeferXTaskRepository {
             WHERE event_type = ? AND active_key = ? AND status IN (0, 1)
             """;
 
+    private static final String MYSQL_FIND_MUTATION_BY_ID_SQL = """
+            SELECT id, `status`, attempts,
+                   DATE_FORMAT(scheduled_at, '%Y-%m-%dT%H:%i:%s.%f') AS scheduled_at,
+                   DATE_FORMAT(execute_at, '%Y-%m-%dT%H:%i:%s.%f') AS execute_at
+            FROM deferx_task
+            WHERE id = ?
+            """;
+
+    private static final String POSTGRES_FIND_MUTATION_BY_ID_SQL = """
+            SELECT id, status, attempts, scheduled_at, execute_at
+            FROM deferx_task
+            WHERE id = ?
+            """;
+
     private static final String MYSQL_LOCK_MUTATION_BY_ID_SQL = """
             SELECT id, `status`, attempts,
                    DATE_FORMAT(scheduled_at, '%Y-%m-%dT%H:%i:%s.%f') AS scheduled_at,
@@ -374,8 +391,10 @@ public final class DeferXTaskRepository {
     private final DataSource dataSource;
     private final DeferXDatabaseDialect dialect;
     private final DeferXDbTimeouts dbTimeouts;
+    private final TransactionTemplate cleanupTxTemplate;
     private final String mysqlListDueSql;
     private final String mysqlListExpiredProcessingSql;
+    private final String mysqlListFinishedSql;
 
     public DeferXTaskRepository(DeferXJdbcResources resources) {
         this(resources, DeferXDbTimeouts.defaults());
@@ -386,9 +405,19 @@ public final class DeferXTaskRepository {
         this.dataSource = resources.transactionDataSource();
         this.dialect = resources.dialect();
         this.dbTimeouts = dbTimeouts != null ? dbTimeouts : DeferXDbTimeouts.defaults();
+        PlatformTransactionManager txManager = resources.transactionManager();
+        if (txManager != null) {
+            TransactionTemplate cleanupTx = new TransactionTemplate(txManager);
+            cleanupTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            cleanupTx.setTimeout(this.dbTimeouts.txTimeoutSeconds());
+            this.cleanupTxTemplate = cleanupTx;
+        } else {
+            this.cleanupTxTemplate = null;
+        }
         long sqlMs = this.dbTimeouts.sqlTimeoutMillis();
         this.mysqlListDueSql = withMysqlMaxExecutionTime(MYSQL_LIST_DUE_SQL, sqlMs);
         this.mysqlListExpiredProcessingSql = withMysqlMaxExecutionTime(MYSQL_LIST_EXPIRED_PROCESSING_SQL, sqlMs);
+        this.mysqlListFinishedSql = withMysqlMaxExecutionTime(MYSQL_LIST_FINISHED_SQL, sqlMs);
     }
 
     private static String withMysqlMaxExecutionTime(String sql, long sqlTimeoutMillis) {
@@ -532,6 +561,14 @@ public final class DeferXTaskRepository {
         DataSourceUtils.applyTransactionTimeout(stmt, dataSource);
     }
 
+    /**
+     * 用户调度路径仅继承当前 Spring 事务剩余超时（外层 {@code @Transactional(timeout=...)} 或自开有限事务），
+     * 不覆盖接入方更紧的限制；无活动事务超时时保持静默。
+     */
+    private void applyTransactionTimeout(Statement stmt) throws SQLException {
+        DataSourceUtils.applyTransactionTimeout(stmt, dataSource);
+    }
+
     private static void restoreMySqlLockWaitQuietly(
             Connection connection, Long previousLockWaitSeconds, int restoreQueryTimeoutSeconds) {
         if (previousLockWaitSeconds == null) {
@@ -627,6 +664,8 @@ public final class DeferXTaskRepository {
             try (Statement stmt = conn.createStatement()) {
                 if (applyWorkerTimeout) {
                     applyWorkerQueryTimeout(stmt);
+                } else {
+                    applyTransactionTimeout(stmt);
                 }
                 try (ResultSet rs = stmt.executeQuery(MYSQL_NOW_SQL)) {
                     if (!rs.next()) {
@@ -639,6 +678,8 @@ public final class DeferXTaskRepository {
         try (Statement stmt = conn.createStatement()) {
             if (applyWorkerTimeout) {
                 applyWorkerQueryTimeout(stmt);
+            } else {
+                applyTransactionTimeout(stmt);
             }
             try (ResultSet rs = stmt.executeQuery(POSTGRES_NOW_SQL)) {
                 if (!rs.next()) {
@@ -694,6 +735,7 @@ public final class DeferXTaskRepository {
                     ? MYSQL_FIND_TERMINAL_FAILED_BY_ID_SQL
                     : POSTGRES_FIND_TERMINAL_FAILED_BY_ID_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 bindUuid(ps, 1, taskId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -727,6 +769,7 @@ public final class DeferXTaskRepository {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
                     ? MYSQL_FIND_ACTIVE_BY_ID_SQL : POSTGRES_FIND_ACTIVE_BY_ID_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyTransactionTimeout(ps);
                 bindUuid(ps, 1, taskId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -751,6 +794,7 @@ public final class DeferXTaskRepository {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
                     ? MYSQL_FIND_ACTIVE_BY_KEY_SQL : POSTGRES_FIND_ACTIVE_BY_KEY_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyTransactionTimeout(ps);
                 ps.setBytes(1, eventTypeName.getBytes(StandardCharsets.UTF_8));
                 ps.setBytes(2, activeKey);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -776,6 +820,7 @@ public final class DeferXTaskRepository {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
                     ? MYSQL_FIND_ACTIVE_ID_BY_KEY_SQL : POSTGRES_FIND_ACTIVE_ID_BY_KEY_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyTransactionTimeout(ps);
                 ps.setBytes(1, eventTypeName.getBytes(StandardCharsets.UTF_8));
                 ps.setBytes(2, activeKey);
                 try (ResultSet rs = ps.executeQuery()) {
@@ -793,6 +838,31 @@ public final class DeferXTaskRepository {
     }
 
     /**
+     * 非锁定按主键读取任务当前状态与执行时间，供 Redis 索引对账使用，避免持有 DB 行锁等待 Redis 网络 IO。
+     */
+    public Optional<MutationRow> findMutationRowById(UUID taskId) {
+        Connection conn = DataSourceUtils.getConnection(dataSource);
+        try {
+            String sql = dialect == DeferXDatabaseDialect.MYSQL
+                    ? MYSQL_FIND_MUTATION_BY_ID_SQL : POSTGRES_FIND_MUTATION_BY_ID_SQL;
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
+                bindUuid(ps, 1, taskId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return Optional.empty();
+                    }
+                    return Optional.of(readMutationRow(rs));
+                }
+            }
+        } catch (SQLException ex) {
+            throw new IllegalStateException("查询 deferx_task 变更行失败: " + ex.getMessage(), ex);
+        } finally {
+            DataSourceUtils.releaseConnection(conn, dataSource);
+        }
+    }
+
+    /**
      * 按主键锁定任务行，供改期/取消在条件更新前读取当前状态。
      */
     public Optional<MutationRow> lockMutationRowById(UUID taskId) {
@@ -801,6 +871,7 @@ public final class DeferXTaskRepository {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
                     ? MYSQL_LOCK_MUTATION_BY_ID_SQL : POSTGRES_LOCK_MUTATION_BY_ID_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyTransactionTimeout(ps);
                 bindUuid(ps, 1, taskId);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
@@ -825,6 +896,7 @@ public final class DeferXTaskRepository {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
                     ? MYSQL_CANCEL_PENDING_SQL : POSTGRES_CANCEL_PENDING_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyTransactionTimeout(ps);
                 bindInstant(ps, 1, dbNow);
                 bindInstant(ps, 2, dbNow);
                 bindUuid(ps, 3, taskId);
@@ -853,6 +925,7 @@ public final class DeferXTaskRepository {
                         ? MYSQL_RESCHEDULE_BACKOFF_SQL : POSTGRES_RESCHEDULE_BACKOFF_SQL;
             }
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyTransactionTimeout(ps);
                 int idx = 1;
                 if (firstWait) {
                     bindInstant(ps, idx++, alignedAt);
@@ -1176,9 +1249,10 @@ public final class DeferXTaskRepository {
         Connection conn = DataSourceUtils.getConnection(dataSource);
         try {
             String sql = dialect == DeferXDatabaseDialect.MYSQL
-                    ? MYSQL_LIST_FINISHED_SQL
+                    ? mysqlListFinishedSql
                     : POSTGRES_LIST_FINISHED_SQL;
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 ps.setShort(1, status);
                 bindInstant(ps, 2, cutoff);
                 ps.setInt(3, limit);
@@ -1198,6 +1272,24 @@ public final class DeferXTaskRepository {
     }
 
     /**
+     * 在独立有界短事务与双库方言锁等待时限内删除过期终态任务；若无事务管理器（仅桩单测）则退化为单语句有限查询超时删除。
+     */
+    public int deleteFinishedBounded(List<UUID> ids, short status, Instant cutoff) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+        if (cleanupTxTemplate == null) {
+            return deleteFinished(ids, status, cutoff);
+        }
+        Integer deleted = cleanupTxTemplate.execute(txStatus -> {
+            try (TxTimeoutScope ignored = applyWorkerTxTimeouts()) {
+                return deleteFinished(ids, status, cutoff);
+            }
+        });
+        return deleted != null ? deleted : 0;
+    }
+
+    /**
      * 删除复核：仅当仍是同一终态且 {@code finished_at < cutoff} 才删除，并发下可影响 0 行。
      */
     public int deleteFinished(List<UUID> ids, short status, Instant cutoff) {
@@ -1208,6 +1300,7 @@ public final class DeferXTaskRepository {
         try {
             String sql = buildDeleteFinishedSql(ids.size());
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                applyWorkerQueryTimeout(ps);
                 int index = 1;
                 for (UUID id : ids) {
                     bindUuid(ps, index++, id);
@@ -1240,7 +1333,7 @@ public final class DeferXTaskRepository {
         return sql.toString();
     }
 
-    private static boolean insertMySql(
+    private boolean insertMySql(
             Connection conn,
             UUID taskId,
             byte[] eventTypeBytes,
@@ -1254,6 +1347,7 @@ public final class DeferXTaskRepository {
         String scheduledLiteral = MYSQL_WRITE_UTC.format(scheduledAt);
         String nowLiteral = MYSQL_WRITE_UTC.format(dbNow);
         try (PreparedStatement ps = conn.prepareStatement(MYSQL_INSERT_SQL)) {
+            applyTransactionTimeout(ps);
             ps.setBytes(1, uuidToBytes(taskId));
             ps.setBytes(2, eventTypeBytes);
             bindNullableString(ps, 3, businessKey);
@@ -1276,7 +1370,7 @@ public final class DeferXTaskRepository {
         }
     }
 
-    private static boolean insertPostgres(
+    private boolean insertPostgres(
             Connection conn,
             UUID taskId,
             byte[] eventTypeBytes,
@@ -1291,6 +1385,7 @@ public final class DeferXTaskRepository {
         OffsetDateTime nowUtc = OffsetDateTime.ofInstant(dbNow, ZoneOffset.UTC);
         String sql = activeKey != null ? POSTGRES_INSERT_KEYED_SQL : POSTGRES_INSERT_KEYLESS_SQL;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            applyTransactionTimeout(ps);
             ps.setObject(1, taskId);
             ps.setBytes(2, eventTypeBytes);
             bindNullableString(ps, 3, businessKey);
