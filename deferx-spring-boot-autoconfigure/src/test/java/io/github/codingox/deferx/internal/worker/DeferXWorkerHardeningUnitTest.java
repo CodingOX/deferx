@@ -17,7 +17,6 @@ import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,7 +24,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -81,18 +79,15 @@ class DeferXWorkerHardeningUnitTest {
             assertThat(listenerCalls.get()).isEqualTo(1);
             assertThat(store.successCalls()).hasSize(1);
 
-            Field renewField = DeferXWorker.class.getDeclaredField("renewScheduler");
-            renewField.setAccessible(true);
-            ScheduledThreadPoolExecutor renewExecutor = (ScheduledThreadPoolExecutor) renewField.get(worker);
-            assertThat(renewExecutor.getRemoveOnCancelPolicy()).isTrue();
+            assertThat(worker.isRenewRemoveOnCancelEnabled()).isTrue();
 
             long queueDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-            while (!renewExecutor.getQueue().isEmpty() && System.nanoTime() < queueDeadline) {
+            while (!worker.isRenewQueueEmpty() && System.nanoTime() < queueDeadline) {
                 Thread.sleep(10L);
             }
-            assertThat(renewExecutor.getQueue())
+            assertThat(worker.isRenewQueueEmpty())
                     .as("短任务完成后必须立即取消并从续租延迟队列移除，不得滞留到下一次 renew-interval")
-                    .isEmpty();
+                    .isTrue();
         } finally {
             worker.stop();
         }

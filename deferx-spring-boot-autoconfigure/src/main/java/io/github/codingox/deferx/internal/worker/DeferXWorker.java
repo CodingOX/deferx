@@ -1,70 +1,49 @@
 package io.github.codingox.deferx.internal.worker;
 
-import io.github.codingox.deferx.DeferXContext;
 import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
-import io.github.codingox.deferx.TerminalFailureCategory;
-import io.github.codingox.deferx.TerminalFailureSubReason;
 import io.github.codingox.deferx.autoconfigure.DeferXProperties;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
-import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ClaimStageEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOperation;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DbOutcomeKind;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.DiscoverySource;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.HandoffOutcome;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.ListenerOutcome;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TaskSuccessEvent;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.TerminalFailureEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WorkerDiagnosticObserver;
-import io.github.codingox.deferx.internal.worker.WorkerDiagnostics.WritebackEvent;
 import io.github.codingox.deferx.internal.worker.WorkerDiscoveryPacer.DiscoveryBatch;
 import io.github.codingox.deferx.internal.worker.WorkerDiscoveryPacer.RoundObservation;
-import io.github.codingox.deferx.internal.worker.WorkerFailurePolicy.FailureDecision;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ReadIdsResult;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RecoveryWrite;
-import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RetryWrite;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.StoreTxResult;
-import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
-import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.TerminalFailureWrite;
+import io.github.codingox.deferx.internal.worker.WorkerTaskExecutor.ClaimedTask;
+import io.github.codingox.deferx.internal.worker.WorkerTaskExecutor.RoundTrace;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.SmartLifecycle;
 
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 
 /**
  * DeferX Worker（支持纯 DB 与可选 Redis 加速）：先预留本地执行槽，再非锁定发现到期候选，
@@ -88,27 +67,20 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     private static final Log log = LogFactory.getLog(DeferXWorker.class);
     private static final int INTERNAL_CANDIDATE_LIMIT = WorkerDiscoveryPacer.INTERNAL_CANDIDATE_LIMIT;
-    private static final int MAX_WRITEBACK_ATTEMPTS = 3;
-    private static final long[] WRITEBACK_RETRY_BACKOFF_MS = {150L, 300L};
-    private static final long MIN_WRITEBACK_RETRY_WINDOW_MS = 1_000L;
-    private static final long MAX_WRITEBACK_RETRY_WINDOW_MS = 5_000L;
 
     private final boolean enabled;
     private final int concurrency;
     private final Duration recoveryInterval;
     private final Duration leaseDuration;
-    private final Duration renewInterval;
     private final Duration maxDuration;
     private final Duration shutdownTimeout;
     private final WorkerFailurePolicy failurePolicy;
     private final Semaphore slots;
-    private final ConcurrentMap<UUID, RenewLeaseHandle> inFlight = new ConcurrentHashMap<>();
     private final WorkerLeaseStore leaseStore;
-    private final DeferXEventRegistry eventRegistry;
-    private final DeferXEventCodec eventCodec;
     private final DeferXRedisIndex redisIndex;
     private final WorkerObservability observability = new WorkerObservability();
     private final WorkerDiscoveryPacer discoveryPacer;
+    private final WorkerTaskExecutor taskExecutor;
     private final Object lifecycleLock = new Object();
     /** 仅保护关停闸门与执行池世代读写，绝不在其内部阻塞等待线程或 IO，避免与 stop() 互锁。 */
     private final Object handoffGateLock = new Object();
@@ -117,7 +89,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
     private volatile boolean running;
     private Thread loopThread;
     private volatile ThreadPoolExecutor execPool;
-    private volatile ScheduledThreadPoolExecutor renewScheduler;
     private volatile ScheduledExecutorService recoveryScheduler;
 
     public DeferXWorker(
@@ -193,22 +164,31 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         Duration offlineScanInterval = resolveScanInterval(properties, null);
         this.recoveryInterval = properties.getWorker().getRecoveryInterval();
         this.leaseDuration = properties.getExecution().getLeaseDuration();
-        this.renewInterval = properties.getExecution().getRenewInterval();
+        Duration renewInterval = properties.getExecution().getRenewInterval();
         this.maxDuration = properties.getExecution().getMaxDuration();
         this.shutdownTimeout = properties.getWorker().getShutdownTimeout();
         this.slots = new Semaphore(this.concurrency);
         this.leaseStore = Objects.requireNonNull(leaseStore, "leaseStore 不能为空");
-        this.eventRegistry = eventRegistry;
         this.failurePolicy = new WorkerFailurePolicy(
                 eventRegistry,
                 properties.getRetry().getInitialBackoff(),
                 properties.getRetry().getMaxBackoff());
-        this.eventCodec = eventCodec;
         this.redisIndex = redisIndex;
         this.observability.setTerminalFailureNotifiers(terminalFailureNotifiers);
         this.observability.setMetricsSink(metricsSink);
         this.discoveryPacer = new WorkerDiscoveryPacer(
                 this.leaseStore, this.redisIndex, this.observability, scanInterval, offlineScanInterval);
+        this.taskExecutor = new WorkerTaskExecutor(
+                this.concurrency,
+                this.leaseDuration,
+                renewInterval,
+                this.leaseStore,
+                eventRegistry,
+                eventCodec,
+                this.failurePolicy,
+                this.redisIndex,
+                this.observability,
+                this.discoveryPacer::wake);
     }
 
     /**
@@ -311,7 +291,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 running = true;
                 execPool = generation;
             }
-            renewScheduler = newRenewScheduler();
+            taskExecutor.start();
             recoveryScheduler = newRecoveryScheduler();
             recoveryScheduler.scheduleWithFixedDelay(
                     this::runRecoverySafely,
@@ -325,19 +305,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
             loopThread = thread;
             thread.start();
         }
-    }
-
-    private ScheduledThreadPoolExecutor newRenewScheduler() {
-        AtomicInteger renewThreadSeq = new AtomicInteger();
-        // 续租并发与执行槽同宽：单个任务的行锁等待不能占满全部续租能力；
-        // 开启 removeOnCancelPolicy 确保短任务完成后取消的续租任务立即移出延迟队列，不积压内存。
-        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(Math.max(1, concurrency), r -> {
-            Thread t = new Thread(r, "deferx-worker-renew-" + renewThreadSeq.incrementAndGet());
-            t.setDaemon(true);
-            return t;
-        });
-        executor.setRemoveOnCancelPolicy(true);
-        return executor;
     }
 
     private ScheduledExecutorService newRecoveryScheduler() {
@@ -402,19 +369,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 }
             }
             // 关停预算内仍为在途监听续租；执行池等待结束后再停续租与恢复线程
-            ScheduledExecutorService renew = renewScheduler;
-            renewScheduler = null;
-            if (renew != null) {
-                renew.shutdownNow();
-                long remainingMs = remainingMillis(deadlineNanos);
-                try {
-                    if (!renew.awaitTermination(Math.max(0L, remainingMs), TimeUnit.MILLISECONDS)) {
-                        log.warn("DeferX Worker 续租线程关停超时");
-                    }
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                }
-            }
+            taskExecutor.stop(deadlineNanos);
             ScheduledExecutorService recovery = recoveryScheduler;
             recoveryScheduler = null;
             if (recovery != null) {
@@ -484,6 +439,16 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
 
     public int redisSubscriptionAckCount() {
         return discoveryPacer.redisSubscriptionAckCount();
+    }
+
+    /** 包内只读探针：确认续租调度器已开启 {@code removeOnCancelPolicy}。 */
+    boolean isRenewRemoveOnCancelEnabled() {
+        return taskExecutor.isRenewRemoveOnCancelEnabled();
+    }
+
+    /** 包内只读探针：确认续租调度器延迟队列当前为空。 */
+    boolean isRenewQueueEmpty() {
+        return taskExecutor.isRenewQueueEmpty();
     }
 
     private void runLoop(ThreadPoolExecutor generation) {
@@ -586,13 +551,13 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                 ClaimedTask claimed = claimResult.value();
                 if (isGenerationClosed(generation)) {
                     // 本轮闸门已关或 Worker 已进入新世代：不向新池交接，任务交由 DB 租约恢复
-                    emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+                    taskExecutor.emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                     break;
                 }
                 try {
                     generation.execute(() -> {
                         try {
-                            executeClaimed(claimed, generation);
+                            taskExecutor.execute(claimed, () -> isGenerationClosed(generation));
                         } catch (Throwable ex) {
                             log.warn("DeferX 执行已领取任务失败: " + claimed.taskId(), ex);
                         } finally {
@@ -604,7 +569,7 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
                     claimedCount++;
                 } catch (RejectedExecutionException ex) {
                     // 执行池正在关停拒绝接收：不再启动监听，由外层 finally 归还当前与剩余槽位
-                    emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
+                    taskExecutor.emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
                     break;
                 }
             }
@@ -703,129 +668,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         return result;
     }
 
-    private void executeClaimed(ClaimedTask claimed, ThreadPoolExecutor expectedGeneration) {
-        if (isGenerationClosed(expectedGeneration)) {
-            log.info("DeferX Worker 执行前已关停或切换世代，跳过监听交接: " + claimed.taskId());
-            emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
-            return;
-        }
-        DeferXEventMetadata metadata = eventRegistry.findByTypeName(claimed.eventType());
-        if (metadata == null) {
-            log.warn("DeferX 未找到事件类型路由，跳过监听执行: taskId=" + claimed.taskId()
-                    + ", eventType=" + claimed.eventType());
-            emitHandoff(claimed, HandoffOutcome.SKIPPED_ROUTE_MISSING, null);
-            applyFailureDecision(claimed, failurePolicy.decideRoutingFailure(claimed.attempts(), claimed.maxAttempts()));
-            return;
-        }
-        // 先按本轮领取登记轻量续租句柄（不含载荷），避免解码停顿期间被同任务新领取覆盖后续续租表项
-        RenewLeaseHandle renewHandle = new RenewLeaseHandle(
-                claimed.taskId(), claimed.claimToken(), claimed.ownershipLost());
-        inFlight.put(claimed.taskId(), renewHandle);
-        try {
-            Object event;
-            try {
-                event = eventCodec.decode(claimed.payload(), metadata, claimed.businessKey());
-            } catch (RuntimeException ex) {
-                FailureDecision decodeDecision = failurePolicy.decideDecodeFailure(
-                        metadata, claimed.attempts(), claimed.maxAttempts(), ex);
-                // 仅输出脱敏分类与任务元信息，避免异常消息或堆栈泄露原始 business_key/载荷片段
-                log.warn("DeferX 任务载荷解码失败: taskId=" + claimed.taskId()
-                        + ", eventType=" + claimed.eventType()
-                        + ", reason=" + decodeDecision.lastError());
-                emitHandoff(claimed, HandoffOutcome.SKIPPED_DECODE_FAILED, null);
-                applyFailureDecision(claimed, decodeDecision);
-                return;
-            }
-            scheduleNextRenew(renewHandle);
-            // 领取提交确认之后、监听入口计时之前触发，仅供受控注入交接等待
-            observability.notifyBeforeHandoff(claimed.taskId(), claimed.claimToken(), claimed.eventType());
-            if (claimed.ownershipLost().get()) {
-                log.warn("DeferX 交接前已明确失权，跳过监听执行: " + claimed.taskId());
-                emitHandoff(claimed, HandoffOutcome.SKIPPED_OWNERSHIP_LOST, null);
-                return;
-            }
-            // 在真实进入业务监听的接手点与 stop() 关闸之间加短临界区复核世代，
-            // 杜绝关停或零预算重启后仍在排队/解码的任务首次进入业务监听。
-            if (isGenerationClosed(expectedGeneration)) {
-                log.info("DeferX Worker 交接前已关停或切换世代，跳过监听执行: " + claimed.taskId());
-                emitHandoff(claimed, HandoffOutcome.SKIPPED_SHUTDOWN, null);
-                return;
-            }
-            // 监听入口单调时钟必须采在 onBeforeHandoff 之后，确保交接等待只计入 HANDOFF
-            long listenerEnteredAtNanos = System.nanoTime();
-            Long committedAtNanos = claimed.trace().claimCommittedAtNanos();
-            Long handoffNanos = committedAtNanos != null
-                    ? Math.max(0L, listenerEnteredAtNanos - committedAtNanos)
-                    : null;
-            emitHandoff(claimed, HandoffOutcome.ENTERED, handoffNanos);
-            // 领取事务已提交。监听不得包在任何 DeferX 事务内，以免占用回写连接。
-            Throwable failure = invokeListener(metadata, event, claimed, listenerEnteredAtNanos);
-            if (failure == null) {
-                completeSuccess(claimed);
-                return;
-            }
-            applyFailureDecision(claimed, failurePolicy.decideListenerFailure(
-                    metadata, claimed.attempts(), claimed.maxAttempts(), failure));
-        } finally {
-            // 立即取消本轮在途续租定时任务并清理队列引用，防止已完成任务的定时闭包长期滞留
-            renewHandle.finish();
-            inFlight.remove(claimed.taskId(), renewHandle);
-        }
-    }
-
-    /**
-     * 按 renew-interval 为在途任务排队下一次续租。在途续租未结束前不重叠发起；已明确失权或完成后不再续租。
-     */
-    private void scheduleNextRenew(RenewLeaseHandle handle) {
-        ScheduledThreadPoolExecutor scheduler = renewScheduler;
-        if (scheduler == null || !handle.isActive() || inFlight.get(handle.taskId()) != handle) {
-            return;
-        }
-        try {
-            ScheduledFuture<?> future = scheduler.schedule(
-                    () -> runOneRenew(handle), renewInterval.toMillis(), TimeUnit.MILLISECONDS);
-            handle.track(future);
-            if (inFlight.get(handle.taskId()) != handle) {
-                handle.cancelCurrent(future);
-            }
-        } catch (RejectedExecutionException ignored) {
-            // 续租调度器已关停，不再发起
-        }
-    }
-
-    private void runOneRenew(RenewLeaseHandle handle) {
-        if (!handle.isActive() || inFlight.get(handle.taskId()) != handle) {
-            return;
-        }
-        try {
-            DbOutcomeKind outcome = renewLease(handle);
-            if (outcome == DbOutcomeKind.EXPLICIT_REFUSAL) {
-                // 仅 DB 锁后明确拒绝才标记失权并停止后续续租
-                handle.ownershipLost().set(true);
-                handle.finish();
-                return;
-            }
-            if (outcome != DbOutcomeKind.COMMITTED) {
-                log.warn("DeferX 续租未确认成功（不视为明确失权）: taskId="
-                        + handle.taskId() + ", outcome=" + outcome);
-            }
-        } catch (RuntimeException ex) {
-            // 锁超时或 SQL 异常不是明确失权，由独立恢复流程按 DB 实际租约处理
-            log.warn("DeferX 续租失败: " + handle.taskId(), ex);
-        } finally {
-            if (handle.isActive() && inFlight.get(handle.taskId()) == handle) {
-                scheduleNextRenew(handle);
-            }
-        }
-    }
-
-    /**
-     * 短事务锁主键后另采 DB 时间：租约仍有效才延长；跨过旧租约则明确拒绝，影响行数 0，租约保持原值。
-     */
-    private DbOutcomeKind renewLease(RenewLeaseHandle handle) {
-        return dispatchDbCall(leaseStore.renewLease(handle.taskId(), handle.claimToken(), leaseDuration)).outcome();
-    }
-
     /**
      * 独立恢复扫描：不占用执行槽。异常不得打掉调度线程。
      */
@@ -882,213 +724,6 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         discoveryPacer.wake();
     }
 
-    private Throwable invokeListener(
-            DeferXEventMetadata metadata, Object event, ClaimedTask claimed, long listenerEnteredAtNanos) {
-        DeferXContext context = new WorkerDeferXContext(
-                claimed.taskId(), claimed.attempts(), claimed.maxAttempts());
-        Throwable cause = metadata.invokeListener(event, context);
-        long durationNanos = Math.max(0L, System.nanoTime() - listenerEnteredAtNanos);
-        if (cause == null) {
-            observability.emitListener(new ListenerEvent(
-                    claimed.taskId(), claimed.claimToken(), claimed.eventType(),
-                    claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.SUCCESS, durationNanos));
-            return null;
-        }
-        observability.emitListener(new ListenerEvent(
-                claimed.taskId(), claimed.claimToken(), claimed.eventType(),
-                claimed.attempts(), claimed.maxAttempts(), ListenerOutcome.EXCEPTION, durationNanos));
-        // 原始异常只用于失败分类；消息、cause 和 suppressed 都可能含业务数据。
-        log.warn("DeferX 监听执行失败: taskId=" + claimed.taskId()
-                + ", eventType=" + claimed.eventType()
-                + ", errorType=" + cause.getClass().getName());
-        return cause;
-    }
-
-    /**
-     * 将统一失败裁决分派到重试回写或最终失败回写（同轮回写仍受本轮 token、租约和有界重试保护）。
-     */
-    private void applyFailureDecision(ClaimedTask claimed, FailureDecision decision) {
-        if (decision instanceof FailureDecision.Retry retry) {
-            completeRetryPending(claimed, retry.backoff(), retry.lastError());
-        } else if (decision instanceof FailureDecision.TerminalFail fail) {
-            completeTerminalFailure(claimed, fail.lastError(), fail.category(), fail.subReason());
-        }
-    }
-
-    private void completeRetryPending(ClaimedTask claimed, Duration backoff, String lastError) {
-        StoreTxResult<RetryWrite> result = retryWriteback(
-                claimed,
-                DbOperation.COMPLETE_RETRY_PENDING,
-                () -> dispatchDbCall(leaseStore.scheduleRetry(
-                        claimed.taskId(), claimed.claimToken(), backoff, lastError)));
-        if (result.outcome() != DbOutcomeKind.COMMITTED) {
-            if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
-                log.warn("DeferX 失败重试回写未确认成功: taskId=" + claimed.taskId()
-                        + ", outcome=" + result.outcome(), result.error());
-            }
-            return;
-        }
-        RetryWrite write = result.value();
-        if (write == null) {
-            return;
-        }
-        if (write.executeAt() != null && redisIndex != null) {
-            try {
-                redisIndex.enqueue(write.taskId(), write.executeAt().toEpochMilli());
-            } catch (RuntimeException ex) {
-                log.warn("DeferX 失败重试后写入 Redis 索引失败: " + write.taskId(), ex);
-            }
-        }
-        discoveryPacer.wake();
-    }
-
-    /**
-     * 监听失败/不可重试/解码或无路由耗尽：仍持有本轮 token 且租约未过期时写 FAILED。
-     * 仅在 DB 确认 {@code COMMITTED} 后发射最终失败事件与脱敏结构化日志。
-     */
-    private void completeTerminalFailure(
-            ClaimedTask claimed,
-            String lastError,
-            TerminalFailureCategory category,
-            TerminalFailureSubReason subReason) {
-        StoreTxResult<TerminalFailureWrite> result = retryWriteback(
-                claimed,
-                DbOperation.COMPLETE_TERMINAL_FAILED,
-                () -> dispatchDbCall(leaseStore.markTerminalFailed(
-                        claimed.taskId(), claimed.claimToken(), lastError)));
-        if (result.outcome() != DbOutcomeKind.COMMITTED || result.value() == null) {
-            if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
-                log.warn("DeferX 最终失败回写未确认成功: taskId=" + claimed.taskId()
-                        + ", outcome=" + result.outcome(), result.error());
-            }
-            return;
-        }
-        observability.emitTerminalFailure(new TerminalFailureEvent(
-                claimed.taskId(),
-                claimed.claimToken(),
-                claimed.eventType(),
-                claimed.attempts(),
-                claimed.maxAttempts(),
-                category,
-                subReason,
-                lastError,
-                result.value().finishedAt()));
-    }
-
-    /**
-     * 成功回写短事务：锁主键、新采样 DB 时间，仅当仍持有本轮执行权才写 SUCCESS。
-     * 仅在 DB 确认 {@code COMMITTED} 后发射 {@link TaskSuccessEvent}，计划到终态时延严格基于纯 DB 时钟。
-     */
-    private void completeSuccess(ClaimedTask claimed) {
-        StoreTxResult<SuccessWrite> result = retryWriteback(
-                claimed,
-                DbOperation.COMPLETE_SUCCESS,
-                () -> dispatchDbCall(leaseStore.completeSuccess(claimed.taskId(), claimed.claimToken())));
-        if (result.outcome() != DbOutcomeKind.COMMITTED || result.value() == null) {
-            if (result.outcome() != DbOutcomeKind.EXPLICIT_REFUSAL) {
-                log.warn("DeferX 成功回写未确认成功: taskId=" + claimed.taskId()
-                        + ", outcome=" + result.outcome(), result.error());
-            }
-            return;
-        }
-        Instant scheduledAt = result.value().scheduledAt();
-        Instant finishedAt = result.value().finishedAt();
-        Long scheduledToFinishedMillis = (scheduledAt != null && finishedAt != null)
-                ? Duration.between(scheduledAt, finishedAt).toMillis()
-                : null;
-        observability.emitTaskSuccess(new TaskSuccessEvent(
-                claimed.taskId(),
-                claimed.claimToken(),
-                claimed.eventType(),
-                claimed.attempts(),
-                scheduledAt,
-                finishedAt,
-                scheduledToFinishedMillis));
-    }
-
-    /**
-     * 有界同轮回写重试：仅对连接获取失败、锁/SQL 失败与提交未知在预算内使用同一 {@code claimToken}
-     * 重试同一轮原结果，绝不重跑监听；遇 {@code COMMITTED} 或 {@code EXPLICIT_REFUSAL} 立即结束
-     * （明确拒绝置 {@code ownershipLost=true}）。超出尝试次数或单调时钟窗口后退出，交由 DB 实际租约恢复。
-     */
-    private <T> StoreTxResult<T> retryWriteback(
-            ClaimedTask claimed, DbOperation op, Supplier<StoreTxResult<T>> attempt) {
-        long windowMs = Math.min(
-                Math.max(leaseDuration.toMillis() / 2L, MIN_WRITEBACK_RETRY_WINDOW_MS),
-                MAX_WRITEBACK_RETRY_WINDOW_MS);
-        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(windowMs);
-        StoreTxResult<T> result = null;
-        for (int attemptIndex = 1; attemptIndex <= MAX_WRITEBACK_ATTEMPTS; attemptIndex++) {
-            result = attempt.get();
-            DbOutcomeKind outcome = result.outcome();
-            observability.emitWriteback(new WritebackEvent(
-                    claimed.taskId(),
-                    claimed.claimToken(),
-                    claimed.eventType(),
-                    op,
-                    attemptIndex,
-                    outcome,
-                    result.durationNanos(),
-                    result.detail()));
-            if (outcome == DbOutcomeKind.COMMITTED) {
-                return result;
-            }
-            if (outcome == DbOutcomeKind.EXPLICIT_REFUSAL) {
-                // DB 已明确拒收本轮回写，标记失权并立刻停止后续同轮重试与续租
-                claimed.ownershipLost().set(true);
-                return result;
-            }
-            if (claimed.ownershipLost().get()
-                    || !isRetryableWritebackOutcome(outcome)
-                    || attemptIndex >= MAX_WRITEBACK_ATTEMPTS) {
-                return result;
-            }
-            long backoffMs = WRITEBACK_RETRY_BACKOFF_MS[attemptIndex - 1];
-            long remainingNanos = deadlineNanos - System.nanoTime();
-            if (remainingNanos <= TimeUnit.MILLISECONDS.toNanos(backoffMs)) {
-                log.warn("DeferX 同轮回写重试预算耗尽: op=" + op
-                        + ", taskId=" + claimed.taskId()
-                        + ", attempts=" + attemptIndex
-                        + ", lastOutcome=" + outcome);
-                return result;
-            }
-            if (!awaitWritebackRetryBackoff(backoffMs)) {
-                return result;
-            }
-            if (claimed.ownershipLost().get() || System.nanoTime() >= deadlineNanos) {
-                return result;
-            }
-        }
-        return result;
-    }
-
-    private static boolean isRetryableWritebackOutcome(DbOutcomeKind outcome) {
-        return outcome == DbOutcomeKind.CONNECTION_ACQUISITION_FAILED
-                || outcome == DbOutcomeKind.DB_LOCK_OR_SQL_FAILED
-                || outcome == DbOutcomeKind.COMMIT_UNKNOWN;
-    }
-
-    private static boolean awaitWritebackRetryBackoff(long backoffMs) {
-        CountDownLatch wait = new CountDownLatch(1);
-        try {
-            wait.await(backoffMs, TimeUnit.MILLISECONDS);
-            return true;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
-    }
-
-    private void emitHandoff(ClaimedTask claimed, HandoffOutcome outcome, Long durationNanos) {
-        observability.emitHandoff(new HandoffEvent(
-                claimed.taskId(),
-                claimed.claimToken(),
-                claimed.eventType(),
-                claimed.trace().discoverySource(),
-                outcome,
-                durationNanos));
-    }
-
     private void releaseUnusedSlots(int count) {
         if (count > 0) {
             slots.release(count);
@@ -1117,82 +752,5 @@ public final class DeferXWorker implements SmartLifecycle, DisposableBean {
         }
         // 未配置时：仅当 Redis 加速实际装配才默认 10s；纯 DB 或未装配时为 1s
         return redisIndex != null ? Duration.ofSeconds(10) : Duration.ofSeconds(1);
-    }
-
-    private record RoundTrace(DiscoverySource discoverySource, Long discoveredAtNanos, Long claimCommittedAtNanos) {
-    }
-
-    /**
-     * 轻量续租句柄：仅持有任务标识、本轮领取标识、失权状态与在途定时 Future，
-     * 绝不引用 {@link ClaimedTask} 或原始载荷，确保短任务完成后可立刻取消并释放堆内存。
-     */
-    private static final class RenewLeaseHandle {
-        private final UUID taskId;
-        private final UUID claimToken;
-        private final AtomicBoolean ownershipLost;
-        private final AtomicBoolean finished = new AtomicBoolean(false);
-        private final AtomicReference<ScheduledFuture<?>> nextRenew = new AtomicReference<>();
-
-        private RenewLeaseHandle(UUID taskId, UUID claimToken, AtomicBoolean ownershipLost) {
-            this.taskId = taskId;
-            this.claimToken = claimToken;
-            this.ownershipLost = ownershipLost;
-        }
-
-        UUID taskId() {
-            return taskId;
-        }
-
-        UUID claimToken() {
-            return claimToken;
-        }
-
-        AtomicBoolean ownershipLost() {
-            return ownershipLost;
-        }
-
-        boolean isActive() {
-            return !finished.get() && !ownershipLost.get();
-        }
-
-        void track(ScheduledFuture<?> future) {
-            ScheduledFuture<?> previous = nextRenew.getAndSet(future);
-            if (previous != null && previous != future) {
-                previous.cancel(false);
-            }
-            if (!isActive() && nextRenew.compareAndSet(future, null)) {
-                future.cancel(false);
-            }
-        }
-
-        void cancelCurrent(ScheduledFuture<?> future) {
-            if (nextRenew.compareAndSet(future, null)) {
-                future.cancel(false);
-            }
-        }
-
-        void finish() {
-            finished.set(true);
-            ScheduledFuture<?> current = nextRenew.getAndSet(null);
-            if (current != null) {
-                current.cancel(false);
-            }
-        }
-    }
-
-    private record ClaimedTask(
-            UUID taskId,
-            UUID claimToken,
-            String eventType,
-            String payload,
-            String businessKey,
-            int attempts,
-            int maxAttempts,
-            AtomicBoolean ownershipLost,
-            RoundTrace trace
-    ) {
-    }
-
-    private record WorkerDeferXContext(UUID taskId, int attempt, int maxAttempts) implements DeferXContext {
     }
 }
