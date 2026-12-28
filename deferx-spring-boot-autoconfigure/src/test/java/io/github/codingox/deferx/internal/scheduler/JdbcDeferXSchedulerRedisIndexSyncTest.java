@@ -2,6 +2,7 @@ package io.github.codingox.deferx.internal.scheduler;
 
 import io.github.codingox.deferx.CancelResult;
 import io.github.codingox.deferx.RescheduleResult;
+import io.github.codingox.deferx.ScheduleResult;
 import io.github.codingox.deferx.internal.event.DeferXEventCodec;
 import io.github.codingox.deferx.internal.event.DeferXEventMetadata;
 import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
@@ -11,12 +12,6 @@ import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.SimpleTransactionStatus;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
@@ -39,12 +34,17 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Redis 成功路径索引同步：提交后回调乱序不得把已取消任务重新写入 ZSET。
+ * {@link JdbcDeferXScheduler} 与 {@link SchedulerRedisIndexMaintainer} / 真实 Spring
+ * {@link DataSourceTransactionManager} 衔接验证：
+ *
+ * <p>纯内存的合并、回滚、500ms 预算溢出与乱序双检由 {@link SchedulerRedisIndexMaintainerUnitTest}
+ * 直接覆盖；本测试仅守卫调度器与事务管理器、单连接池防自死锁及维护器关闭委派的真实衔接边界。</p>
  *
  * @author CodingOX
  * @since 2026-12-24
@@ -56,130 +56,83 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
     private static final String DB_NOW_LITERAL = "2026-12-24T09:00:00.000000";
 
     @Test
-    void shouldNotReAddCancelledTaskWhenRescheduleAfterCommitRunsAfterCancel() {
+    void shouldDelegateCorrectLifecycleCallsToIndexMaintainerAcrossSelfAndOuterTx() {
         UUID taskId = UUID.fromString("01900000-0000-7000-8000-0000000000aa");
-        Instant originalAt = Instant.parse("2026-12-24T10:00:00Z");
-        Instant rescheduledAt = Instant.parse("2026-12-24T11:00:00Z");
+        Instant initialAt = Instant.parse("2026-12-24T10:00:00Z");
+        Instant laterAt = Instant.parse("2026-12-24T11:00:00Z");
 
-        InMemoryTask task = new InMemoryTask(taskId, originalAt);
-        DataSource dataSource = stubMySqlDataSource(task);
-        HoldAfterCommitTransactionManager transactionManager = new HoldAfterCommitTransactionManager();
-        DeferXJdbcResources resources = new DeferXJdbcResources(
-                "stubDs",
-                dataSource,
-                dataSource,
-                "stubTm",
-                transactionManager,
-                DeferXDatabaseDialect.MYSQL);
-
-        RecordingRedisIndex redisIndex = new RecordingRedisIndex();
-        redisIndex.enqueue(taskId, originalAt.toEpochMilli());
-
-        JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(
-                resources,
-                new DeferXEventRegistry(),
-                new DeferXEventCodec(),
-                new DeferXTaskRepository(resources),
-                redisIndex,
-                Runnable::run);
-
-        TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        RescheduleResult rescheduleResult = tx.execute(status -> scheduler.reschedule(taskId, rescheduledAt));
-        CancelResult cancelResult = tx.execute(status -> scheduler.cancel(taskId));
-        assertThat(rescheduleResult).isEqualTo(RescheduleResult.RESCHEDULED);
-        assertThat(cancelResult).isEqualTo(CancelResult.CANCELLED);
-        assertThat(task.status).isEqualTo((short) 3);
-        assertThat(transactionManager.heldCount()).isEqualTo(2);
-
-        // 模拟：取消事务的回调先执行，改期事务的回调后到
-        transactionManager.fireHeld(1);
-        transactionManager.fireHeld(0);
-
-        assertThat(redisIndex.score(taskId))
-                .as("已取消任务不得被迟到的改期回调重新写入 ZSET")
-                .isNull();
-    }
-
-    @Test
-    void shouldDirectlyEnqueueOnScheduleWithoutRequiringForUpdate() {
-        UUID taskId = UUID.fromString("01900000-0000-7000-8000-0000000000bb");
-        Instant scheduledAt = Instant.parse("2026-12-24T10:00:00Z");
-        InMemoryTask task = new InMemoryTask(taskId, scheduledAt);
+        InMemoryTask task = new InMemoryTask(taskId, initialAt);
         AtomicInteger lockCalls = new AtomicInteger();
-        DataSource dataSource = stubMySqlDataSource(task, lockCalls);
-        HoldAfterCommitTransactionManager transactionManager = new HoldAfterCommitTransactionManager();
+        DataSource ds = singleConnectionMySqlDataSource(task, 0, lockCalls);
+        DataSourceTransactionManager tm = new DataSourceTransactionManager(ds);
         DeferXJdbcResources resources = new DeferXJdbcResources(
-                "stubDs", dataSource, dataSource, "stubTm", transactionManager, DeferXDatabaseDialect.MYSQL);
-        RecordingRedisIndex redisIndex = new RecordingRedisIndex();
-        DeferXEventRegistry registry = simpleEventRegistry();
+                "seamDs", ds, ds, "seamTm", tm, DeferXDatabaseDialect.MYSQL);
 
-        JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(
-                resources, registry, new DeferXEventCodec(), new DeferXTaskRepository(resources), redisIndex, Runnable::run);
-        var result = scheduler.schedule(new SimpleSyncEvent("ok"), scheduledAt);
+        List<String> events = new ArrayList<>();
+        AtomicBoolean closed = new AtomicBoolean(false);
+        SchedulerRedisIndexMaintainer spyMaintainer = new SchedulerRedisIndexMaintainer() {
+            @Override
+            public void registerScheduledInOuterTx(UUID id, Instant executeAt) {
+                events.add("outer-schedule:" + id + ":" + executeAt.toEpochMilli());
+            }
 
-        assertThat(result).isInstanceOf(io.github.codingox.deferx.ScheduleResult.Created.class);
-        UUID createdId = ((io.github.codingox.deferx.ScheduleResult.Created) result).taskId();
-        assertThat(redisIndex.score(createdId)).isEqualTo(scheduledAt.toEpochMilli());
-        assertThat(lockCalls.get())
-                .as("新建任务提交后应直接入队，不再开启 REQUIRES_NEW 执行 FOR UPDATE")
-                .isZero();
-    }
+            @Override
+            public void registerMutationInOuterTx(UUID id) {
+                events.add("outer-mutation:" + id);
+            }
 
-    @Test
-    void shouldCoalesceScheduleAndCancelInSameTransactionIntoReconcileRemove() {
-        UUID taskId = UUID.fromString("01900000-0000-7000-8000-0000000000cc");
-        Instant scheduledAt = Instant.parse("2026-12-24T10:00:00Z");
-        InMemoryTask task = new InMemoryTask(taskId, scheduledAt);
-        AtomicInteger lockCalls = new AtomicInteger();
-        DataSource dataSource = stubMySqlDataSource(task, lockCalls);
-        HoldAfterCommitTransactionManager transactionManager = new HoldAfterCommitTransactionManager();
-        DeferXJdbcResources resources = new DeferXJdbcResources(
-                "stubDs", dataSource, dataSource, "stubTm", transactionManager, DeferXDatabaseDialect.MYSQL);
-        RecordingRedisIndex redisIndex = new RecordingRedisIndex();
-        DeferXEventRegistry registry = simpleEventRegistry();
+            @Override
+            public void enqueueAfterSelfCommit(UUID id, Instant executeAt) {
+                events.add("self-enqueue:" + id + ":" + executeAt.toEpochMilli());
+            }
 
-        JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(
-                resources, registry, new DeferXEventCodec(), new DeferXTaskRepository(resources), redisIndex, Runnable::run);
-        TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        tx.executeWithoutResult(status -> {
-            var created = (io.github.codingox.deferx.ScheduleResult.Created)
-                    scheduler.schedule(new SimpleSyncEvent("same-tx"), scheduledAt);
+            @Override
+            public void reconcileAfterSelfCommit(UUID id) {
+                events.add("self-reconcile:" + id);
+            }
+
+            @Override
+            public void close() {
+                closed.set(true);
+            }
+        };
+
+        JdbcDeferXScheduler scheduler = JdbcDeferXScheduler.withIndexMaintainer(
+                resources, simpleEventRegistry(), new DeferXEventCodec(),
+                new DeferXTaskRepository(resources), spyMaintainer);
+
+        // 1. 自开事务：schedule 不加 FOR UPDATE 且触发 self-enqueue；reschedule/cancel 触发 self-reconcile
+        ScheduleResult.Created selfCreated = (ScheduleResult.Created)
+                scheduler.schedule(new SimpleSyncEvent("self"), initialAt);
+        task.id = selfCreated.taskId();
+        assertThat(lockCalls.get()).isZero();
+        assertThat(scheduler.reschedule(selfCreated.taskId(), laterAt)).isEqualTo(RescheduleResult.RESCHEDULED);
+        assertThat(scheduler.cancel(selfCreated.taskId())).isEqualTo(CancelResult.CANCELLED);
+        assertThat(events).containsExactly(
+                "self-enqueue:" + selfCreated.taskId() + ":" + initialAt.toEpochMilli(),
+                "self-reconcile:" + selfCreated.taskId(),
+                "self-reconcile:" + selfCreated.taskId());
+
+        // 2. 外层事务：仅登记 outer-*，不走 self-* 通道
+        events.clear();
+        task.status = 0;
+        task.executeAt = initialAt;
+        TransactionTemplate tx = new TransactionTemplate(tm);
+        UUID outerId = tx.execute(status -> {
+            ScheduleResult.Created created = (ScheduleResult.Created)
+                    scheduler.schedule(new SimpleSyncEvent("outer"), initialAt);
             task.id = created.taskId();
+            assertThat(scheduler.reschedule(created.taskId(), laterAt)).isEqualTo(RescheduleResult.RESCHEDULED);
             assertThat(scheduler.cancel(created.taskId())).isEqualTo(CancelResult.CANCELLED);
+            return created.taskId();
         });
+        assertThat(events).containsExactly(
+                "outer-schedule:" + outerId + ":" + initialAt.toEpochMilli(),
+                "outer-mutation:" + outerId,
+                "outer-mutation:" + outerId);
 
-        transactionManager.fireHeld(0);
-        assertThat(redisIndex.enqueueCalls.get())
-                .as("同事务内 schedule + cancel 必须合并为对账移除，不得先误 enqueue")
-                .isZero();
-        assertThat(redisIndex.removeCalls.get()).isEqualTo(1);
-        assertThat(redisIndex.score(task.id)).isNull();
-    }
-
-    @Test
-    void shouldSkipRedisSyncAndUnbindResourceOnRollback() {
-        UUID taskId = UUID.fromString("01900000-0000-7000-8000-0000000000dd");
-        Instant scheduledAt = Instant.parse("2026-12-24T10:00:00Z");
-        InMemoryTask task = new InMemoryTask(taskId, scheduledAt);
-        DataSource dataSource = stubMySqlDataSource(task);
-        HoldAfterCommitTransactionManager transactionManager = new HoldAfterCommitTransactionManager();
-        DeferXJdbcResources resources = new DeferXJdbcResources(
-                "stubDs", dataSource, dataSource, "stubTm", transactionManager, DeferXDatabaseDialect.MYSQL);
-        RecordingRedisIndex redisIndex = new RecordingRedisIndex();
-        DeferXEventRegistry registry = simpleEventRegistry();
-
-        JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(
-                resources, registry, new DeferXEventCodec(), new DeferXTaskRepository(resources), redisIndex, Runnable::run);
-        TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        tx.executeWithoutResult(status -> {
-            scheduler.schedule(new SimpleSyncEvent("rollback"), scheduledAt);
-            status.setRollbackOnly();
-        });
-
-        transactionManager.fireHeld(0, TransactionSynchronization.STATUS_ROLLED_BACK);
-        assertThat(redisIndex.enqueueCalls.get()).isZero();
-        assertThat(redisIndex.removeCalls.get()).isZero();
-        assertThat(TransactionSynchronizationManager.getResource(scheduler)).isNull();
+        scheduler.destroy();
+        assertThat(closed.get()).isTrue();
     }
 
     @Test
@@ -188,7 +141,7 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
         Instant initialAt = Instant.parse("2026-12-24T10:00:00Z");
         Instant laterAt = Instant.parse("2026-12-24T11:00:00Z");
         InMemoryTask task = new InMemoryTask(taskId, initialAt);
-        DataSource singleConnDs = singleConnectionMySqlDataSource(task, 0);
+        DataSource singleConnDs = singleConnectionMySqlDataSource(task, 0, new AtomicInteger());
         DataSourceTransactionManager tm = new DataSourceTransactionManager(singleConnDs);
         DeferXJdbcResources resources = new DeferXJdbcResources(
                 "singleDs", singleConnDs, singleConnDs, "singleTm", tm, DeferXDatabaseDialect.MYSQL);
@@ -197,7 +150,7 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
 
         JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(resources, registry, new DeferXEventCodec(), redisIndex);
         try {
-            var created = (io.github.codingox.deferx.ScheduleResult.Created)
+            ScheduleResult.Created created = (ScheduleResult.Created)
                     scheduler.schedule(new SimpleSyncEvent("pool-1"), initialAt);
             task.id = created.taskId();
             assertThat(redisIndex.score(created.taskId())).isEqualTo(initialAt.toEpochMilli());
@@ -213,7 +166,7 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
 
         // 外层事务场景：允许模拟连接池等待归还（2s），验证异步对账绝不自死锁且最终一致
         InMemoryTask outerTask = new InMemoryTask(taskId, initialAt);
-        DataSource waitableSingleDs = singleConnectionMySqlDataSource(outerTask, 2_000);
+        DataSource waitableSingleDs = singleConnectionMySqlDataSource(outerTask, 2_000, new AtomicInteger());
         DataSourceTransactionManager outerTm = new DataSourceTransactionManager(waitableSingleDs);
         DeferXJdbcResources outerResources = new DeferXJdbcResources(
                 "outerDs", waitableSingleDs, waitableSingleDs, "outerTm", outerTm, DeferXDatabaseDialect.MYSQL);
@@ -223,7 +176,7 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
         try {
             TransactionTemplate tx = new TransactionTemplate(outerTm);
             UUID createdId = tx.execute(status -> {
-                var c = (io.github.codingox.deferx.ScheduleResult.Created)
+                ScheduleResult.Created c = (ScheduleResult.Created)
                         outerScheduler.schedule(new SimpleSyncEvent("outer-tx"), initialAt);
                 outerTask.id = c.taskId();
                 assertThat(outerScheduler.reschedule(c.taskId(), laterAt)).isEqualTo(RescheduleResult.RESCHEDULED);
@@ -242,31 +195,12 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
         }
     }
 
-    private static DataSource stubMySqlDataSource(InMemoryTask task) {
-        return stubMySqlDataSource(task, new AtomicInteger());
-    }
-
-    private static DataSource stubMySqlDataSource(InMemoryTask task, AtomicInteger lockCalls) {
-        Connection connection = newStubConnection(task, lockCalls, () -> {
-        });
-        return (DataSource) Proxy.newProxyInstance(
-                DataSource.class.getClassLoader(),
-                new Class<?>[]{DataSource.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "getConnection" -> connection;
-                    case "toString" -> "Issue8RedisSyncStubDataSource";
-                    case "hashCode" -> System.identityHashCode(proxy);
-                    case "equals" -> proxy == args[0];
-                    default -> defaultReturn(method.getReturnType());
-                });
-    }
-
     /**
      * 模拟最大连接数为 1 的连接池：外层连接尚未归还时再次借用立刻抛超时异常，用于验证无自死锁。
      */
-    private static DataSource singleConnectionMySqlDataSource(InMemoryTask task, long waitMillis) {
+    private static DataSource singleConnectionMySqlDataSource(
+            InMemoryTask task, long waitMillis, AtomicInteger lockCalls) {
         Semaphore pool = new Semaphore(1);
-        AtomicInteger lockCalls = new AtomicInteger();
         return (DataSource) Proxy.newProxyInstance(
                 DataSource.class.getClassLoader(),
                 new Class<?>[]{DataSource.class},
@@ -276,7 +210,8 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
                                 ? pool.tryAcquire(waitMillis, TimeUnit.MILLISECONDS)
                                 : pool.tryAcquire();
                         if (!acquired) {
-                            throw new SQLTransientConnectionException("SingleConnectionPool exhausted - self-deadlock detected");
+                            throw new SQLTransientConnectionException(
+                                    "SingleConnectionPool exhausted - self-deadlock detected");
                         }
                         yield newStubConnection(task, lockCalls, pool::release);
                     }
@@ -445,66 +380,6 @@ class JdbcDeferXSchedulerRedisIndexSyncTest {
             return '\0';
         }
         return null;
-    }
-
-    /**
-     * 提交时只快照 afterCommit 回调，不立刻执行，供测试按任意顺序回放。
-     */
-    private static final class HoldAfterCommitTransactionManager implements PlatformTransactionManager {
-
-        private final List<List<TransactionSynchronization>> held = new ArrayList<>();
-        private final List<Integer> heldStatuses = new ArrayList<>();
-
-        @Override
-        public TransactionStatus getTransaction(TransactionDefinition definition) {
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                return new SimpleTransactionStatus(false);
-            }
-            TransactionSynchronizationManager.setActualTransactionActive(true);
-            TransactionSynchronizationManager.initSynchronization();
-            return new SimpleTransactionStatus(true);
-        }
-
-        @Override
-        public void commit(TransactionStatus status) {
-            if (!status.isNewTransaction()) {
-                return;
-            }
-            held.add(List.copyOf(TransactionSynchronizationManager.getSynchronizations()));
-            heldStatuses.add(status.isRollbackOnly()
-                    ? TransactionSynchronization.STATUS_ROLLED_BACK
-                    : TransactionSynchronization.STATUS_COMMITTED);
-            TransactionSynchronizationManager.clear();
-        }
-
-        @Override
-        public void rollback(TransactionStatus status) {
-            if (!status.isNewTransaction()) {
-                return;
-            }
-            held.add(List.copyOf(TransactionSynchronizationManager.getSynchronizations()));
-            heldStatuses.add(TransactionSynchronization.STATUS_ROLLED_BACK);
-            TransactionSynchronizationManager.clear();
-        }
-
-        private int heldCount() {
-            return held.size();
-        }
-
-        private void fireHeld(int commitIndex) {
-            fireHeld(commitIndex, heldStatuses.get(commitIndex));
-        }
-
-        private void fireHeld(int commitIndex, int completionStatus) {
-            if (completionStatus == TransactionSynchronization.STATUS_COMMITTED) {
-                for (TransactionSynchronization synchronization : held.get(commitIndex)) {
-                    synchronization.afterCommit();
-                }
-            }
-            for (TransactionSynchronization synchronization : held.get(commitIndex)) {
-                synchronization.afterCompletion(completionStatus);
-            }
-        }
     }
 
     private static final class RecordingRedisIndex implements DeferXRedisIndex {

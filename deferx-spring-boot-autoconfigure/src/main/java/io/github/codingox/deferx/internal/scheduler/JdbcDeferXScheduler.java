@@ -12,27 +12,16 @@ import io.github.codingox.deferx.internal.event.DeferXEventRegistry;
 import io.github.codingox.deferx.internal.jdbc.DeferXJdbcResources;
 import io.github.codingox.deferx.internal.jdbc.DeferXTaskRepository;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
-import org.apache.commons.logging.Log;
-import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 基于 JDBC 的 {@link DeferXScheduler} 实现。
@@ -47,20 +36,12 @@ import java.util.concurrent.TimeUnit;
  */
 public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBean {
 
-    private static final Log log = LogFactory.getLog(JdbcDeferXScheduler.class);
-    static final int RECONCILE_QUEUE_CAPACITY = 256;
-    /** 单笔事务提交后在外层连接尚未归还窗口内同步写 Redis 的总预算上限，超时或遇错即溢出转异步通道。 */
-    static final long AFTER_COMMIT_REDIS_SYNC_BUDGET_MS = 500L;
-
     private final DeferXEventRegistry eventRegistry;
     private final DeferXEventCodec eventCodec;
     private final DeferXTaskRepository taskRepository;
     private final TransactionTemplate outerTransactionTemplate;
     private final TransactionTemplate selfTransactionTemplate;
-    private final DeferXRedisIndex redisIndex;
-    private final Executor reconcileExecutor;
-    private final boolean ownsReconcileExecutor;
-    private final long afterCommitSyncBudgetMillis;
+    private final SchedulerRedisIndexMaintainer indexMaintainer;
 
     public JdbcDeferXScheduler(
             DeferXJdbcResources resources,
@@ -88,33 +69,7 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
                 eventRegistry,
                 eventCodec,
                 taskRepository,
-                redisIndex,
-                redisIndex != null ? createDefaultReconcileExecutor() : null,
-                redisIndex != null,
-                AFTER_COMMIT_REDIS_SYNC_BUDGET_MS);
-    }
-
-    JdbcDeferXScheduler(
-            DeferXJdbcResources resources,
-            DeferXEventRegistry eventRegistry,
-            DeferXEventCodec eventCodec,
-            DeferXTaskRepository taskRepository,
-            DeferXRedisIndex redisIndex,
-            Executor reconcileExecutor) {
-        this(resources, eventRegistry, eventCodec, taskRepository, redisIndex, reconcileExecutor,
-                false, AFTER_COMMIT_REDIS_SYNC_BUDGET_MS);
-    }
-
-    JdbcDeferXScheduler(
-            DeferXJdbcResources resources,
-            DeferXEventRegistry eventRegistry,
-            DeferXEventCodec eventCodec,
-            DeferXTaskRepository taskRepository,
-            DeferXRedisIndex redisIndex,
-            Executor reconcileExecutor,
-            long afterCommitSyncBudgetMillis) {
-        this(resources, eventRegistry, eventCodec, taskRepository, redisIndex, reconcileExecutor,
-                false, afterCommitSyncBudgetMillis);
+                SchedulerRedisIndexMaintainer.create(redisIndex, pendingLookup(taskRepository)));
     }
 
     private JdbcDeferXScheduler(
@@ -122,10 +77,7 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
             DeferXEventRegistry eventRegistry,
             DeferXEventCodec eventCodec,
             DeferXTaskRepository taskRepository,
-            DeferXRedisIndex redisIndex,
-            Executor reconcileExecutor,
-            boolean ownsReconcileExecutor,
-            long afterCommitSyncBudgetMillis) {
+            SchedulerRedisIndexMaintainer indexMaintainer) {
         this.eventRegistry = eventRegistry;
         this.eventCodec = eventCodec;
         this.taskRepository = taskRepository;
@@ -138,37 +90,31 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
         selfTt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
         selfTt.setTimeout(taskRepository.dbTimeouts().txTimeoutSeconds());
         this.selfTransactionTemplate = selfTt;
-        this.redisIndex = redisIndex;
-        this.reconcileExecutor = reconcileExecutor;
-        this.ownsReconcileExecutor = ownsReconcileExecutor;
-        this.afterCommitSyncBudgetMillis = Math.max(0L, afterCommitSyncBudgetMillis);
+        this.indexMaintainer = Objects.requireNonNull(indexMaintainer, "indexMaintainer 不能为空");
+    }
+
+    static JdbcDeferXScheduler withIndexMaintainer(
+            DeferXJdbcResources resources,
+            DeferXEventRegistry eventRegistry,
+            DeferXEventCodec eventCodec,
+            DeferXTaskRepository taskRepository,
+            SchedulerRedisIndexMaintainer indexMaintainer) {
+        return new JdbcDeferXScheduler(resources, eventRegistry, eventCodec, taskRepository, indexMaintainer);
+    }
+
+    static SchedulerRedisIndexMaintainer.PendingExecuteAtLookup pendingLookup(DeferXTaskRepository taskRepository) {
+        return taskId -> taskRepository.findMutationRowById(taskId)
+                .filter(row -> row.status() == DeferXTaskRepository.STATUS_PENDING)
+                .map(DeferXTaskRepository.MutationRow::executeAt);
     }
 
     private TransactionTemplate txTemplate(boolean outerTx) {
         return outerTx ? outerTransactionTemplate : selfTransactionTemplate;
     }
 
-    private static ExecutorService createDefaultReconcileExecutor() {
-        ThreadPoolExecutor executor = new ThreadPoolExecutor(
-                1,
-                1,
-                60L,
-                TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(RECONCILE_QUEUE_CAPACITY),
-                task -> {
-                    Thread thread = new Thread(task, "deferx-redis-reconcile");
-                    thread.setDaemon(true);
-                    return thread;
-                });
-        executor.allowCoreThreadTimeOut(true);
-        return executor;
-    }
-
     @Override
     public void destroy() {
-        if (ownsReconcileExecutor && reconcileExecutor instanceof ExecutorService es) {
-            es.shutdownNow();
-        }
+        indexMaintainer.close();
     }
 
     @Override
@@ -202,10 +148,10 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
     }
 
     /**
-     * 在当前或新建事务内落库任务，提交后再尽力同步可选 Redis 索引。
+     * 在当前或新建事务内落库任务，提交后再交由 {@link SchedulerRedisIndexMaintainer} 尽力同步可选 Redis 索引。
      *
-     * <p>无外层事务时，待 {@code transactionTemplate.execute} 返回（JDBC 连接已归还）后直接同步入队，
-     * 零额外 DB 连接且返回即刻可见；有外层事务时登记至 {@code PendingIndexSync}。</p>
+     * <p>无外层事务时，待 {@code transactionTemplate.execute} 返回（JDBC 连接已归还）后直接同步入队；
+     * 有外层事务时登记至事务同步合并器，避免在事务未提交前暴露未决任务或阻塞连接归还。</p>
      */
     private ScheduleResult executeSchedule(
             PreparedSchedule prepared,
@@ -227,179 +173,15 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
                     dbNow
             );
             if (created && outerTx) {
-                syncScheduledAfterCommit(taskId, alignedScheduledAt);
+                indexMaintainer.registerScheduledInOuterTx(taskId, alignedScheduledAt);
             }
             return created;
         });
         boolean created = Objects.requireNonNull(inserted, "insertPendingTask 事务回调返回空值");
-        if (created && !outerTx && redisIndex != null) {
-            enqueueSafely(taskId, alignedScheduledAt.toEpochMilli());
+        if (created && !outerTx) {
+            indexMaintainer.enqueueAfterSelfCommit(taskId, alignedScheduledAt);
         }
         return created ? new ScheduleResult.Created(taskId) : new ScheduleResult.AlreadyExists();
-    }
-
-    /**
-     * 登记新建任务的提交后 Redis 直接入队动作（同事务若后续发生改期/取消则合并升级为 DB 对账）。
-     *
-     * <p>延迟至 {@code afterCompletion(STATUS_COMMITTED)} 执行：此时 Spring 已执行
-     * {@code doCleanupAfterCompletion()} 归还外层 JDBC 连接，避免同池双连接自死锁；
-     * 新建任务直接写入 {@code alignedScheduledAt}，省去一次 {@code REQUIRES_NEW + FOR UPDATE} 往返。
-     * 若极端并发下跨线程出现「新建提交回调晚于取消回调」的乱序，Redis 中最多产生一次性幻影线索，
-     * Worker 领取时会按 DB 真相源 {@code status} 安全拒绝且不再重入。</p>
-     */
-    private void syncScheduledAfterCommit(UUID taskId, Instant alignedScheduledAt) {
-        if (redisIndex == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
-            return;
-        }
-        getOrRegisterPendingSync().recordScheduled(taskId, alignedScheduledAt.toEpochMilli());
-    }
-
-    /**
-     * 登记改期/取消任务的提交后 Redis 对账动作：待外层事务彻底完成并归还连接后，
-     * 按任务当前 DB 行同步 Redis（PENDING 写入最新 execute_at，否则移除），避免乱序回放旧分值。
-     */
-    private void syncIndexAfterCommit(UUID taskId) {
-        if (redisIndex == null || !TransactionSynchronizationManager.isSynchronizationActive()) {
-            return;
-        }
-        getOrRegisterPendingSync().recordMutation(taskId);
-    }
-
-    private PendingIndexSync getOrRegisterPendingSync() {
-        Object existing = TransactionSynchronizationManager.getResource(this);
-        if (existing instanceof PendingIndexSync pending) {
-            return pending;
-        }
-        PendingIndexSync pending = new PendingIndexSync();
-        TransactionSynchronizationManager.bindResource(this, pending);
-        TransactionSynchronizationManager.registerSynchronization(pending);
-        return pending;
-    }
-
-    /**
-     * 事务级 Redis 索引同步合并器：将同事务内多个动作合并，并在 {@code afterCompletion}
-     * （外层连接已释放后）统一执行，彻底根治 HikariCP 同池自死锁。
-     */
-    private final class PendingIndexSync implements TransactionSynchronization {
-
-        private final Map<UUID, SyncAction> actions = new LinkedHashMap<>();
-
-        private void recordScheduled(UUID taskId, long executeAtEpochMillis) {
-            SyncAction current = actions.get(taskId);
-            if (current != null && current.reconcileFromDb()) {
-                return;
-            }
-            actions.put(taskId, SyncAction.directEnqueue(executeAtEpochMillis));
-        }
-
-        private void recordMutation(UUID taskId) {
-            actions.put(taskId, SyncAction.RECONCILE);
-        }
-
-        @Override
-        public void afterCompletion(int status) {
-            Map<UUID, SyncAction> snapshot;
-            try {
-                TransactionSynchronizationManager.unbindResourceIfPossible(JdbcDeferXScheduler.this);
-                if (status != TransactionSynchronization.STATUS_COMMITTED || actions.isEmpty()) {
-                    return;
-                }
-                snapshot = Map.copyOf(actions);
-            } finally {
-                actions.clear();
-            }
-            // Spring 6 在 triggerAfterCompletion 之后才执行 cleanupAfterCompletion 归还外层 JDBC 连接；
-            // 因此 RECONCILE_FROM_DB 始终交由异步通道；DIRECT_ENQUEUE 受整笔事务总预算封顶，
-            // 超出预算或遇慢超时/故障后立即将剩余任务溢出至有界异步维护通道，避免批量创建放大未归还连接占用。
-            long syncDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(afterCommitSyncBudgetMillis);
-            boolean overflowToAsync = afterCommitSyncBudgetMillis <= 0L;
-            for (Map.Entry<UUID, SyncAction> entry : snapshot.entrySet()) {
-                UUID taskId = entry.getKey();
-                SyncAction action = entry.getValue();
-                if (action.reconcileFromDb()) {
-                    submitAsyncReconcile(taskId);
-                } else if (!overflowToAsync && System.nanoTime() < syncDeadlineNanos) {
-                    boolean ok = enqueueSafely(taskId, action.executeAtEpochMillis());
-                    if (!ok || System.nanoTime() >= syncDeadlineNanos) {
-                        overflowToAsync = true;
-                    }
-                } else {
-                    submitAsyncDirectEnqueue(taskId, action.executeAtEpochMillis());
-                }
-            }
-        }
-    }
-
-    private boolean enqueueSafely(UUID taskId, long executeAtEpochMillis) {
-        try {
-            redisIndex.enqueue(taskId, executeAtEpochMillis);
-            return true;
-        } catch (RuntimeException ex) {
-            log.warn("DeferX Redis 索引同步失败，DB 任务已提交: " + taskId, ex);
-            return false;
-        }
-    }
-
-    private void reconcileRedisIndexSafely(UUID taskId) {
-        try {
-            syncRedisIndexToCurrentRow(taskId);
-        } catch (RuntimeException ex) {
-            log.warn("DeferX Redis 索引同步失败，DB 任务已提交: " + taskId, ex);
-        }
-    }
-
-    private void submitAsyncReconcile(UUID taskId) {
-        if (reconcileExecutor == null) {
-            return;
-        }
-        try {
-            reconcileExecutor.execute(() -> reconcileRedisIndexSafely(taskId));
-        } catch (RejectedExecutionException ex) {
-            log.warn("DeferX Redis 对账队列已满，已交由 DB 兜底: " + taskId, ex);
-        }
-    }
-
-    private void submitAsyncDirectEnqueue(UUID taskId, long executeAtEpochMillis) {
-        if (reconcileExecutor == null) {
-            return;
-        }
-        try {
-            reconcileExecutor.execute(() -> enqueueSafely(taskId, executeAtEpochMillis));
-        } catch (RejectedExecutionException ex) {
-            log.warn("DeferX Redis 异步入队队列已满，已交由 DB 兜底: " + taskId, ex);
-        }
-    }
-
-    private record SyncAction(boolean reconcileFromDb, long executeAtEpochMillis) {
-        private static final SyncAction RECONCILE = new SyncAction(true, 0L);
-
-        private static SyncAction directEnqueue(long executeAtEpochMillis) {
-            return new SyncAction(false, executeAtEpochMillis);
-        }
-    }
-
-    /**
-     * 非锁定只读对账 Redis 索引，严禁在持有 DB 行锁期间等待 Redis 网络 IO；
-     * 若写入 ZSET 后并发发生改期/取消/领取，再以一次非锁定复核立即纠正或移除。
-     */
-    private void syncRedisIndexToCurrentRow(UUID taskId) {
-        Optional<DeferXTaskRepository.MutationRow> row = taskRepository.findMutationRowById(taskId);
-        if (row.isEmpty() || row.get().status() != DeferXTaskRepository.STATUS_PENDING) {
-            redisIndex.remove(taskId);
-            return;
-        }
-        long targetEpochMillis = row.get().executeAt().toEpochMilli();
-        redisIndex.enqueue(taskId, targetEpochMillis);
-
-        Optional<DeferXTaskRepository.MutationRow> latest = taskRepository.findMutationRowById(taskId);
-        if (latest.isEmpty() || latest.get().status() != DeferXTaskRepository.STATUS_PENDING) {
-            redisIndex.remove(taskId);
-        } else {
-            long latestEpochMillis = latest.get().executeAt().toEpochMilli();
-            if (latestEpochMillis != targetEpochMillis) {
-                redisIndex.enqueue(taskId, latestEpochMillis);
-            }
-        }
     }
 
     /**
@@ -432,8 +214,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
                 txTemplate(outerTx).execute(status -> rescheduleLocated(taskId, aligned, outerTx)),
                 "reschedule 事务回调返回空值"
         );
-        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
-            reconcileRedisIndexSafely(outcome.syncTaskId());
+        if (!outerTx && outcome.syncTaskId() != null) {
+            indexMaintainer.reconcileAfterSelfCommit(outcome.syncTaskId());
         }
         return outcome.result();
     }
@@ -455,8 +237,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
                 }),
                 "reschedule 事务回调返回空值"
         );
-        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
-            reconcileRedisIndexSafely(outcome.syncTaskId());
+        if (!outerTx && outcome.syncTaskId() != null) {
+            indexMaintainer.reconcileAfterSelfCommit(outcome.syncTaskId());
         }
         return outcome.result();
     }
@@ -485,7 +267,7 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
         boolean updated = taskRepository.reschedulePendingById(taskId, alignedScheduledAt, firstWait, dbNow);
         if (updated) {
             if (outerTx) {
-                syncIndexAfterCommit(taskId);
+                indexMaintainer.registerMutationInOuterTx(taskId);
             }
             return new MutationOutcome<>(RescheduleResult.RESCHEDULED, taskId);
         }
@@ -510,8 +292,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
                 txTemplate(outerTx).execute(status -> cancelLocated(taskId, outerTx)),
                 "cancel 事务回调返回空值"
         );
-        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
-            reconcileRedisIndexSafely(outcome.syncTaskId());
+        if (!outerTx && outcome.syncTaskId() != null) {
+            indexMaintainer.reconcileAfterSelfCommit(outcome.syncTaskId());
         }
         return outcome.result();
     }
@@ -532,8 +314,8 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
                 }),
                 "cancel 事务回调返回空值"
         );
-        if (!outerTx && outcome.syncTaskId() != null && redisIndex != null) {
-            reconcileRedisIndexSafely(outcome.syncTaskId());
+        if (!outerTx && outcome.syncTaskId() != null) {
+            indexMaintainer.reconcileAfterSelfCommit(outcome.syncTaskId());
         }
         return outcome.result();
     }
@@ -557,7 +339,7 @@ public final class JdbcDeferXScheduler implements DeferXScheduler, DisposableBea
         boolean cancelled = taskRepository.cancelPendingById(taskId, dbNow);
         if (cancelled) {
             if (outerTx) {
-                syncIndexAfterCommit(taskId);
+                indexMaintainer.registerMutationInOuterTx(taskId);
             }
             return new MutationOutcome<>(CancelResult.CANCELLED, taskId);
         }

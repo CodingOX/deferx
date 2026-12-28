@@ -32,7 +32,6 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -40,8 +39,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 针对 P1-2（公开调度路径继承外层事务超时与自开有限预算）和
- * P1-4（批量提交后 Redis 整笔总预算溢出转异步 + 非锁定双检对账）的 L1 单元测试。
+ * 针对公开调度路径继承外层事务超时、自开有限预算以及对账阶段不加 DB 行锁的 L1 单元测试。
+ *
+ * <p>提交后 500ms 整批预算溢出与并发双检细节已收口至 {@link SchedulerRedisIndexMaintainerUnitTest}。</p>
  *
  * @author CodingOX
  * @since 2026-12-28
@@ -103,64 +103,6 @@ class JdbcDeferXSchedulerHardeningUnitTest {
     }
 
     @Test
-    void shouldCapBatchAfterCommitSyncWaitAndOverflowRemainingToAsyncExecutor() {
-        UUID taskId = UUID.fromString("01900000-0000-7000-8000-000000000102");
-        Instant scheduledAt = Instant.parse("2026-12-28T10:00:00Z");
-
-        StubState state = new StubState(taskId, scheduledAt);
-        DataSource ds = stubMySqlDataSource(state, new CopyOnWriteArrayList<>(), new AtomicInteger());
-        DataSourceTransactionManager tm = new DataSourceTransactionManager(ds);
-        DeferXJdbcResources resources = new DeferXJdbcResources(
-                "overflowDs", ds, ds, "overflowTm", tm, DeferXDatabaseDialect.MYSQL);
-
-        AtomicInteger syncCalls = new AtomicInteger();
-        List<Runnable> asyncQueued = new CopyOnWriteArrayList<>();
-        Executor recordingAsync = asyncQueued::add;
-
-        DeferXRedisIndex slowRedis = new DeferXRedisIndex() {
-            @Override
-            public void enqueue(UUID id, long executeAtEpochMillis) {
-                syncCalls.incrementAndGet();
-                try {
-                    Thread.sleep(35L);
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-
-            @Override
-            public List<UUID> popDue(long cutoffEpochMillis, int batch) {
-                return List.of();
-            }
-
-            @Override
-            public void remove(UUID id) {
-            }
-        };
-
-        // 整笔提交后同步预算设为 50ms，批量创建 6 个任务，每个耗时 35ms：最多同步执行 2 条，其余必须溢出至异步队列
-        JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(
-                resources, simpleRegistry(), new DeferXEventCodec(), new DeferXTaskRepository(resources),
-                slowRedis, recordingAsync, 50L);
-
-        TransactionTemplate tx = new TransactionTemplate(tm);
-        tx.executeWithoutResult(status -> {
-            for (int i = 0; i < 6; i++) {
-                scheduler.schedule(new BudgetEvent("batch-" + i), scheduledAt);
-            }
-        });
-
-        assertThat(syncCalls.get())
-                .as("单笔事务批量提交遇慢 Redis 必须在总预算内停止同步等待")
-                .isGreaterThanOrEqualTo(1)
-                .isLessThan(6);
-        assertThat(syncCalls.get() + asyncQueued.size())
-                .as("超出总预算的剩余任务必须全部转入异步通道")
-                .isEqualTo(6);
-        assertThat(asyncQueued).isNotEmpty();
-    }
-
-    @Test
     void shouldReconcileRedisWithoutHoldingRowLockAndCorrectConcurrentCancelViaDoubleCheck() throws Exception {
         UUID taskId = UUID.fromString("01900000-0000-7000-8000-000000000103");
         Instant initialAt = Instant.parse("2026-12-28T10:00:00Z");
@@ -199,9 +141,11 @@ class JdbcDeferXSchedulerHardeningUnitTest {
             }
         };
 
-        JdbcDeferXScheduler scheduler = new JdbcDeferXScheduler(
-                resources, simpleRegistry(), new DeferXEventCodec(), new DeferXTaskRepository(resources),
-                concurrentRedis, Runnable::run);
+        DeferXTaskRepository repo = new DeferXTaskRepository(resources);
+        SchedulerRedisIndexMaintainer maintainer = SchedulerRedisIndexMaintainer.createForTest(
+                concurrentRedis, JdbcDeferXScheduler.pendingLookup(repo), Runnable::run, 500L, System::nanoTime);
+        JdbcDeferXScheduler scheduler = JdbcDeferXScheduler.withIndexMaintainer(
+                resources, simpleRegistry(), new DeferXEventCodec(), repo, maintainer);
 
         RescheduleResult res = scheduler.reschedule(taskId, laterAt);
         assertThat(res).isEqualTo(RescheduleResult.RESCHEDULED);
