@@ -10,6 +10,8 @@ import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ClaimedRow;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.ReadIdsResult;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.RetryWrite;
 import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.StoreTxResult;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.SuccessWrite;
+import io.github.codingox.deferx.internal.worker.WorkerLeaseStore.TerminalFailureWrite;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -230,6 +232,84 @@ class JdbcWorkerLeaseStoreUnitTest {
         assertThat(result.value().executeAt())
                 .as("重试 executeAt 必须基于锁后重采的 dbNow + backoff 计算")
                 .isEqualTo(Instant.parse("2026-12-28T00:00:20Z"));
+    }
+
+    @Test
+    void shouldEnforcePostLockOwnershipAndStrictLeaseExpiryAcrossAllFourWriteOperations() {
+        UUID taskId = UUID.randomUUID();
+        UUID currentToken = UUID.randomUUID();
+        UUID staleToken = UUID.randomUUID();
+
+        // 1. 行不存在：四条写路径全部拒绝且不得触发写更新
+        JdbcWorkerLeaseStore missingStore = newStore(
+                newStubMySqlDataSource(List::of, () -> null, () -> true, NOW_LITERAL),
+                commitFailingTxManager(() -> {}));
+        assertRefusedWithoutWrite(missingStore.renewLease(taskId, currentToken, Duration.ofSeconds(10)), "row-missing");
+        assertRefusedWithoutWrite(missingStore.completeSuccess(taskId, currentToken), "row-missing");
+        assertRefusedWithoutWrite(missingStore.scheduleRetry(taskId, currentToken, Duration.ofSeconds(5), "LISTENER:E"), "row-missing");
+        assertRefusedWithoutWrite(missingStore.markTerminalFailed(taskId, currentToken, "LISTENER:E"), "row-missing");
+
+        // 2. 状态非 PROCESSING：renew 细分 status-not-processing，其余三条保持 ownership-lost
+        JdbcWorkerLeaseStore nonProcessingStore = newStore(
+                newStubMySqlDataSource(List::of,
+                        () -> new StubTaskRow(taskId, "TEST_UNIT", "{}", DeferXTaskRepository.STATUS_PENDING,
+                                PAST_LITERAL, 1, 3, currentToken, FUTURE_LITERAL),
+                        () -> true, NOW_LITERAL),
+                commitFailingTxManager(() -> {}));
+        assertRefusedWithoutWrite(nonProcessingStore.renewLease(taskId, currentToken, Duration.ofSeconds(10)), "status-not-processing");
+        assertRefusedWithoutWrite(nonProcessingStore.completeSuccess(taskId, currentToken), "ownership-lost");
+        assertRefusedWithoutWrite(nonProcessingStore.scheduleRetry(taskId, currentToken, Duration.ofSeconds(5), "LISTENER:E"), "ownership-lost");
+        assertRefusedWithoutWrite(nonProcessingStore.markTerminalFailed(taskId, currentToken, "LISTENER:E"), "ownership-lost");
+
+        // 3. 领取标识失配（旧 token）：renew 细分 token-mismatch，其余三条保持 ownership-lost
+        JdbcWorkerLeaseStore staleTokenStore = newStore(
+                newStubMySqlDataSource(List::of,
+                        () -> new StubTaskRow(taskId, "TEST_UNIT", "{}", DeferXTaskRepository.STATUS_PROCESSING,
+                                PAST_LITERAL, 1, 3, currentToken, FUTURE_LITERAL),
+                        () -> true, NOW_LITERAL),
+                commitFailingTxManager(() -> {}));
+        assertRefusedWithoutWrite(staleTokenStore.renewLease(taskId, staleToken, Duration.ofSeconds(10)), "token-mismatch");
+        assertRefusedWithoutWrite(staleTokenStore.completeSuccess(taskId, staleToken), "ownership-lost");
+        assertRefusedWithoutWrite(staleTokenStore.scheduleRetry(taskId, staleToken, Duration.ofSeconds(5), "LISTENER:E"), "ownership-lost");
+        assertRefusedWithoutWrite(staleTokenStore.markTerminalFailed(taskId, staleToken, "LISTENER:E"), "ownership-lost");
+
+        // 4. 租约等于 DB 当前时间（lease_until == dbNow，ADR-0012 严格大于才有效，等于即到期）
+        JdbcWorkerLeaseStore equalExpiryStore = newStore(
+                newStubMySqlDataSource(List::of,
+                        () -> new StubTaskRow(taskId, "TEST_UNIT", "{}", DeferXTaskRepository.STATUS_PROCESSING,
+                                PAST_LITERAL, 1, 3, currentToken, NOW_LITERAL),
+                        () -> true, NOW_LITERAL),
+                commitFailingTxManager(() -> {}));
+        assertRefusedWithoutWrite(equalExpiryStore.renewLease(taskId, currentToken, Duration.ofSeconds(10)), "lease-expired");
+        assertRefusedWithoutWrite(equalExpiryStore.completeSuccess(taskId, currentToken), "ownership-lost");
+        assertRefusedWithoutWrite(equalExpiryStore.scheduleRetry(taskId, currentToken, Duration.ofSeconds(5), "LISTENER:E"), "ownership-lost");
+        assertRefusedWithoutWrite(equalExpiryStore.markTerminalFailed(taskId, currentToken, "LISTENER:E"), "ownership-lost");
+
+        // 5. 有效租约（lease_until > dbNow）：四条写路径均可正常提交并记录锁后 dbNow
+        JdbcWorkerLeaseStore validStore = newStore(
+                newStubMySqlDataSource(List::of,
+                        () -> new StubTaskRow(taskId, "TEST_UNIT", "{}", DeferXTaskRepository.STATUS_PROCESSING,
+                                PAST_LITERAL, 1, 3, currentToken, FUTURE_LITERAL),
+                        () -> true, NOW_LITERAL),
+                commitFailingTxManager(() -> {}));
+        StoreTxResult<Boolean> renewOk = validStore.renewLease(taskId, currentToken, Duration.ofSeconds(10));
+        assertThat(renewOk.outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(renewOk.value()).isTrue();
+        StoreTxResult<SuccessWrite> successOk = validStore.completeSuccess(taskId, currentToken);
+        assertThat(successOk.outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(successOk.value().finishedAt()).isEqualTo(Instant.parse("2026-12-28T00:00:10Z"));
+        StoreTxResult<RetryWrite> retryOk = validStore.scheduleRetry(taskId, currentToken, Duration.ofSeconds(5), "LISTENER:E");
+        assertThat(retryOk.outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(retryOk.value().executeAt()).isEqualTo(Instant.parse("2026-12-28T00:00:15Z"));
+        StoreTxResult<TerminalFailureWrite> failedOk = validStore.markTerminalFailed(taskId, currentToken, "LISTENER:E");
+        assertThat(failedOk.outcome()).isEqualTo(DbOutcomeKind.COMMITTED);
+        assertThat(failedOk.value().finishedAt()).isEqualTo(Instant.parse("2026-12-28T00:00:10Z"));
+    }
+
+    private static void assertRefusedWithoutWrite(StoreTxResult<?> result, String expectedDetail) {
+        assertThat(result.outcome()).isEqualTo(DbOutcomeKind.EXPLICIT_REFUSAL);
+        assertThat(result.detail()).isEqualTo(expectedDetail);
+        assertThat(result.dbCall().writeStarted()).isFalse();
     }
 
     @Test

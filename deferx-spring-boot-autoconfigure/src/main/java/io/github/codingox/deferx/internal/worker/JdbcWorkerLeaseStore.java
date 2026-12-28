@@ -118,29 +118,13 @@ final class JdbcWorkerLeaseStore implements WorkerLeaseStore {
     @Override
     public StoreTxResult<Boolean> renewLease(UUID taskId, UUID claimToken, Duration leaseDuration) {
         return executeShortTx(DbOperation.RENEW, taskId, claimToken, ctx -> {
-            var locked = taskRepository.lockByIdForUpdate(taskId);
-            if (locked.isEmpty()) {
-                ctx.setDetail("row-missing");
+            LockedOwnedRow owned = lockAndVerifyOwnership(taskId, claimToken, ctx, true, null);
+            if (owned == null) {
                 return TxDecision.refused();
             }
-            DeferXTaskRepository.LockedTaskRow row = locked.get();
-            ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryWorkerDbNow();
-            ctx.setDbNowAfterLock(dbNow);
-            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING) {
-                ctx.setDetail("status-not-processing");
-                return TxDecision.refused();
-            }
-            if (!claimToken.equals(row.claimToken())) {
-                ctx.setDetail("token-mismatch");
-                return TxDecision.refused();
-            }
-            if (row.leaseUntil() == null || !row.leaseUntil().isAfter(dbNow)) {
-                ctx.setDetail("lease-expired");
-                return TxDecision.refused();
-            }
+            Instant dbNow = owned.dbNow();
             Instant newLease = dbNow.plus(leaseDuration);
-            Instant deadline = row.executionDeadline();
+            Instant deadline = owned.row().executionDeadline();
             if (deadline != null && newLease.isAfter(deadline)) {
                 newLease = deadline;
             }
@@ -161,30 +145,18 @@ final class JdbcWorkerLeaseStore implements WorkerLeaseStore {
     @Override
     public StoreTxResult<SuccessWrite> completeSuccess(UUID taskId, UUID claimToken) {
         return executeShortTx(DbOperation.COMPLETE_SUCCESS, taskId, claimToken, ctx -> {
-            var locked = taskRepository.lockByIdForUpdate(taskId);
-            if (locked.isEmpty()) {
-                ctx.setDetail("row-missing");
+            LockedOwnedRow owned = lockAndVerifyOwnership(taskId, claimToken, ctx, false, "DeferX 成功回写未获执行权: ");
+            if (owned == null) {
                 return TxDecision.refused();
             }
-            DeferXTaskRepository.LockedTaskRow row = locked.get();
-            ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryWorkerDbNow();
-            ctx.setDbNowAfterLock(dbNow);
-            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
-                    || !claimToken.equals(row.claimToken())
-                    || row.leaseUntil() == null
-                    || !row.leaseUntil().isAfter(dbNow)) {
-                ctx.setDetail("ownership-lost");
-                log.warn("DeferX 成功回写未获执行权: " + taskId);
-                return TxDecision.refused();
-            }
+            Instant dbNow = owned.dbNow();
             ctx.markWriteStarted();
             boolean written = taskRepository.markSuccess(taskId, claimToken, dbNow);
             if (!written) {
                 ctx.setDetail("update-zero-rows");
                 return TxDecision.refused();
             }
-            return TxDecision.committed(new SuccessWrite(row.scheduledAt(), dbNow));
+            return TxDecision.committed(new SuccessWrite(owned.row().scheduledAt(), dbNow));
         });
     }
 
@@ -192,23 +164,11 @@ final class JdbcWorkerLeaseStore implements WorkerLeaseStore {
     public StoreTxResult<RetryWrite> scheduleRetry(
             UUID taskId, UUID claimToken, Duration backoff, String lastError) {
         return executeShortTx(DbOperation.COMPLETE_RETRY_PENDING, taskId, claimToken, ctx -> {
-            var locked = taskRepository.lockByIdForUpdate(taskId);
-            if (locked.isEmpty()) {
-                ctx.setDetail("row-missing");
+            LockedOwnedRow owned = lockAndVerifyOwnership(taskId, claimToken, ctx, false, "DeferX 失败重试回写未获执行权: ");
+            if (owned == null) {
                 return TxDecision.refused();
             }
-            DeferXTaskRepository.LockedTaskRow row = locked.get();
-            ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryWorkerDbNow();
-            ctx.setDbNowAfterLock(dbNow);
-            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
-                    || !claimToken.equals(row.claimToken())
-                    || row.leaseUntil() == null
-                    || !row.leaseUntil().isAfter(dbNow)) {
-                ctx.setDetail("ownership-lost");
-                log.warn("DeferX 失败重试回写未获执行权: " + taskId);
-                return TxDecision.refused();
-            }
+            Instant dbNow = owned.dbNow();
             // 下次执行时间严格在取得行锁并重采 DB 时间后计算，确保锁等待不吞噬退避窗口
             Instant executeAt = dbNow.plus(backoff);
             ctx.markWriteStarted();
@@ -225,23 +185,11 @@ final class JdbcWorkerLeaseStore implements WorkerLeaseStore {
     public StoreTxResult<TerminalFailureWrite> markTerminalFailed(
             UUID taskId, UUID claimToken, String lastError) {
         return executeShortTx(DbOperation.COMPLETE_TERMINAL_FAILED, taskId, claimToken, ctx -> {
-            var locked = taskRepository.lockByIdForUpdate(taskId);
-            if (locked.isEmpty()) {
-                ctx.setDetail("row-missing");
+            LockedOwnedRow owned = lockAndVerifyOwnership(taskId, claimToken, ctx, false, "DeferX 最终失败回写未获执行权: ");
+            if (owned == null) {
                 return TxDecision.refused();
             }
-            DeferXTaskRepository.LockedTaskRow row = locked.get();
-            ctx.setTaskExecuteAt(row.executeAt());
-            Instant dbNow = taskRepository.queryWorkerDbNow();
-            ctx.setDbNowAfterLock(dbNow);
-            if (row.status() != DeferXTaskRepository.STATUS_PROCESSING
-                    || !claimToken.equals(row.claimToken())
-                    || row.leaseUntil() == null
-                    || !row.leaseUntil().isAfter(dbNow)) {
-                ctx.setDetail("ownership-lost");
-                log.warn("DeferX 最终失败回写未获执行权: " + taskId);
-                return TxDecision.refused();
-            }
+            Instant dbNow = owned.dbNow();
             ctx.markWriteStarted();
             boolean written = taskRepository.markTerminalFailed(taskId, claimToken, lastError, dbNow);
             if (!written) {
@@ -250,6 +198,48 @@ final class JdbcWorkerLeaseStore implements WorkerLeaseStore {
             }
             return TxDecision.committed(new TerminalFailureWrite(dbNow));
         });
+    }
+
+    /**
+     * 续租与三种结果回写共用的锁后执行权校验（ADR-0012）：
+     * 必须先锁实际任务行再重采 DB 当前时间；仅当状态仍为 {@code PROCESSING}、领取标识一致、
+     * 且 {@code lease_until} 严格晚于 {@code dbNow}（等于即到期）时返回已验证行，否则写入拒绝原因并返回 {@code null}。
+     */
+    private LockedOwnedRow lockAndVerifyOwnership(
+            UUID taskId,
+            UUID claimToken,
+            TxCallContext ctx,
+            boolean detailedRefusal,
+            String ownershipLostLogPrefix) {
+        var locked = taskRepository.lockByIdForUpdate(taskId);
+        if (locked.isEmpty()) {
+            ctx.setDetail("row-missing");
+            return null;
+        }
+        DeferXTaskRepository.LockedTaskRow row = locked.get();
+        ctx.setTaskExecuteAt(row.executeAt());
+        Instant dbNow = taskRepository.queryWorkerDbNow();
+        ctx.setDbNowAfterLock(dbNow);
+
+        String failureDetail = null;
+        if (row.status() != DeferXTaskRepository.STATUS_PROCESSING) {
+            failureDetail = "status-not-processing";
+        } else if (!claimToken.equals(row.claimToken())) {
+            failureDetail = "token-mismatch";
+        } else if (row.leaseUntil() == null || !row.leaseUntil().isAfter(dbNow)) {
+            failureDetail = "lease-expired";
+        }
+        if (failureDetail != null) {
+            ctx.setDetail(detailedRefusal ? failureDetail : "ownership-lost");
+            if (ownershipLostLogPrefix != null) {
+                log.warn(ownershipLostLogPrefix + taskId);
+            }
+            return null;
+        }
+        return new LockedOwnedRow(row, dbNow);
+    }
+
+    private record LockedOwnedRow(DeferXTaskRepository.LockedTaskRow row, Instant dbNow) {
     }
 
     @Override
