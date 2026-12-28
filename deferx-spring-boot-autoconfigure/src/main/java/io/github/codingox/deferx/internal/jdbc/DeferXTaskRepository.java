@@ -59,6 +59,8 @@ public final class DeferXTaskRepository {
 
     /**
      * 非锁定查询（发现到期/过期候选）的只读时限快照。
+     *
+     * @return 只读查询时限快照
      */
     public DeferXDbTimeouts.DbTimeoutSnapshot readOnlyQueryTimeoutSnapshot() {
         DeferXDbTimeouts.ConnectionTimeoutInfo connInfo = DeferXDbTimeouts.inspectConnectionTimeout(dataSource);
@@ -78,6 +80,8 @@ public final class DeferXTaskRepository {
      * <p>PostgreSQL 使用事务级 {@code set_config(..., true)}，随事务结束自动失效；
      * MySQL 仅当当前会话值未设置或比目标更宽松时收紧 {@code innodb_lock_wait_timeout}，
      * 并在 {@link TxTimeoutScope#close()} 中（回滚之前）恢复原会话值。</p>
+     *
+     * @return 事务时限作用域（退出时须关闭以恢复 MySQL 会话参数）
      */
     public TxTimeoutScope applyWorkerTxTimeouts() {
         DeferXDbTimeouts.ConnectionTimeoutInfo connInfo = DeferXDbTimeouts.inspectConnectionTimeout(dataSource);
@@ -221,6 +225,8 @@ public final class DeferXTaskRepository {
 
     /**
      * 在当前连接上采样数据库 UTC 毫秒时间（用户路径复用，不施加 Worker 查询时限）。
+     *
+     * @return 数据库 UTC 当前时间
      */
     public Instant queryDbNow() {
         return withConnection("查询数据库 UTC 当前时间失败",
@@ -229,6 +235,8 @@ public final class DeferXTaskRepository {
 
     /**
      * 在当前连接上采样数据库 UTC 毫秒时间，并施加 Worker 有限查询时限。
+     *
+     * @return 数据库 UTC 当前时间
      */
     public Instant queryWorkerDbNow() {
         return withConnection("查询数据库 UTC 当前时间失败",
@@ -238,6 +246,15 @@ public final class DeferXTaskRepository {
     /**
      * 插入一条新建的 PENDING 任务行。
      *
+     * @param taskId 任务唯一 ID
+     * @param eventTypeName 稳定事件类型名称
+     * @param businessKey 逻辑业务标识，无键时为 {@code null}
+     * @param activeKey 活跃去重键摘要，无键时为 {@code null}
+     * @param payload JSON 事件载荷
+     * @param remark 备注，可为 {@code null}
+     * @param scheduledAt 计划执行时间
+     * @param maxAttempts 固定最大领取次数
+     * @param dbNow 数据库 UTC 当前时间
      * @return {@code true} 表示写入成功；{@code false} 表示有业务标识且明确命中活跃唯一约束冲突（不抛出异常以保护外层事务）
      */
     public boolean insertPendingTask(
@@ -261,6 +278,9 @@ public final class DeferXTaskRepository {
 
     /**
      * 内部只读最终失败定位查询（不影响公开 {@code DeferXScheduler.find()}；仅查 status=4 且不选 payload/business_key/remark）。
+     *
+     * @param taskId 任务唯一 ID
+     * @return 脱敏最终失败诊断信息，不存在或非终态失败时返回空
      */
     public Optional<FailedTaskDiagnostic> findTerminalFailedById(UUID taskId) {
         return queryOptional(
@@ -284,6 +304,9 @@ public final class DeferXTaskRepository {
 
     /**
      * 按任务 ID 查询活跃快照（仅 PENDING / PROCESSING）。
+     *
+     * @param taskId 任务唯一 ID
+     * @return 活跃任务快照，不存在或已终态时返回空
      */
     public Optional<DeferXSnapshot> findActiveSnapshotById(UUID taskId) {
         return queryOptional(
@@ -296,6 +319,10 @@ public final class DeferXTaskRepository {
 
     /**
      * 按事件类型与活跃键查询当前活跃快照（仅 PENDING / PROCESSING）。
+     *
+     * @param eventTypeName 稳定事件类型名称
+     * @param activeKey 活跃去重键摘要
+     * @return 活跃任务快照，不存在时返回空
      */
     public Optional<DeferXSnapshot> findActiveSnapshotByActiveKey(String eventTypeName, byte[] activeKey) {
         return queryOptional(
@@ -311,6 +338,10 @@ public final class DeferXTaskRepository {
 
     /**
      * 按事件类型与活跃键定位当前活跃任务 ID（PENDING / PROCESSING），不锁定。
+     *
+     * @param eventTypeName 稳定事件类型名称
+     * @param activeKey 活跃去重键摘要
+     * @return 活跃任务 ID，不存在时返回空
      */
     public Optional<UUID> findActiveIdByActiveKey(String eventTypeName, byte[] activeKey) {
         return queryOptional(
@@ -326,6 +357,9 @@ public final class DeferXTaskRepository {
 
     /**
      * 非锁定按主键读取任务当前状态与执行时间，供 Redis 索引对账使用，避免持有 DB 行锁等待 Redis 网络 IO。
+     *
+     * @param taskId 任务唯一 ID
+     * @return 变更行摘要，不存在时返回空
      */
     public Optional<MutationRow> findMutationRowById(UUID taskId) {
         return queryOptional(
@@ -338,6 +372,9 @@ public final class DeferXTaskRepository {
 
     /**
      * 按主键锁定任务行，供改期/取消在条件更新前读取当前状态。
+     *
+     * @param taskId 任务唯一 ID
+     * @return 锁定后的变更行摘要，不存在时返回空
      */
     public Optional<MutationRow> lockMutationRowById(UUID taskId) {
         return queryOptional(
@@ -350,6 +387,10 @@ public final class DeferXTaskRepository {
 
     /**
      * 将仍为 PENDING 的指定任务取消为终态，释放 active_key 并写入 finished_at。
+     *
+     * @param taskId 任务唯一 ID
+     * @param dbNow 数据库 UTC 当前时间
+     * @return 更新到 1 行时返回 {@code true}
      */
     public boolean cancelPendingById(UUID taskId, Instant dbNow) {
         return updateOne(
@@ -366,6 +407,12 @@ public final class DeferXTaskRepository {
     /**
      * 将仍为 PENDING 的任务改期。首次等待同步写 {@code scheduled_at} 与 {@code execute_at}；
      * 退避等待只改 {@code execute_at}。
+     *
+     * @param taskId 任务唯一 ID
+     * @param alignedAt 对齐毫秒精度后的新执行时间
+     * @param firstWait 是否为首次等待阶段
+     * @param dbNow 数据库 UTC 当前时间
+     * @return 更新到 1 行时返回 {@code true}
      */
     public boolean reschedulePendingById(UUID taskId, Instant alignedAt, boolean firstWait, Instant dbNow) {
         String sql = firstWait
@@ -389,6 +436,9 @@ public final class DeferXTaskRepository {
     /**
      * 非锁定查询已到期的 PENDING 任务 ID，按 {@code execute_at, id} 排序并限制条数。
      * 在同一连接内完成 DB 采样与候选查询，避免非事务扫描重复借还连接。
+     *
+     * @param limit 最大返回条数
+     * @return 到期待执行任务 ID 列表
      */
     public List<UUID> listDueTaskIds(int limit) {
         if (limit <= 0) {
@@ -407,6 +457,9 @@ public final class DeferXTaskRepository {
 
     /**
      * 按主键锁定任务行（须在 Spring 事务内调用，以便 FOR UPDATE 持续到提交）。
+     *
+     * @param taskId 任务唯一 ID
+     * @return 锁定后的任务行，不存在时返回空
      */
     public Optional<LockedTaskRow> lockByIdForUpdate(UUID taskId) {
         return queryOptional(
@@ -420,6 +473,12 @@ public final class DeferXTaskRepository {
     /**
      * 将已锁定的 PENDING 行更新为 PROCESSING，写入本轮领取字段。
      *
+     * @param taskId 任务唯一 ID
+     * @param newAttempts 更新后的已消耗领取次数
+     * @param claimToken 本轮领取令牌
+     * @param dbNow 数据库 UTC 当前时间
+     * @param leaseUntil 本轮租约到期时间
+     * @param executionDeadline 本轮续租保护上限时间
      * @return {@code true} 表示更新到 1 行
      */
     public boolean markClaimed(
@@ -446,6 +505,11 @@ public final class DeferXTaskRepository {
 
     /**
      * 在仍持有本轮 token 的 PROCESSING 行上写入 SUCCESS，并释放活跃键与领取字段。
+     *
+     * @param taskId 任务唯一 ID
+     * @param claimToken 本轮领取令牌
+     * @param dbNow 数据库 UTC 当前时间
+     * @return 更新到 1 行时返回 {@code true}
      */
     public boolean markSuccess(UUID taskId, UUID claimToken, Instant dbNow) {
         return updateOne(

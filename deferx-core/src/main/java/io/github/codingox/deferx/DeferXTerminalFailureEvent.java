@@ -32,6 +32,18 @@ public record DeferXTerminalFailureEvent(
         Instant finishedAt
 ) {
 
+    /**
+     * 校验非空字段与非负领取次数约束。
+     *
+     * @param taskId 任务唯一 ID
+     * @param eventType 稳定事件类型名称（来自 {@link DeferXType}）
+     * @param attempts 已消耗的领取次数
+     * @param maxAttempts 创建时固定的最大领取次数
+     * @param category 最终失败主分类
+     * @param subReason 最终失败低基数子原因
+     * @param lastError 已脱敏并限长的失败摘要，不含原始异常消息或堆栈，可为 {@code null}
+     * @param finishedAt DB 写入终态的时间
+     */
     public DeferXTerminalFailureEvent {
         Objects.requireNonNull(taskId, "taskId 不能为空");
         Objects.requireNonNull(eventType, "eventType 不能为空");

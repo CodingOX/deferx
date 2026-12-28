@@ -60,6 +60,17 @@ public final class DeferXEventMetadata {
 
     /**
      * 按事件类自动解析 {@code @DeferXKey} 并构建事件绑定元数据（供单测与内部装配使用，不暴露键描述符）。
+     *
+     * @param eventTypeName 稳定事件类型名称
+     * @param eventClass 事件类型
+     * @param listenerBean 监听 Spring Bean 实例
+     * @param listenerBeanName 监听 Bean 名称
+     * @param invocableMethod 已选定的监听调用方法
+     * @param acceptsContext 监听方法是否接收 {@link DeferXContext} 参数
+     * @param resolvedMaxAttempts 解析后的最大领取次数
+     * @param resolvedInitialBackoff 解析后的初始退避时长
+     * @param resolvedMaxBackoff 解析后的最大退避时长
+     * @return 已构建的事件绑定元数据
      */
     public static DeferXEventMetadata bind(
             String eventTypeName,
@@ -84,26 +95,56 @@ public final class DeferXEventMetadata {
                 resolvedMaxBackoff);
     }
 
+    /**
+     * 返回稳定事件类型名称。
+     *
+     * @return 事件类型名称
+     */
     public String eventTypeName() {
         return eventTypeName;
     }
 
+    /**
+     * 返回绑定的事件类。
+     *
+     * @return 事件类
+     */
     public Class<?> eventClass() {
         return eventClass;
     }
 
+    /**
+     * 判断事件是否声明了 {@code @DeferXKey}。
+     *
+     * @return 声明了业务标识时返回 {@code true}
+     */
     public boolean hasKey() {
         return keyDescriptor != null;
     }
 
+    /**
+     * 返回解析后的最大领取次数。
+     *
+     * @return 最大领取次数
+     */
     public int resolvedMaxAttempts() {
         return resolvedMaxAttempts;
     }
 
+    /**
+     * 返回解析后的初始退避时长。
+     *
+     * @return 初始退避时长
+     */
     public Duration resolvedInitialBackoff() {
         return resolvedInitialBackoff;
     }
 
+    /**
+     * 返回解析后的最大退避时长。
+     *
+     * @return 最大退避时长
+     */
     public Duration resolvedMaxBackoff() {
         return resolvedMaxBackoff;
     }
@@ -119,6 +160,9 @@ public final class DeferXEventMetadata {
 
     /**
      * 从延迟事件实例提取并按声明类型编码业务标识文本；未声明 {@code @DeferXKey} 时返回 {@code null}。
+     *
+     * @param event 延迟事件实例
+     * @return 编码后的业务标识文本，未声明键时返回 {@code null}
      */
     public String extractBusinessKey(Object event) {
         if (keyDescriptor == null) {
@@ -136,6 +180,9 @@ public final class DeferXEventMetadata {
 
     /**
      * 校验外部查询/改期/取消传入的业务标识类型并编码为逻辑业务标识文本。
+     *
+     * @param key 外部传入的业务标识值
+     * @return 编码后的逻辑业务标识文本
      */
     public String encodeLookupKey(Object key) {
         if (key == null) {
@@ -154,6 +201,10 @@ public final class DeferXEventMetadata {
      * 通过注册阶段选定的 Spring 代理方法同步调用监听入口：
      * 正常返回时返回 {@code null}；业务方法抛出异常时解包 {@link InvocationTargetException} 返回原始原因；
      * 代理方法不可访问时抛出 {@link IllegalStateException}。
+     *
+     * @param event 解码后的事件实例
+     * @param context 本次执行的任务上下文
+     * @return 监听成功时返回 {@code null}，否则返回业务异常原因
      */
     public Throwable invokeListener(Object event, DeferXContext context) {
         try {

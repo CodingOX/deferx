@@ -20,6 +20,9 @@ public final class DeferXEventCodec {
 
     private final ObjectMapper mapper;
 
+    /**
+     * 构造仅注册 {@link JavaTimeModule} 的独立私有编解码器。
+     */
     public DeferXEventCodec() {
         ObjectMapper om = new ObjectMapper();
         om.registerModule(new JavaTimeModule());
@@ -31,6 +34,10 @@ public final class DeferXEventCodec {
 
     /**
      * 按已注册事件元数据编码为 JSON 文本；若声明了 {@code @DeferXKey}，额外校验持久化属性名存在且非 null。
+     *
+     * @param event 待编码的事件对象
+     * @param metadata 已注册的事件元数据，可为 {@code null}
+     * @return JSON 载荷文本
      */
     public String encode(Object event, DeferXEventMetadata metadata) {
         return encode(event, metadata != null ? metadata.keyDescriptor() : null);
@@ -59,6 +66,10 @@ public final class DeferXEventCodec {
 
     /**
      * 将 JSON 文本解码为指定事件类型，不写入 Java 类名。
+     *
+     * @param payload JSON 载荷文本
+     * @param eventClass 目标事件类型
+     * @return 解码后的事件实例
      */
     public Object decode(String payload, Class<?> eventClass) {
         try {
@@ -70,6 +81,11 @@ public final class DeferXEventCodec {
 
     /**
      * 按已注册事件元数据执行消费端解码与 C1 业务标识一致性复核。
+     *
+     * @param payload JSON 载荷文本
+     * @param metadata 已注册的事件元数据
+     * @param persistedBusinessKey 任务行持久化的 {@code business_key}，无键时为 {@code null}
+     * @return 解码并复核通过的事件实例
      */
     public Object decode(String payload, DeferXEventMetadata metadata, String persistedBusinessKey) {
         return decode(payload, metadata.eventClass(), metadata.keyDescriptor(), persistedBusinessKey);

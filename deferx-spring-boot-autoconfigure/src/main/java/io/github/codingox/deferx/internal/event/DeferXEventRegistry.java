@@ -14,6 +14,11 @@ public final class DeferXEventRegistry {
     private final Map<String, DeferXEventMetadata> byTypeName = new ConcurrentHashMap<>();
     private final Map<Class<?>, DeferXEventMetadata> byEventClass = new ConcurrentHashMap<>();
 
+    /**
+     * 注册事件元数据并校验事件类型名与事件类双向唯一。
+     *
+     * @param metadata 已校验的事件元数据
+     */
     public synchronized void register(DeferXEventMetadata metadata) {
         DeferXEventMetadata existingByName = byTypeName.get(metadata.eventTypeName());
         if (existingByName != null) {
@@ -37,6 +42,12 @@ public final class DeferXEventRegistry {
         byEventClass.put(metadata.eventClass(), metadata);
     }
 
+    /**
+     * 按事件类查询已注册元数据，未注册时抛出 {@link IllegalArgumentException}。
+     *
+     * @param eventClass 事件类型
+     * @return 对应的事件元数据
+     */
     public DeferXEventMetadata requireByEventClass(Class<?> eventClass) {
         DeferXEventMetadata metadata = byEventClass.get(eventClass);
         if (metadata == null) {
@@ -47,6 +58,12 @@ public final class DeferXEventRegistry {
         return metadata;
     }
 
+    /**
+     * 按稳定事件类型名称查找已注册元数据。
+     *
+     * @param typeName 事件类型名称
+     * @return 对应的事件元数据，不存在时返回 {@code null}
+     */
     public DeferXEventMetadata findByTypeName(String typeName) {
         return byTypeName.get(typeName);
     }

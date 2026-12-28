@@ -22,8 +22,11 @@ import java.util.regex.Pattern;
  */
 public final class DeferXDbTimeouts {
 
+    /** 默认锁等待超时（5 秒）。 */
     public static final Duration DEFAULT_LOCK_WAIT_TIMEOUT = Duration.ofSeconds(5);
+    /** 默认单条 SQL 超时（10 秒）。 */
     public static final Duration DEFAULT_SQL_TIMEOUT = Duration.ofSeconds(10);
+    /** 默认短事务超时（15 秒）。 */
     public static final Duration DEFAULT_TX_TIMEOUT = Duration.ofSeconds(15);
     private static final Pattern PG_DURATION_PART = Pattern.compile("(-?\\d+)\\s*(ms|us|min|s|h|d)?");
 
@@ -31,50 +34,105 @@ public final class DeferXDbTimeouts {
     private final Duration sqlTimeout;
     private final Duration txTimeout;
 
+    /**
+     * 构造数据库调用三段时限配置。
+     *
+     * @param lockWaitTimeout 锁等待超时（正时长）
+     * @param sqlTimeout SQL 执行超时（正时长）
+     * @param txTimeout 事务超时（正时长）
+     */
     public DeferXDbTimeouts(Duration lockWaitTimeout, Duration sqlTimeout, Duration txTimeout) {
         this.lockWaitTimeout = requirePositive(lockWaitTimeout, "lockWaitTimeout");
         this.sqlTimeout = requirePositive(sqlTimeout, "sqlTimeout");
         this.txTimeout = requirePositive(txTimeout, "txTimeout");
     }
 
+    /**
+     * 返回默认三段时限基线。
+     *
+     * @return 默认时限配置
+     */
     public static DeferXDbTimeouts defaults() {
         return new DeferXDbTimeouts(DEFAULT_LOCK_WAIT_TIMEOUT, DEFAULT_SQL_TIMEOUT, DEFAULT_TX_TIMEOUT);
     }
 
+    /**
+     * 返回锁等待超时。
+     *
+     * @return 锁等待超时
+     */
     public Duration lockWaitTimeout() {
         return lockWaitTimeout;
     }
 
+    /**
+     * 返回 SQL 执行超时。
+     *
+     * @return SQL 执行超时
+     */
     public Duration sqlTimeout() {
         return sqlTimeout;
     }
 
+    /**
+     * 返回事务超时。
+     *
+     * @return 事务超时
+     */
     public Duration txTimeout() {
         return txTimeout;
     }
 
+    /**
+     * 返回锁等待超时（毫秒）。
+     *
+     * @return 锁等待毫秒数
+     */
     public long lockWaitTimeoutMillis() {
         return lockWaitTimeout.toMillis();
     }
 
+    /**
+     * 返回锁等待超时（向上取整秒）。
+     *
+     * @return 锁等待秒数
+     */
     public int lockWaitTimeoutSeconds() {
         return toCeilSeconds(lockWaitTimeout);
     }
 
+    /**
+     * 返回 SQL 执行超时（毫秒）。
+     *
+     * @return SQL 超时毫秒数
+     */
     public long sqlTimeoutMillis() {
         return sqlTimeout.toMillis();
     }
 
+    /**
+     * 返回 SQL 执行超时（向上取整秒）。
+     *
+     * @return SQL 超时秒数
+     */
     public int sqlTimeoutSeconds() {
         return toCeilSeconds(sqlTimeout);
     }
 
+    /**
+     * 返回事务超时（向上取整秒）。
+     *
+     * @return 事务超时秒数
+     */
     public int txTimeoutSeconds() {
         return toCeilSeconds(txTimeout);
     }
 
     /**
      * 只读探测接入应用连接池的连接获取超时及来源；不改写任何连接池配置。
+     *
+     * @param dataSource 目标数据源，可为 {@code null}
+     * @return 连接获取超时与来源信息
      */
     public static ConnectionTimeoutInfo inspectConnectionTimeout(DataSource dataSource) {
         if (dataSource == null) {
@@ -108,6 +166,9 @@ public final class DeferXDbTimeouts {
      * 将 PostgreSQL 时长字符串（如 {@code "5s"}、{@code "5000ms"}、{@code "1min 30s"}、
      * {@code "1h 2min 500ms"}、{@code "0"}）解析为毫秒。
      * 返回 {@code 0} 表示无限制（PG {@code 0}/{@code off}）；无法解析时抛出 {@link IllegalArgumentException}。
+     *
+     * @param raw PostgreSQL 时长文本
+     * @return 解析后的毫秒数，无限制时返回 {@code 0}
      */
     public static long parsePgDurationMillis(String raw) {
         if (raw == null) {
@@ -202,12 +263,22 @@ public final class DeferXDbTimeouts {
 
     /**
      * 只读探测到的连接获取超时及其来源。
+     *
+     * @param timeoutMillis 连接获取超时（毫秒），未知时为 {@code -1}
+     * @param source 探测来源标识
      */
     public record ConnectionTimeoutInfo(long timeoutMillis, String source) {
     }
 
     /**
      * 单次数据库调用实际生效的三段时限及来源快照。
+     *
+     * @param connectionTimeoutMillis 连接获取超时（毫秒）
+     * @param connectionTimeoutSource 连接获取超时来源
+     * @param lockWaitTimeoutMillis 锁等待超时（毫秒）
+     * @param lockWaitTimeoutSource 锁等待超时来源
+     * @param sqlTimeoutMillis SQL 执行超时（毫秒）
+     * @param sqlTimeoutSource SQL 执行超时来源
      */
     public record DbTimeoutSnapshot(
             long connectionTimeoutMillis,

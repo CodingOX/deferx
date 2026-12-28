@@ -37,6 +37,13 @@ public final class DeferXListenerRegistrar implements SmartInitializingSingleton
     private final DeferXEventRegistry registry;
     private final DeferXProperties properties;
 
+    /**
+     * 构造监听注册器。
+     *
+     * @param beanFactory Spring Bean 工厂
+     * @param registry 事件注册表
+     * @param properties DeferX 配置属性
+     */
     public DeferXListenerRegistrar(
             ListableBeanFactory beanFactory,
             DeferXEventRegistry registry,

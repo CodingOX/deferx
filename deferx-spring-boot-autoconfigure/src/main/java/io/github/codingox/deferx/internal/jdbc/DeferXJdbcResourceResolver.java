@@ -29,6 +29,12 @@ public final class DeferXJdbcResourceResolver {
     private DeferXJdbcResourceResolver() {
     }
 
+    /**
+     * 解析唯一的 {@link DataSource} 与匹配的本地 JDBC {@link PlatformTransactionManager}。
+     *
+     * @param beanFactory Spring Bean 工厂
+     * @return 校验通过的 JDBC 资源组合
+     */
     public static DeferXJdbcResources resolve(ListableBeanFactory beanFactory) {
         String dsBeanName = resolveSingleCandidate(
                 beanFactory, DataSource.class, "DataSource",

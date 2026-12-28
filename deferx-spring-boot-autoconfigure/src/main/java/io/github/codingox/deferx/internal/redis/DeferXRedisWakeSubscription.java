@@ -28,6 +28,14 @@ public final class DeferXRedisWakeSubscription implements SmartLifecycle {
     private final Semaphore subscriptionSlot = new Semaphore(1);
     private volatile Session session;
 
+    /**
+     * 构造 Redis 唤醒频道订阅组件。
+     *
+     * @param factory Redis 连接工厂
+     * @param channel 唤醒频道名称
+     * @param wake 收到唤醒消息时的回调
+     * @param subscribed 订阅就绪后的回调
+     */
     public DeferXRedisWakeSubscription(RedisConnectionFactory factory, String channel, Runnable wake,
             Runnable subscribed) {
         this.factory = factory;

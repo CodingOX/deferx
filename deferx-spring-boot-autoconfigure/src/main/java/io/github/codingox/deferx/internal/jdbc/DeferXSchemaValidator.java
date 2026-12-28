@@ -30,6 +30,13 @@ public final class DeferXSchemaValidator {
     private DeferXSchemaValidator() {
     }
 
+    /**
+     * 探测数据库方言并校验 {@code deferx_task} 表与必需列是否存在。
+     *
+     * @param dataSource 目标数据源
+     * @param beanName 数据源 Bean 名称（用于报错定位）
+     * @return 识别出的数据库方言
+     */
     public static DeferXDatabaseDialect detectDialectAndValidateSchema(DataSource dataSource, String beanName) {
         try (Connection connection = dataSource.getConnection()) {
             DatabaseMetaData meta = connection.getMetaData();

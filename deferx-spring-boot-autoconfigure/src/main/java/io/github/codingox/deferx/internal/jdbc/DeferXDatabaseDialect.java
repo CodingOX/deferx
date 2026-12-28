@@ -7,6 +7,8 @@ package io.github.codingox.deferx.internal.jdbc;
  * @since 2026-12-23
  */
 public enum DeferXDatabaseDialect {
+    /** MySQL 5.7 / 8.0（InnoDB）。 */
     MYSQL,
+    /** PostgreSQL 15。 */
     POSTGRESQL
 }

@@ -71,10 +71,23 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
     private volatile List<Integer> lastListLimits = List.of();
     private volatile List<Short> lastQueriedStatuses = List.of();
 
+    /**
+     * 使用默认批/轮预算与仓储实现构造清理组件。
+     *
+     * @param resources 已校验的 JDBC 资源
+     * @param properties DeferX 配置属性
+     */
     public DeferXCleanup(DeferXJdbcResources resources, DeferXProperties properties) {
         this(resources, properties, new DeferXTaskRepository(resources));
     }
 
+    /**
+     * 使用默认批/轮预算构造清理组件。
+     *
+     * @param resources 已校验的 JDBC 资源
+     * @param properties DeferX 配置属性
+     * @param taskRepository 任务仓储
+     */
     public DeferXCleanup(
             DeferXJdbcResources resources, DeferXProperties properties, DeferXTaskRepository taskRepository) {
         this(resources, properties, taskRepository, INTERNAL_BATCH_LIMIT, INTERNAL_ROUND_LIMIT);
@@ -82,6 +95,12 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
 
     /**
      * 供内部测试覆写批/轮预算上限，不增加公开配置项。
+     *
+     * @param resources 已校验的 JDBC 资源
+     * @param properties DeferX 配置属性
+     * @param taskRepository 任务仓储
+     * @param batchLimit 单批删除上限
+     * @param roundLimit 单轮删除上限
      */
     public DeferXCleanup(
             DeferXJdbcResources resources,
@@ -366,18 +385,38 @@ public final class DeferXCleanup implements SmartLifecycle, DisposableBean {
         this.lastQueriedStatuses = List.copyOf(queried);
     }
 
+    /**
+     * 返回最近一轮累计删除的终态记录数。
+     *
+     * @return 删除记录数
+     */
     public int lastDeletedCount() {
         return lastDeletedCount;
     }
 
+    /**
+     * 返回最近一轮各批次使用的查询上限快照。
+     *
+     * @return 查询上限只读列表
+     */
     public List<Integer> lastListLimits() {
         return lastListLimits;
     }
 
+    /**
+     * 返回最近一轮实际查询过的终态状态码快照。
+     *
+     * @return 终态状态码只读列表
+     */
     public List<Short> lastQueriedStatuses() {
         return lastQueriedStatuses;
     }
 
+    /**
+     * 返回受清理任务管理的全部终态状态码列表。
+     *
+     * @return 终态状态码列表
+     */
     public List<Short> terminalStatuses() {
         List<Short> copy = new ArrayList<>(TERMINAL_STATUSES.length);
         for (short status : TERMINAL_STATUSES) {

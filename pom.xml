@@ -221,6 +221,8 @@
                         <encoding>UTF-8</encoding>
                         <notimestamp>true</notimestamp>
                         <quiet>true</quiet>
+                        <!-- 仅对公开契约与自动装配包生成并校验 Javadoc，避免内部实现细节污染对外 API 文档与构建日志 -->
+                        <excludePackageNames>io.github.codingox.deferx.internal:io.github.codingox.deferx.internal.*</excludePackageNames>
                     </configuration>
                     <executions>
                         <execution>
