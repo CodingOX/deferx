@@ -478,4 +478,4 @@ DeferXRedisAcceleratorFactory deferXRedisAcceleratorFactory(
 - 指标、告警规则、Grafana 面板与只读 SQL：[观测资产包](observability/README.md)。
 - 契约依据：[GLOSSARY.md](../../GLOSSARY.md) · [Java API 契约](../reviews/2026-12-23-java-api.md) · [V1 配置清单](../reviews/2026-12-23-v1-configuration.md) · [双库建表说明](../sql/2026-12-23-deferx-schema.md) · [最终失败运维边界](../reviews/2026-12-23-v1-failure-operations.md) · [双库积压与混沌实测](../reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md) · [积压优化与复测](../reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)。
 - **已验证（VERIFIED）**：本文公开签名、配置默认值/校验、状态与重试语义已逐项对照基线源码；19 项配置与配置清单对照；文档内链接可解析；示例引用依赖的接口存在。
-- **未验证（NOT VERIFIED）**：本文示例代码未作为独立工程编译运行（示范工程 `examples/order-timeout-demo` 的实测见 [V1 验收报告](../reviews/2026-12-25-issue16-v1-acceptance.md)）；真实业务接入后的幂等实现、容量与告警阈值需按接入方业务实测确定。本次仅文档与观测资产变更，未修改任何生产代码、DDL、ADR 或配置契约。
+- **未验证（NOT VERIFIED）**：本文示例代码未作为独立工程编译运行（订单关单示范见 [V1 验收报告](../reviews/2026-12-25-issue16-v1-acceptance.md)；redisun 示范见 [ADR-0021 核验记录](../reviews/2026-12-29-redis-spi-and-redisun-verification.md)）；真实业务接入后的幂等实现、容量与告警阈值需按接入方业务实测确定。

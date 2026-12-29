@@ -108,4 +108,4 @@ afterCommit 同步 Redis 索引（PENDING 则 ZADD 当前 `execute_at`，否则 
 ## 实现分期（确认后的工程顺序，不是新的产品决策）
 
 1. **阶段一（已落地）**：落地 4 个公开类型、三档解析、冲突快失败、`BoundedDeferXRedisIndex` 抽取、`SpiDeferXWakeSubscription`、managed 生命周期；L1 覆盖三档与冲突；不改 19 项配置与 `deferx-core`。
-2. **阶段二（已实测）**：`examples/redisun-accelerator-demo/` + 真容器断连恢复；核验记录见 [2026-12-29-redis-spi-and-redisun-verification.md](../reviews/2026-12-29-redis-spi-and-redisun-verification.md)，原始日志不入仓。已测断连期间 DB 兜底零丢失，以及 Redis unpause 后恢复加速（双库场景 4，scan-interval=10s 下 due-now 亚秒完成）。
+2. **阶段二（已实测）**：`examples/redisun-accelerator-demo/` + 真容器断连恢复；核验记录见 [2026-12-29-redis-spi-and-redisun-verification.md](../reviews/2026-12-29-redis-spi-and-redisun-verification.md)，原始日志不入仓。已测断连期间 DB 兜底零丢失，以及 `CLIENT KILL TYPE pubsub` 后 NUMSUB 归零再恢复加速（双库场景 4，scan-interval=10s 下 due-now 亚秒完成）。
