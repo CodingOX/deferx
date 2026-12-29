@@ -17,7 +17,8 @@ import org.springframework.context.annotation.Configuration;
 public class RedisunAcceleratorConfig {
 
     /**
-     * 唯一加速工厂。不要再注册 {@code RedisConnectionFactory} 或 {@code DeferXRedisConnectionProvider}。
+     * 唯一加速工厂。不要再注册 {@code DeferXRedisConnectionProvider}（与 Factory 并存会启动失败）。
+     * 业务侧允许另有 {@code RedisConnectionFactory}；本示范类路径没有 Spring Data Redis。
      */
     @Bean
     public DeferXRedisAcceleratorFactory deferXRedisAcceleratorFactory(

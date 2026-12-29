@@ -37,7 +37,7 @@ import java.util.function.BooleanSupplier;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * redisun Tier 1 容器场景：到期唤醒、启动离线兜底、运行中暂停兜底、unpause 后恢复加速。
+ * redisun Tier 1 容器场景：到期唤醒、启动离线兜底、运行中暂停兜底、CLIENT KILL 后恢复加速。
  *
  * @author CodingOX
  * @since 2026-12-29
@@ -160,29 +160,24 @@ abstract class AbstractRedisunAcceleratorContainerTest {
     @Test
     @Order(4)
     @Timeout(90)
-    void redisUnpauseRestoresWakeFasterThanScan() throws Exception {
+    void redisClientKillRestoresWakeFasterThanScan() throws Exception {
         try (ConfigurableApplicationContext ctx = startApp(
                 redisAddress(),
                 "--deferx.worker.scan-interval=10s")) {
             awaitWakeSubscription();
-            redis.getDockerClient().pauseContainerCmd(redis.getContainerId()).exec();
-            try {
-                // 容器 pause 期间 redis-cli 也不可用，只能硬等让 redisun 走进 onError
-                waitQuietly(1_200);
-            } finally {
-                redis.getDockerClient().unpauseContainerCmd(redis.getContainerId()).exec();
-            }
+            killPubsubClients();
+            awaitNoWakeSubscription();
             awaitWakeSubscription();
             DeferXScheduler scheduler = ctx.getBean(DeferXScheduler.class);
             WakeListener listener = ctx.getBean(WakeListener.class);
             listener.reset();
-            String key = "unpause-" + UUID.randomUUID();
+            String key = "kill-" + UUID.randomUUID();
             Instant started = Instant.now();
             ScheduleResult created = scheduler.schedule(new WakeEvent(key), Duration.ZERO);
             assertThat(created).isInstanceOf(ScheduleResult.Created.class);
             UUID taskId = ((ScheduleResult.Created) created).taskId();
             try {
-                awaitUntil(() -> taskStatus(taskId) == 2, 8_000, "等待 unpause 后 Redis 唤醒路径完成");
+                awaitUntil(() -> taskStatus(taskId) == 2, 8_000, "等待 CLIENT KILL 后 Redis 唤醒路径完成");
             } catch (AssertionError error) {
                 dumpWakeDiagnostics(taskId);
                 throw error;
@@ -192,7 +187,7 @@ abstract class AbstractRedisunAcceleratorContainerTest {
                     .as("scan-interval=10s 时若 Redis 加速未恢复，不会在 8s 内完成")
                     .isLessThan(8_000);
             assertThat(listener.invocationsFor(key)).isNotEmpty();
-            System.out.printf("[%s 场景4] Redis unpause 后恢复加速 通过 elapsed=%dms taskId=%s%n",
+            System.out.printf("[%s 场景4] CLIENT KILL TYPE pubsub 后恢复加速 通过 elapsed=%dms taskId=%s%n",
                     label(), elapsed.toMillis(), taskId);
         }
     }
@@ -281,25 +276,47 @@ abstract class AbstractRedisunAcceleratorContainerTest {
         }
     }
 
+    private void killPubsubClients() {
+        try {
+            org.testcontainers.containers.Container.ExecResult result =
+                    redis.execInContainer("redis-cli", "CLIENT", "KILL", "TYPE", "pubsub");
+            if (result.getExitCode() != 0) {
+                throw new IllegalStateException("CLIENT KILL TYPE pubsub 失败: "
+                        + String.valueOf(result.getStderr()).trim());
+            }
+        } catch (RuntimeException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("CLIENT KILL TYPE pubsub 失败", ex);
+        }
+    }
+
+    private void awaitNoWakeSubscription() throws Exception {
+        String channel = "deferx:test:redisun-demo:wake";
+        awaitUntil(() -> numsub(channel) == 0, 10_000, "等待 Redis 唤醒订阅断开");
+    }
+
     private void awaitWakeSubscription() throws Exception {
         String channel = "deferx:test:redisun-demo:wake";
-        awaitUntil(() -> {
-            try {
-                org.testcontainers.containers.Container.ExecResult result =
-                        redis.execInContainer("redis-cli", "PUBSUB", "NUMSUB", channel);
-                if (result.getExitCode() != 0) {
-                    return false;
-                }
-                String stdout = result.getStdout() == null ? "" : result.getStdout().trim();
-                String[] lines = stdout.split("\\R");
-                if (lines.length == 0) {
-                    return false;
-                }
-                return Integer.parseInt(lines[lines.length - 1].trim()) > 0;
-            } catch (Exception ex) {
-                return false;
+        awaitUntil(() -> numsub(channel) > 0, 10_000, "等待 Redis 唤醒订阅就绪");
+    }
+
+    private int numsub(String channel) {
+        try {
+            org.testcontainers.containers.Container.ExecResult result =
+                    redis.execInContainer("redis-cli", "PUBSUB", "NUMSUB", channel);
+            if (result.getExitCode() != 0) {
+                return -1;
             }
-        }, 10_000, "等待 Redis 唤醒订阅就绪");
+            String stdout = result.getStdout() == null ? "" : result.getStdout().trim();
+            String[] lines = stdout.split("\\R");
+            if (lines.length == 0) {
+                return -1;
+            }
+            return Integer.parseInt(lines[lines.length - 1].trim());
+        } catch (Exception ex) {
+            return -1;
+        }
     }
 
     protected void initSchema() {

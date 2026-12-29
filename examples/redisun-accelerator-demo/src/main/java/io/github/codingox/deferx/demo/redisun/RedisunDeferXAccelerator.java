@@ -133,11 +133,14 @@ public final class RedisunDeferXAccelerator implements DeferXRedisAccelerator {
         }
         try {
             if (!subscribed.await(5, TimeUnit.SECONDS)) {
+                handleClosed.set(true);
                 unsubscribeQuietly();
                 throw new IllegalStateException("redisun 订阅未在超时内就绪");
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
+            handleClosed.set(true);
+            unsubscribeQuietly();
             throw new IllegalStateException("redisun 订阅等待被打断", interrupted);
         }
         return () -> {
@@ -155,10 +158,12 @@ public final class RedisunDeferXAccelerator implements DeferXRedisAccelerator {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
-            try {
-                commands.close();
-            } finally {
-                pubsub.close();
+            synchronized (commandLock) {
+                try {
+                    commands.close();
+                } finally {
+                    pubsub.close();
+                }
             }
         }
     }
