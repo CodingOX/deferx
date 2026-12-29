@@ -15,6 +15,7 @@
 - `deferx-spring-boot-autoconfigure/src/main/java/io/github/codingox/deferx/internal/{worker,scheduler,event,jdbc,redis,cleanup,metrics}/` — Worker、调度实现、事件编解码、JDBC 仓储/方言、Redis Lua 索引、终态清理、可选 Micrometer 指标桥接
 - `deferx-spring-boot-autoconfigure/src/test/java/io/github/codingox/deferx/` — L1 单测在 `internal/*`；L2 容器测试在 `probe/` 与 `scheduler/`；公共夹具在 `scheduler/support/`
 - `examples/order-timeout-demo/` — 基于真实 Starter 的独立订单关单示范工程
+- `examples/redisun-accelerator-demo/` — ADR-0021 Tier 1：无 Spring Data Redis 的 redisun 原生加速示范（不进根 reactor / autoconfigure 测试依赖）
 
 ## 核心命令
 
@@ -54,7 +55,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 - **持久化与调度契约禁止偏离**（见 ADR-0002/0004/0007/0012）：单表 `deferx_task` 保存活跃与终态任务，唯一约束只限制活跃任务；不引入 Leader、额外待执行队列或 `SKIP LOCKED`；租约以 DB 时间裁决。
 - **事件路由键**：`event_type` 必须来自显式稳定的 `@DeferXType` 名称，禁止用 Java 全限定类名作持久化路由键（ADR-0001/0011）。
 - **技术基线**：纯 Java 17（不引入 Kotlin 运行时依赖）、Spring Boot 3.0.x 起的 3.x，三个 Maven 模块 `deferx-core` / `deferx-spring-boot-autoconfigure` / `deferx-spring-boot-starter`，统一 `maven.compiler.release=17`；不引入 Java 21 独有 API 或虚拟线程（ADR-0008）。
-- **Redis 可选且默认关闭**：只有显式 `deferx.redis.enabled=true` 才启用；配置错误启动失败，Redis 暂时离线不得阻断启动或 DB 调度；ZSET 与唤醒频道前缀按应用+环境隔离，无可靠前缀时启动失败，不用共享兜底值（ADR-0009/0013）。
+- **Redis 可选且默认关闭**：只有显式 `deferx.redis.enabled=true` 才启用；配置错误启动失败，Redis 暂时离线不得阻断启动或 DB 调度；ZSET 与唤醒频道前缀按应用+环境隔离，无可靠前缀时启动失败，不用共享兜底值（ADR-0009/0013）。物理隔离工厂与原生加速 SPI 见 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)（阶段一已落地；阶段二 redisun 示范已实测，核验见 [docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md](docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)）：默认仍复用唯一 `RedisConnectionFactory`；`managed(...)` 才允许独立连接；缺 Spring Data Redis 时走 `DeferXRedisAcceleratorFactory`。
 - **命名契约**（ADR-0016/0017）：Maven `groupId` `io.github.codingox`、基础包名 `io.github.codingox.deferx`；配置前缀 `deferx.*`、环境变量前缀 `DEFERX_`、表名 `deferx_task`、索引与约束 `uk_deferx_task_*` / `idx_deferx_task_*` / `ck_deferx_task_*`；公开配置 V1 仅 19 项（见 `docs/reviews/2026-12-23-v1-configuration.md`）。
 - **术语**：写作与命名使用 `GLOSSARY.md` 的定义，注意其 `_Avoid_` 条目（如避免把业务标识称作「任务 ID」「执行标识」）。
 

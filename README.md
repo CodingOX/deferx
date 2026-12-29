@@ -158,7 +158,7 @@ public class DeferXNotifierConfig {
 - **排障**：「用 `deferx-integration` 排查启动失败 / 到期不执行 / AlreadyExists / 重复投递。」
 - **审查**：「用 `deferx-integration` 只读审查这次 DeferX 接入改动，逐项给出七条护栏的结论、证据和上线阻断项。」
 
-可运行的双语参考：[Java 订单超时示范](examples/order-timeout-demo/README.md) · [Kotlin 双库兼容示范](examples/kotlin-demo/README.md)。
+可运行的双语参考：[Java 订单超时示范](examples/order-timeout-demo/README.md) · [Kotlin 双库兼容示范](examples/kotlin-demo/README.md) · [redisun 原生加速示范](examples/redisun-accelerator-demo/README.md)。
 
 ## 配置概览（V1 固定 19 项）
 
@@ -192,6 +192,7 @@ public class DeferXNotifierConfig {
 - `deferx-spring-boot-autoconfigure/`：自动装配、19 项配置与元数据、Worker 调度引擎、JDBC 双库方言、可选 Redis Lua 索引、终态清理及可选 Micrometer 指标桥接。
 - `deferx-spring-boot-starter/`：依赖聚合模块，不传递引入可选依赖。
 - `examples/order-timeout-demo/`：独立订单超时关单示范工程（不参与根 `pom.xml` 构建）。
+- `examples/redisun-accelerator-demo/`：ADR-0021 Tier 1 redisun 原生加速示范（不参与根 `pom.xml` 构建，不进 autoconfigure 测试依赖）。
 
 ## 本地构建与验证
 
@@ -228,7 +229,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 - [首个应用接入清单](docs/reviews/2026-12-23-first-app-checklist.md) · [失败处置与补偿](docs/reviews/2026-12-23-v1-failure-operations.md)
 
 **架构与规格**
-- [ADR 决策目录](docs/adr/) — 重点：[业务标识与重试演进 (ADR-0018)](docs/adr/0018-event-key-and-retry-evolution.md)、[指标桥接与失败通知回调 (ADR-0019)](docs/adr/0019-observability-bridge-and-failure-notifier.md)
+- [ADR 决策目录](docs/adr/) — 重点：[业务标识与重试演进 (ADR-0018)](docs/adr/0018-event-key-and-retry-evolution.md)、[指标桥接与失败通知回调 (ADR-0019)](docs/adr/0019-observability-bridge-and-failure-notifier.md)、[Redis 隔离与原生加速 SPI (ADR-0021)](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)
 - [V1 整体规格](docs/specs/2026-12-23-deferx-v1.md) · [Worker 实现与验收规格](docs/specs/2026-12-23-deferx-v1-worker.md)
 - [V1 技术设计总览（叙事）](docs/2026-12-22-v1-design.md)
 
