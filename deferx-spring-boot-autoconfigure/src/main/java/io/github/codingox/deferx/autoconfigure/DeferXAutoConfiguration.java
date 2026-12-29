@@ -269,9 +269,18 @@ public class DeferXAutoConfiguration {
             static class RedisEnabledConfiguration {
 
                 @Bean
+                io.github.codingox.deferx.internal.redis.DeferXManagedRedisConnectionFactory deferXManagedRedisConnectionFactory(
+                        ListableBeanFactory beans) {
+                    return io.github.codingox.deferx.internal.redis.SpringDataDeferXRedisSupport.managedLifecycle(beans);
+                }
+
+                @Bean
                 io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex deferXRedisIndex(
                         ListableBeanFactory beans, DeferXProperties properties,
-                        org.springframework.core.env.Environment environment) {
+                        org.springframework.core.env.Environment environment,
+                        io.github.codingox.deferx.internal.redis.DeferXManagedRedisConnectionFactory managedFactory) {
+                    // managedFactory 仅建立销毁依赖：索引通道先于托管工厂关闭，避免 afterCommit 打向已停工厂
+                    java.util.Objects.requireNonNull(managedFactory, "managedFactory");
                     var target = io.github.codingox.deferx.internal.redis.DeferXRedisTargets.resolve(
                             properties, environment);
                     return new io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex(
@@ -280,17 +289,13 @@ public class DeferXAutoConfiguration {
                 }
 
                 @Bean
-                org.springframework.context.SmartLifecycle deferXManagedRedisConnectionFactory(
-                        ListableBeanFactory beans) {
-                    return io.github.codingox.deferx.internal.redis.SpringDataDeferXRedisSupport.managedLifecycle(beans);
-                }
-
-                @Bean
                 @ConditionalOnProperty(prefix = "deferx.worker", name = "enabled", havingValue = "true", matchIfMissing = true)
                 io.github.codingox.deferx.internal.redis.DeferXWakeSubscription deferXRedisWakeSubscription(
                         ListableBeanFactory beans,
                         io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex index,
-                        io.github.codingox.deferx.internal.worker.DeferXWorker worker) {
+                        io.github.codingox.deferx.internal.worker.DeferXWorker worker,
+                        io.github.codingox.deferx.internal.redis.DeferXManagedRedisConnectionFactory managedFactory) {
+                    java.util.Objects.requireNonNull(managedFactory, "managedFactory");
                     return io.github.codingox.deferx.internal.redis.DeferXRedisWakeSubscriptionFactory.create(
                             io.github.codingox.deferx.internal.redis.SpringDataDeferXRedisSupport.resolveFactory(beans),
                             index.wakeChannel(), worker::signalRedisWake,

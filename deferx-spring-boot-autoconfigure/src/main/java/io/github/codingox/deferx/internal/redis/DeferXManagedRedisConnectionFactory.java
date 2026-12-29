@@ -3,19 +3,21 @@ package io.github.codingox.deferx.internal.redis;
 import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.context.Lifecycle;
-import org.springframework.context.SmartLifecycle;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Tier 2 {@code managed()} 工厂生命周期：初始化发生在 Redis 加速装配时，销毁相位低于 Worker，
- * 保证领取循环与订阅先退出再关连接。
+ * Tier 2 {@code managed()} 工厂的内部 Holder：只实现 {@link DisposableBean}，不实现 SmartLifecycle。
+ *
+ * <p>Bean 创建期完成 {@code initialize()}；停毁全部收口到 {@link #destroy()}。由
+ * {@code deferXRedisIndex} / {@code deferXRedisWakeSubscription} 显式注入本 Bean，
+ * 使 Spring 按依赖逆序在索引通道与唤醒订阅销毁之后才关闭托管工厂。</p>
  *
  * @author CodingOX
  * @since 2026-12-29
  */
-final class DeferXManagedRedisConnectionFactory implements SmartLifecycle, DisposableBean {
+public final class DeferXManagedRedisConnectionFactory implements DisposableBean {
 
     private static final DeferXManagedRedisConnectionFactory INACTIVE =
             new DeferXManagedRedisConnectionFactory(null);
@@ -39,38 +41,8 @@ final class DeferXManagedRedisConnectionFactory implements SmartLifecycle, Dispo
     }
 
     /**
-     * 相位低于默认 0 的 Worker / 订阅，使 stop 在它们之后执行。
+     * Bean 创建期完成工厂初始化；禁用 Redis 时本 Bean 为 inactive，零探测。
      */
-    @Override
-    public int getPhase() {
-        return Integer.MIN_VALUE;
-    }
-
-    @Override
-    public boolean isAutoStartup() {
-        return false;
-    }
-
-    @Override
-    public boolean isRunning() {
-        return factory != null && running.get();
-    }
-
-    @Override
-    public void start() {
-        // 初始化已在 manage() 完成；禁用 Redis 时本 Bean 为 inactive，零探测。
-    }
-
-    @Override
-    public void stop() {
-        shutdown();
-    }
-
-    @Override
-    public void destroy() {
-        shutdown();
-    }
-
     private void initialize() {
         try {
             if (factory instanceof InitializingBean initializingBean) {
@@ -86,7 +58,8 @@ final class DeferXManagedRedisConnectionFactory implements SmartLifecycle, Dispo
         }
     }
 
-    private void shutdown() {
+    @Override
+    public void destroy() {
         if (factory == null || !running.compareAndSet(true, false)) {
             return;
         }

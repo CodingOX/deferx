@@ -7,6 +7,11 @@ import io.github.codingox.deferx.autoconfigure.DeferXRedisConnectionProvider;
 import io.github.codingox.deferx.autoconfigure.DeferXRedisTarget;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.support.RootBeanDefinition;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -156,15 +161,36 @@ class DeferXRedisIsolationSupportTest {
     @Test
     void managedLifecycleInitializesAndDestroysFactory() throws Exception {
         RedisConnectionFactory factory = mock(RedisConnectionFactory.class, withSettings()
-                .extraInterfaces(org.springframework.beans.factory.InitializingBean.class,
-                        org.springframework.beans.factory.DisposableBean.class));
+                .extraInterfaces(InitializingBean.class, DisposableBean.class));
         var managed = DeferXManagedRedisConnectionFactory.manage(factory);
-        verify((org.springframework.beans.factory.InitializingBean) factory).afterPropertiesSet();
-        assertThat(managed.isRunning()).isTrue();
-        assertThat(managed.getPhase()).isEqualTo(Integer.MIN_VALUE);
-        managed.stop();
-        verify((org.springframework.beans.factory.DisposableBean) factory).destroy();
-        assertThat(managed.isRunning()).isFalse();
+        verify((InitializingBean) factory).afterPropertiesSet();
+        assertThat(managed).isNotInstanceOf(SmartLifecycle.class);
+        assertThat(managed).isInstanceOf(DisposableBean.class);
+        managed.destroy();
+        verify((DisposableBean) factory).destroy();
+        managed.destroy();
+        verify((DisposableBean) factory).destroy();
+    }
+
+    @Test
+    void inactiveHolderDestroyIsNoOp() {
+        assertThatCode(() -> DeferXManagedRedisConnectionFactory.inactive().destroy())
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void isContainerBeanDoesNotInstantiateLazyFactory() {
+        RedisConnectionFactory other = mock(RedisConnectionFactory.class);
+        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+        RootBeanDefinition definition = new RootBeanDefinition();
+        definition.setBeanClass(RedisConnectionFactory.class);
+        definition.setInstanceSupplier(() -> {
+            throw new AssertionError("lazy RedisConnectionFactory 不得被强制实例化");
+        });
+        definition.setLazyInit(true);
+        beans.registerBeanDefinition("lazyFactory", definition);
+        assertThat(SpringDataDeferXRedisSupport.isContainerBean(beans, other)).isFalse();
+        assertThat(beans.containsSingleton("lazyFactory")).isFalse();
     }
 
     @Test
@@ -244,6 +270,29 @@ class DeferXRedisIsolationSupportTest {
         assertThat(subscription.isRunning()).isTrue();
         subscription.stop();
         assertThat(closed).isTrue();
+    }
+
+    @Test
+    @Timeout(5)
+    void subscribeWakeNullHandleRetriesUntilStop() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        DeferXRedisAccelerator accelerator = new MemoryAccelerator() {
+            @Override
+            public AutoCloseable subscribeWake(Runnable onWake, Runnable onSubscribed) {
+                attempts.incrementAndGet();
+                return null;
+            }
+        };
+        SpiDeferXWakeSubscription subscription = new SpiDeferXWakeSubscription(
+                accelerator, () -> { }, () -> { });
+        subscription.start();
+        long deadline = System.currentTimeMillis() + 3500;
+        while (attempts.get() < 2 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50L);
+        }
+        assertThat(attempts.get()).isGreaterThanOrEqualTo(2);
+        subscription.stop();
+        assertThat(subscription.isRunning()).isFalse();
     }
 
     @Configuration(proxyBeanMethods = false)

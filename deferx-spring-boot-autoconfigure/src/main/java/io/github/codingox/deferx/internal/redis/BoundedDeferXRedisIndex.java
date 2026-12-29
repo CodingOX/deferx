@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -82,6 +83,8 @@ public final class BoundedDeferXRedisIndex implements DeferXRedisIndex, AutoClos
     public void close() {
         discovery.shutdownNow();
         mutation.shutdownNow();
+        awaitTerminationQuietly(discovery);
+        awaitTerminationQuietly(mutation);
         if (delegate instanceof AutoCloseable closeable) {
             try {
                 closeable.close();
@@ -136,6 +139,17 @@ public final class BoundedDeferXRedisIndex implements DeferXRedisIndex, AutoClos
             if (task.cancel(false)) {
                 lane.remove(task);
             }
+        }
+    }
+
+    /**
+     * 有界等待通道线程退出，避免 shutdownNow 后立刻关下游导致在途命令打向已关连接。
+     */
+    private static void awaitTerminationQuietly(ExecutorService executor) {
+        try {
+            executor.awaitTermination(200, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 }

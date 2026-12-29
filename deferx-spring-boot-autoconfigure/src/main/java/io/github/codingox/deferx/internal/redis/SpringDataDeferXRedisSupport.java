@@ -1,8 +1,11 @@
 package io.github.codingox.deferx.internal.redis;
 
 import io.github.codingox.deferx.autoconfigure.DeferXRedisConnectionProvider;
+import org.springframework.aop.framework.AopProxyUtils;
+import org.springframework.beans.factory.BeanDefinitionStoreException;
 import org.springframework.beans.factory.ListableBeanFactory;
-import org.springframework.context.SmartLifecycle;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 
 import java.util.Arrays;
@@ -53,22 +56,12 @@ public final class SpringDataDeferXRedisSupport {
     }
 
     /**
-     * 是否已注册至少一个 Provider（供 Tier 1 冲突检测）。
+     * 为 {@code managed()} 工厂绑定生命周期；{@code shared()} 或无 Provider 时返回空操作 Holder。
      *
      * @param beans 容器
-     * @return 存在 Provider Bean 时为 {@code true}
+     * @return 托管或空操作 Holder（仅 DisposableBean，不是 SmartLifecycle）
      */
-    public static boolean hasProvider(ListableBeanFactory beans) {
-        return beans.getBeanNamesForType(DeferXRedisConnectionProvider.class).length > 0;
-    }
-
-    /**
-     * 为 {@code managed()} 工厂绑定生命周期；{@code shared()} 或无 Provider 时返回空操作。
-     *
-     * @param beans 容器
-     * @return 托管或空操作生命周期
-     */
-    public static SmartLifecycle managedLifecycle(ListableBeanFactory beans) {
+    public static DeferXManagedRedisConnectionFactory managedLifecycle(ListableBeanFactory beans) {
         String[] providers = beans.getBeanNamesForType(DeferXRedisConnectionProvider.class);
         if (providers.length != 1) {
             return DeferXManagedRedisConnectionFactory.inactive();
@@ -90,11 +83,42 @@ public final class SpringDataDeferXRedisSupport {
             return false;
         }
         String[] names = beans.getBeanNamesForType(RedisConnectionFactory.class, true, false);
+        ConfigurableListableBeanFactory clbf = beans instanceof ConfigurableListableBeanFactory configurable
+                ? configurable : null;
         for (String name : names) {
-            if (beans.getBean(name) == factory) {
+            if (shouldSkipInstantiation(clbf, name)) {
+                if (clbf != null && clbf.containsSingleton(name) && sameFactory(clbf.getSingleton(name), factory)) {
+                    return true;
+                }
+                continue;
+            }
+            if (sameFactory(beans.getBean(name), factory)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * lazy / 非单例未实例化时不得 getBean 强制创建；已进入 singleton 缓存的仍可比对身份。
+     */
+    private static boolean shouldSkipInstantiation(ConfigurableListableBeanFactory clbf, String name) {
+        if (clbf == null || !clbf.containsBeanDefinition(name)) {
+            return false;
+        }
+        try {
+            BeanDefinition definition = clbf.getBeanDefinition(name);
+            return definition.isLazyInit() || !definition.isSingleton();
+        } catch (BeanDefinitionStoreException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean sameFactory(Object candidate, RedisConnectionFactory factory) {
+        if (candidate == factory) {
+            return true;
+        }
+        Object target = AopProxyUtils.getSingletonTarget(candidate);
+        return target == factory;
     }
 }

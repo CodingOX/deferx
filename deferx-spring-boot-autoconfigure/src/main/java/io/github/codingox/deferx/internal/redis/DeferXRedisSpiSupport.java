@@ -4,6 +4,7 @@ import io.github.codingox.deferx.autoconfigure.DeferXRedisAccelerator;
 import io.github.codingox.deferx.autoconfigure.DeferXRedisAcceleratorFactory;
 import io.github.codingox.deferx.autoconfigure.DeferXRedisTarget;
 import org.springframework.beans.factory.ListableBeanFactory;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.util.ClassUtils;
 
 import java.util.Arrays;
@@ -81,7 +82,7 @@ public final class DeferXRedisSpiSupport {
     }
 
     static void assertNoProvider(ListableBeanFactory beans) {
-        ClassLoader classLoader = DeferXRedisSpiSupport.class.getClassLoader();
+        ClassLoader classLoader = beanClassLoader(beans);
         if (!ClassUtils.isPresent(REDIS_CONNECTION_FACTORY_CLASS, classLoader)
                 || !ClassUtils.isPresent(PROVIDER_CLASS, classLoader)) {
             return;
@@ -97,5 +98,19 @@ public final class DeferXRedisSpiSupport {
         } catch (ClassNotFoundException | LinkageError ignored) {
             // 类路径在探测后被摘除时视为无 Provider
         }
+    }
+
+    /**
+     * 优先用容器 BeanClassLoader，使 FilteredClassLoader 能挡住 Provider 类型探测。
+     */
+    private static ClassLoader beanClassLoader(ListableBeanFactory beans) {
+        if (beans instanceof ConfigurableBeanFactory configurable) {
+            ClassLoader loader = configurable.getBeanClassLoader();
+            if (loader != null) {
+                return loader;
+            }
+        }
+        ClassLoader fallback = beans.getClass().getClassLoader();
+        return fallback != null ? fallback : DeferXRedisSpiSupport.class.getClassLoader();
     }
 }

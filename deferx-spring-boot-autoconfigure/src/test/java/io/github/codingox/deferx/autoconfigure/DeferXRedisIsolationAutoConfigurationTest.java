@@ -1,11 +1,16 @@
 package io.github.codingox.deferx.autoconfigure;
 
+import io.github.codingox.deferx.internal.redis.DeferXManagedRedisConnectionFactory;
 import io.github.codingox.deferx.internal.redis.DeferXRedisIndex;
 import io.github.codingox.deferx.internal.redis.LuaDeferXRedisIndex;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -13,10 +18,15 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.withSettings;
 
 /**
  * ADR-0021 三档 Redis 加速装配与冲突快失败 L1。
@@ -132,6 +142,74 @@ class DeferXRedisIsolationAutoConfigurationTest {
                         () -> target -> new MemoryAccelerator())
                 .run(context -> assertThat(flatten(context.getStartupFailure()))
                         .contains("DeferXRedisAcceleratorFactory"));
+    }
+
+    @Test
+    void managedHolderIsDisposableBeanNotSmartLifecycleAndIndexDependsOnIt() {
+        RedisConnectionFactory factory = mock(RedisConnectionFactory.class, withSettings()
+                .extraInterfaces(InitializingBean.class, DisposableBean.class));
+        runner()
+                .withBean(DeferXRedisConnectionProvider.class,
+                        () -> DeferXRedisConnectionProvider.managed(factory))
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).isNull();
+                    DeferXManagedRedisConnectionFactory holder =
+                            context.getBean(DeferXManagedRedisConnectionFactory.class);
+                    assertThat(holder).isNotInstanceOf(SmartLifecycle.class);
+                    assertThat(holder).isInstanceOf(DisposableBean.class);
+                    DefaultListableBeanFactory bf = (DefaultListableBeanFactory) context.getBeanFactory();
+                    assertThat(bf.getDependentBeans("deferXManagedRedisConnectionFactory"))
+                            .contains("deferXRedisIndex");
+                });
+    }
+
+    @Test
+    void sharedFactoryIsNotDestroyedWhenContextCloses() throws Exception {
+        AtomicInteger destroyed = new AtomicInteger();
+        RedisConnectionFactory factory = mock(RedisConnectionFactory.class, withSettings()
+                .extraInterfaces(DisposableBean.class));
+        doAnswer(invocation -> {
+            destroyed.incrementAndGet();
+            return null;
+        }).when((DisposableBean) factory).destroy();
+        runner()
+                .withBean(DeferXRedisConnectionProvider.class,
+                        () -> DeferXRedisConnectionProvider.shared(factory))
+                .run(context -> assertThat(context.getStartupFailure()).isNull());
+        assertThat(destroyed).hasValue(0);
+    }
+
+    @Test
+    void managedFactoryIsDestroyedWhenContextCloses() throws Exception {
+        AtomicInteger destroyed = new AtomicInteger();
+        RedisConnectionFactory factory = mock(RedisConnectionFactory.class, withSettings()
+                .extraInterfaces(InitializingBean.class, DisposableBean.class));
+        doAnswer(invocation -> {
+            destroyed.incrementAndGet();
+            return null;
+        }).when((DisposableBean) factory).destroy();
+        runner()
+                .withBean(DeferXRedisConnectionProvider.class,
+                        () -> DeferXRedisConnectionProvider.managed(factory))
+                .run(context -> assertThat(context.getStartupFailure()).isNull());
+        assertThat(destroyed).hasValue(1);
+    }
+
+    @Test
+    void disabledRedisDoesNotInitializeManagedFactory() throws Exception {
+        RedisConnectionFactory factory = mock(RedisConnectionFactory.class, withSettings()
+                .extraInterfaces(InitializingBean.class, DisposableBean.class));
+        runner()
+                .withPropertyValues("deferx.redis.enabled=false")
+                .withBean(DeferXRedisConnectionProvider.class,
+                        () -> DeferXRedisConnectionProvider.managed(factory))
+                .run(context -> {
+                    assertThat(context.getStartupFailure()).isNull();
+                    assertThat(context).doesNotHaveBean(LuaDeferXRedisIndex.class);
+                    assertThat(context).doesNotHaveBean(DeferXManagedRedisConnectionFactory.class);
+                });
+        verify((InitializingBean) factory, never()).afterPropertiesSet();
+        verify((DisposableBean) factory, never()).destroy();
     }
 
     @Test
