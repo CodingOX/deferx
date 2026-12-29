@@ -6,11 +6,41 @@
 
 暂无新增内容；下一版本变更将在此记录。
 
+## [0.2.0] - 2026-12-29
+
+> **状态：待发布。** 相对 [`0.1.0`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0) 的功能版本，收录 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md) Redis 三档接入与原生加速 SPI。
+> 正式附注 Tag `v0.2.0` 指向本条目所在提交，触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)；`main` 源码保持 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。
+> Tag 推送时 `autoPublish=false`：Central Portal 校验通过后需手动点击 Publish。Maven Central 正式版本一经 Portal 发布即不可覆盖。
+
+相对 `0.1.0` 的增量：
+
+### Added
+- **Redis 物理隔离与原生加速 SPI（[ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)）**：在 `deferx-spring-boot-autoconfigure` 公开 4 个类型（`DeferXRedisTarget`、`DeferXRedisAccelerator`、`DeferXRedisAcceleratorFactory`、`DeferXRedisConnectionProvider`），三档接入——无 Spring Data Redis 的原生客户端（Tier 1）、显式 `shared` / `managed` 独立工厂（Tier 2）、默认复用宿主唯一或 `@Primary` 工厂（Tier 3）。不改 19 项配置、`deferx-core` 既有 15 个公开契约与双库 DDL。核验见 [2026-12-29-redis-spi-and-redisun-verification.md](docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)。
+- **redisun 原生加速示范**：独立工程 `examples/redisun-accelerator-demo/` 验证 Tier 1（不进根 reactor / autoconfigure 测试依赖）。双库 × Redis 6.2 已测唤醒快于扫描、断连 DB 兜底与 `CLIENT KILL TYPE pubsub` 后恢复加速；redisun 1.4.0 无公开 EVAL，示范不宣称 Lua 原子弹出。
+
+### Changed
+- `deferx.redis.enabled=true` 且类路径缺少 `RedisConnectionFactory` 时：存在唯一 `DeferXRedisAcceleratorFactory` 则走 Tier 1，不再一律启动失败。
+- `managed(...)` 工厂生命周期收成纯 `DisposableBean` Holder，由索引显式依赖；`shared()` 关停不销毁业务工厂。
+- GitHub Release 说明改为基于 CHANGELOG 摘要与提交历史自动生成。
+
+### Fixed
+- redisun 示范断连恢复改为 `CLIENT KILL TYPE pubsub`（禁止用 `docker pause` / `unpause` 冒充恢复），并以 NUMSUB 归零再恢复作为恢复代理指标。
+
+### 发布检查清单（0.2.0，待发布）
+
+- [ ] **正式 Tag 与 GitHub Release**：基于本条目所在提交创建并推送附注 Tag `v0.2.0`；GitHub Release 应为正式版（非 Pre-release）。
+- [ ] **版本替换、L1、签名与上传**：`release.yml` 将 reactor 替换为 `0.2.0` / `<tag>v0.2.0</tag>`，跑全量 L1，GPG 签名后上传 Central Portal（`autoPublish=false`，`waitUntil=validated`）。
+- [ ] **Central 手动 Publish**：Deployment 达 `validated` 后由发布人核对 4 个 POM + 9 个 JAR，再点击 Publish。
+- [ ] **repo1.maven.org 同步核验**：4 个 POM、9 个 JAR 及对应 `.sha1` 返回 `HTTP 200`；下载的 POM 含 `<tag>v0.2.0</tag>`。
+- [ ] **独立消费者验收**：全新空本地 Maven 仓库、`-Ddeferx.version=0.2.0` 跑 `examples/order-timeout-demo` 与 `examples/kotlin-demo` 双库容器测试。
+- [ ] **发布后收尾**：回填 Run / Job / Deployment ID，将本条目状态改为已发布。
+
 ## [0.1.0] - 2026-12-28
 
-> **状态：待发布。** 首个正式版，包含 [`0.1.0-RC1`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0-RC1) 的全部能力。
-> 正式附注 Tag `v0.1.0` 指向本条目所在提交，触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)；`main` 源码保持 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。
-> Tag 推送时 `autoPublish=false`：Central Portal 校验通过后需手动点击 Publish。Maven Central 正式版本一经 Portal 发布即不可覆盖。
+> **状态：已发布。** 首个正式版，包含 [`0.1.0-RC1`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0-RC1) 的全部能力。
+> 正式附注 Tag `v0.1.0`（指向 `2445616`）已触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)（Run `52327367634`），GitHub Release [`DeferX v0.1.0`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0) 为正式版（非 Pre-release）。
+> `2026-12-29` 已核验 `https://repo1.maven.org/maven2/io/github/codingox/deferx-parent/0.1.0/deferx-parent-0.1.0.pom` 返回 `HTTP 200`。完整 4 POM + 9 JAR 集合、Central Deployment ID 与独立消费者验收未在本次 `0.2.0` 发版准备中重跑，不在此编造。
+> `main` 源码保持 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。Maven Central 正式版本一经 Portal 发布即不可覆盖。
 
 相对 `0.1.0-RC1` 的增量：
 
@@ -26,14 +56,14 @@
 ### Fixed
 - 续租失权单测在 `countDown` 与状态更新之间的竞态，避免偶发红灯。
 
-### 发布检查清单（0.1.0，待发布）
+### 发布检查清单（0.1.0，已发布；部分项未在 0.2.0 准备中重跑）
 
-- [ ] **正式 Tag 与 GitHub Release**：基于本条目所在提交创建并推送附注 Tag `v0.1.0`；GitHub Release 应为正式版（非 Pre-release）。
-- [ ] **版本替换、L1、签名与上传**：`release.yml` 将 reactor 替换为 `0.1.0` / `<tag>v0.1.0</tag>`，跑全量 L1，GPG 签名后上传 Central Portal（`autoPublish=false`，`waitUntil=validated`）。
-- [ ] **Central 手动 Publish**：Deployment 达 `validated` 后由发布人核对 4 个 POM + 9 个 JAR，再点击 Publish。
-- [ ] **repo1.maven.org 同步核验**：4 个 POM、9 个 JAR 及对应 `.sha1` 返回 `HTTP 200`；下载的 POM 含 `<tag>v0.1.0</tag>`。
-- [ ] **独立消费者验收**：全新空本地 Maven 仓库、`-Ddeferx.version=0.1.0` 跑 `examples/order-timeout-demo` 与 `examples/kotlin-demo` 双库容器测试。
-- [ ] **发布后收尾**：回填 Run / Job / Deployment ID，将本条目状态改为已发布。
+- [x] **正式 Tag 与 GitHub Release**：附注 Tag `v0.1.0`（`2445616`）与 GitHub Release [`DeferX v0.1.0`](https://github.com/CodingOX/deferx/releases/tag/v0.1.0) 已存在（正式版，非 Pre-release）。
+- [x] **版本替换、L1、签名与上传**：Run `52327367634` 结论 `success`（2026-12-28）。本轮未重读 Job 日志，不回填 L1 计数。
+- [x] **Central 手动 Publish**：`deferx-parent-0.1.0.pom` 在 `repo1.maven.org` 返回 `HTTP 200`（last-modified 2026-12-28）。Deployment ID 未回填。
+- [ ] **repo1.maven.org 同步核验**：完整 4 个 POM、9 个 JAR 及 `.sha1` 未在本次重跑。
+- [ ] **独立消费者验收**：未在本次用 `-Ddeferx.version=0.1.0` 重跑示范工程。
+- [ ] **发布后收尾**：状态已改为已发布；Deployment ID 与完整制品集合仍待回填。
 
 ## [0.1.0-RC1] - 2026-12-28
 

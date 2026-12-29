@@ -2,7 +2,7 @@
 
 DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 Starter：以数据库为唯一任务真相源，在同一应用内完成任务创建与消费，支持多实例无中心调度；Redis 为可选的低延迟唤醒组件，不可用时自动退回 DB 兜底。
 
-- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)。首个候选版 `0.1.0-RC1` 已发布至 Maven Central（`main` 分支源码仍为 `0.1.0-SNAPSHOT`）。
+- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)。当前正式版 `0.2.0` 发布至 Maven Central 后即可使用（`main` 分支源码仍为 `0.1.0-SNAPSHOT`；此前正式版为 `0.1.0` / 候选版 `0.1.0-RC1`）。
 - **进阶配置**：[启用 Redis 并验证降级](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [调整并发与连接池](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 项配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)
 - **[常见问题](docs/guides/faq.md)**：[为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
 
@@ -41,7 +41,7 @@ DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 
 <dependency>
     <groupId>io.github.codingox</groupId>
     <artifactId>deferx-spring-boot-starter</artifactId>
-    <version>0.1.0-RC1</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
