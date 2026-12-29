@@ -9,7 +9,7 @@ V1 固定这些契约。审查时用本文件对照，不要引用 Starter 内�
 | # | 键 | 默认 | 要点 |
 | --- | --- | --- | --- |
 | 1 | `deferx.enabled` | `true` | `false` 时 Bean 仍可注入，调用抛 `IllegalStateException`；不探测 DB/Redis、不扫监听、不启后台线程 |
-| 2 | `deferx.redis.enabled` | `false` | 仅显式 `true` 才启用加速；缺依赖/工厂/前缀则启动失败；运行中掉线走 DB 兜底 |
+| 2 | `deferx.redis.enabled` | `false` | 仅显式 `true` 才启用加速；无可用 Redis 接入源（缺依赖且无 AcceleratorFactory / Factory·Provider 冲突 / 前缀无效）则启动失败；运行中掉线走 DB 兜底 |
 | 3 | `deferx.redis.prefix` | 可自动生成 `deferx:<环境>:<应用名>` | 显式非空优先；否则要 `spring.application.name` + 唯一 profile 匹配 `[A-Za-z0-9._-]+`。ZSET `<prefix>:queue`，频道 `<prefix>:wake`。同组副本必须一致，滚动期间不改名 |
 | 4 | `deferx.worker.enabled` | `true` | `false` 只关本实例领取/恢复，调度 API 仍可用 |
 | 5 | `deferx.worker.concurrency` | `4` | 每实例执行槽，`>= 1`。满载不预领 |
@@ -102,6 +102,19 @@ public enum TerminalFailureSubReason {
 - 按键 API 的标识类型必须与声明一致；报错应能区分 expected / actual / eventType。
 - `deferx.enabled=false` 时上述入口全部抛 `IllegalStateException`。
 - 时间窗口：`1000-01-01T00:00:00Z`～`9999-12-31T23:59:59Z`。
+
+## 2.1 可选 Redis SPI（autoconfigure，4 个类型）
+
+包名 `io.github.codingox.deferx.autoconfigure`。不是第 16–19 个 core 契约，也不新增配置。默认接入不需要它们。
+
+- `DeferXRedisAcceleratorFactory` / `DeferXRedisAccelerator` / `DeferXRedisTarget`：原生加速，零 Spring Data Redis。
+- `DeferXRedisConnectionProvider`：`shared(factory)` / `managed(factory)`。**字节码引用 Spring Data Redis**，无该依赖的工程不要引用它，只用上面三个 `DeferXRedisAccelerator*`。
+
+解析顺序（仅 `deferx.enabled=true` 且 `deferx.redis.enabled=true`）：唯一 Factory → 唯一 Provider → 唯一或 `@Primary` 的 `RedisConnectionFactory`。Factory / Provider 多于 1 个或两类并存快失败；`@Primary` 不消歧 SPI，只留给业务侧工厂。
+
+`managed(...)` 的工厂不得再注册为容器 Bean（会启动失败，且挤掉 `RedisAutoConfiguration`）；已是容器 Bean 的走 `shared(...)`。业务 `RedisConnectionFactory` 可以和 Tier 1 共存。
+
+`subscribeWake`：实现方抛异常才由框架每 1s 重试；句柄返回后重连归实现方，**重新订阅成功后须回调 `onSubscribed`**。
 
 ## 3. 状态与几种 ID
 

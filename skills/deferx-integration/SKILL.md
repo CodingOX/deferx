@@ -15,7 +15,7 @@ description: >
 
 > 本目录是**可独立复制的闭包**。所有 `references/` 路径相对本 `SKILL.md` 所在目录解析，不相对目标工程 cwd，也不依赖 DeferX 仓库的 `docs/`、`examples/` 或 ADR。只复制本文件会丢失建表脚本、配置契约和排障手册，必须整目录复制。
 
-适用 DeferX **V1**：`deferx-core` 15 个公开契约、固定 19 项 `deferx.*` 配置。目标工程的 Starter 版本须与此契约一致；对不上时列出差异，不凭印象补接口。
+适用 DeferX **V1**：`deferx-core` 15 个公开契约、固定 19 项 `deferx.*` 配置，及 `io.github.codingox.deferx.autoconfigure` 的 4 个可选 Redis SPI。目标工程的 Starter 版本须与此契约一致；对不上时列出差异，不凭印象补接口。
 
 ## 适用 / 不适用
 
@@ -48,11 +48,11 @@ description: >
 | 启动失败、到期不跑、重复执行、Redis、最终失败 | [troubleshoot.md](references/troubleshoot.md) | [config.md](references/config.md) |
 | 只读审查能否合入/上线 | [review-guardrails.md](references/review-guardrails.md) | [integrate.md](references/integrate.md)、[config.md](references/config.md) |
 
-生成代码时只使用 `io.github.codingox.deferx` 公开类型，禁止引用 Starter 内部包（`...internal...`）。
+生成代码时只使用 `io.github.codingox.deferx` 公开类型及 `io.github.codingox.deferx.autoconfigure` 的 4 个可选 Redis SPI，禁止引用 Starter 内部包（`...internal...`）。
 
 ## 三条硬边界（始终生效）
 
-1. **DB 是唯一真相源**。`deferx_task` 保存活跃与终态；Redis 只是可选低延迟唤醒，默认关闭。Redis 暂时离线不得丢任务，缺 Redis 依赖却打开开关则启动失败。
+1. **DB 是唯一真相源**。`deferx_task` 保存活跃与终态；Redis 只是可选低延迟唤醒，默认关闭。Redis 暂时离线不得丢任务；无可用 Redis 接入源/依赖却打开开关则启动失败。
 2. **Starter 不建表、不建连接池**。接入方先按方言执行本目录 [sql/deferx-mysql.sql](references/sql/deferx-mysql.sql) 或 [sql/deferx-postgresql.sql](references/sql/deferx-postgresql.sql)，再启用 Starter。业务写入与 `schedule` 必须走同一 `DataSource` + 本地 `ResourceTransactionManager`。
 3. **监听至少一次、框架不对业务副作用去重**。用 DB 最新状态做原子条件更新；不要信事件快照，不要用 `claimToken` 当幂等键，不要手工改任务表“修复”。
 
@@ -76,4 +76,4 @@ description: >
 
 ## 给 DeferX 仓维护者
 
-改公开契约、19 项配置或权威 DDL 时，必须同步本目录（尤其 `references/sql/` 与 `docs/sql/` 保持一致，`config.md` 与配置清单一致）。不要在本 Skill 里重新加上对 `docs/` 的相对链接——那会让复制到业务仓的副本立刻失效。
+改公开契约（含 `deferx-core` 与 autoconfigure 公开 Redis SPI）、19 项配置或权威 DDL 时，必须同步本目录（尤其 `references/sql/` 与 `docs/sql/` 保持一致，`config.md` 与配置清单一致）。不要在本 Skill 里重新加上对 `docs/` 的相对链接——那会让复制到业务仓的副本立刻失效。

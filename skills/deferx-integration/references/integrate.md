@@ -60,7 +60,7 @@ Spring Bean 的 `public`、非 `static`、同步 `void`/`Unit` 方法，签名 `
 
 ### ⑥ 可选能力，用户没点名就不要加
 
-- Redis：显式 `deferx.redis.enabled=true` + 唯一 `RedisConnectionFactory` + 可解析前缀；中小流量继续纯 DB。
+- Redis：新接入默认纯 DB。用户点名时默认 `deferx.redis.enabled=true` + 可解析前缀 + 唯一或 `@Primary` 的 `RedisConnectionFactory`（已验证 Lettuce / Redisson）。解析顺序：唯一 `DeferXRedisAcceleratorFactory` → 唯一 `DeferXRedisConnectionProvider`（`shared` / `managed`） → 唯一或 `@Primary` 的工厂。Factory 与 Provider 多于 1 个或两类并存一律快失败，`@Primary` 不消歧 SPI。`managed(...)` 的工厂**绝不能再注册成容器 `RedisConnectionFactory` Bean**（否则启动快失败，且会挤掉 `RedisAutoConfiguration`）；已是容器 Bean 的走 `shared(...)`。业务工厂可以和 Tier 1 共存。只有「要隔离 / 不要 Spring Data Redis」才给原生 SPI：实现方抛异常才由框架每 1s 重试；句柄返回后重连归实现方，**重新订阅成功后须回调 `onSubscribed`**。中小流量继续纯 DB。
 - Micrometer：类路径有 `MeterRegistry` 才桥接；不是接入必选项。
 - 最终失败通知：实现 `DeferXTerminalFailureNotifier`，回调里只向**有界**池非阻塞提交，禁止 `CallerRunsPolicy`。
 

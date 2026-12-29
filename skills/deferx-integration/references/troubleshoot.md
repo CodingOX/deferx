@@ -27,8 +27,13 @@ Starter 在启动期抛 `IllegalStateException`（或监听注册异常），**�
 | `必须为 public` / `不能为 static` / `返回类型必须为 void` / `参数签名非法` / `@Async` | 监听契约不符 | `public` 非静态同步 `void`，参数 `(Event)` 或 `(Event, DeferXContext)`，去掉 `@Async` |
 | `无法通过当前 Spring 代理调用` / `必须声明唯一的 @DeferXType` / 多个 `@DeferXKey` | 代理或事件声明问题 | 暴露接口方法；一个类型、最多一个键；键类型限 `String`/`int`/`Integer`/`long`/`Long`/`UUID` |
 | `concurrency 必须 >= 1` / `max-duration 不得小于 lease-duration` / `retry.*` 非法 / `cleanup.*` 非法 | 配置越界 | 对照 [config.md](config.md) 改成合法正值；失败保留期可以是 `never` |
-| `Redis 加速已启用...缺少 Spring Data Redis` | 开了 Redis 没依赖 | 加 `spring-boot-starter-data-redis`，或把 `deferx.redis.enabled` 设回 `false` |
-| `需要唯一可选的 RedisConnectionFactory` | 0 个或多个工厂 | 唯一 Bean 或 `@Primary`，否则关 Redis |
+| `Redis 加速已启用...缺少必需的 Spring Data Redis` | 开了 Redis、没有 `DeferXRedisAcceleratorFactory`，且类路径无 Spring Data Redis | 加 `spring-boot-starter-data-redis` 并提供工厂，或提供唯一 `DeferXRedisAcceleratorFactory`，或把 `deferx.redis.enabled` 设回 `false` |
+| `需要唯一可选的 RedisConnectionFactory` | 走默认档时 0 个或多个工厂、且没有 SPI | 唯一 Bean 或 `@Primary`（`@Primary` 只消歧业务工厂），否则关 Redis |
+| `需要唯一 DeferXRedisAcceleratorFactory` | AcceleratorFactory 多于 1 个 | 只留一个；禁止用 `@Primary` 消歧 SPI |
+| `需要唯一 DeferXRedisConnectionProvider` | Provider 多于 1 个 | 只留一个；禁止用 `@Primary` 消歧 SPI |
+| `不能同时注册 DeferXRedisAcceleratorFactory 与 DeferXRedisConnectionProvider` | 两类并存 | 二选一 |
+| `managed(...) 的工厂不得再注册为容器 Bean` | `managed` 入参已是容器 Bean | 改 `shared(...)`，或不要把该工厂注册成 Bean |
+| `DeferXRedisAcceleratorFactory.create 不得返回 null` | Factory.create 返回 null | 返回非空加速器 |
 | `Redis 加速需要有效的 deferx.redis.prefix` | 前缀解析不出来 | 显式配同组一致的 `deferx.redis.prefix` |
 | 启动成功但一调 Scheduler 就 `deferx.enabled=false` | 全局关闭 | 设计如此：禁用时 Bean 仍可注入，调用必失败，且不探测 DB |
 
@@ -71,7 +76,7 @@ Starter 在启动期抛 `IllegalStateException`（或监听注册异常），**�
 | 情况 | 行为 |
 | --- | --- |
 | 运行中断连、暂停 | 自动回退 DB 扫描，任务不丢；可能变慢。不需要手工补 ZSET |
-| 启动时缺依赖 / 多工厂 / 前缀无效 | **启动失败**（与运行中掉线不同） |
+| 启动时无可用接入源（缺依赖且无 AcceleratorFactory / Factory·Provider 冲突 / `managed` 入参是容器 Bean / 前缀无效） | **启动失败**（与运行中掉线不同） |
 | 日志 `DeferX Redis 索引同步失败，DB 任务已提交` | DB 已成功，仅索引没写上；忽略索引，靠 DB 兜底。该 WARN **不承诺脱敏** |
 
 不要为了“看起来更快”打开 Redis。中小流量、单副本、到期分散 → 保持默认关闭。
