@@ -14,7 +14,7 @@
 1. Java 17、Spring Boot `3.0.x`～`3.5.x`。
 2. 已有业务数据源与**唯一**本地事务管理器（`ResourceTransactionManager` 且绑定同一个 `DataSource`，例如 `DataSourceTransactionManager`）。Starter 不建连接池、不接管连接配置；存在多个候选时需 `@Primary` 或保证唯一。
 3. 数据库为 MySQL（InnoDB，`5.7.44` / `8.0` 已验收）或 PostgreSQL 15，并已由**接入方迁移流程**执行权威建表脚本（Starter 不自动建表）：[MySQL 脚本](../sql/deferx-mysql.sql) / [PostgreSQL 脚本](../sql/deferx-postgresql.sql)。
-4. 如需观测指标，类路径引入 Micrometer 并存在 `MeterRegistry` Bean；如需 Redis 加速，另引入 `spring-boot-starter-data-redis`，Starter 聚合依赖不传递引入这两类依赖。
+4. 如需观测指标，类路径引入 Micrometer 并存在 `MeterRegistry` Bean。如需 Redis 加速：默认引入 `spring-boot-starter-data-redis` 并复用唯一/`@Primary` 工厂（Tier 3）；要物理隔离或无 Spring Data 时见[第 9 节](#9-redis-三档接入adr-0021)。Starter 聚合依赖不传递引入这两类依赖。
 
 **步骤 1：添加依赖**
 
@@ -137,7 +137,7 @@ public class DeferXNotifierConfig {
 
 - 启动时 Starter 会探测方言、校验 `deferx_task` 表与列（只读 `WHERE 1 = 0`），并扫描单个应用内每个事件类型的唯一监听方法。
 - 任意配置/监听/表结构/依赖错误都会**启动失败**而不是静默降级，排障关键字见《运维排障手册》[启动快失败排查](operations-guide.md#7-启动快失败排查)。典型错误：`deferx.enabled=true` 但缺少 JDBC 依赖、无/多个 DataSource、非绑定同源事务管理器、表缺失、`deferx.redis.enabled=true` 但缺少 Redis 工厂或无法确定前缀。
-- 完整可运行示范工程：[examples/order-timeout-demo/](../../examples/order-timeout-demo/)。
+- 完整可运行示范工程：[examples/order-timeout-demo/](../../examples/order-timeout-demo/)；无 Spring Data Redis 的加速示范：[examples/redisun-accelerator-demo/](../../examples/redisun-accelerator-demo/)。
 
 ## 2. 事务与活跃去重
 
@@ -193,7 +193,7 @@ public class DeferXNotifierConfig {
 | # | 配置键 | 默认值 | 约束与说明 |
 | --- | --- | --- | --- |
 | 1 | `deferx.enabled` | `true` | 全局开关，优先于全部子开关。设为 `false` 时仍保留可注入的 `DeferXScheduler` Bean，但所有方法（含 `find`）抛 `IllegalStateException` 明确提示 `deferx.enabled=false`；不探测 DB/Redis、不扫描监听、不启动任何后台线程 |
-| 2 | `deferx.redis.enabled` | `false` | 仅显式 `true` 时启用 Redis 低延迟唤醒加速；复用应用已有唯一 `RedisConnectionFactory`（已验证 Lettuce 与 Redisson；检测到 `RedissonConnectionFactory` 时唤醒订阅自动改走原生 `RedissonClient.getTopic(..., StringCodec.INSTANCE)`，绕开 Spring Data Pub/Sub，零额外配置）。为 `true` 但缺依赖/缺工厂/前缀无法确定时启动失败，不静默降级；启用后 Redis 仍只是加速器，DB 兜底永不移除 |
+| 2 | `deferx.redis.enabled` | `false` | 仅显式 `true` 时启用 Redis 低延迟唤醒加速。解析顺序（[ADR-0021](../adr/0021-redis-isolation-and-native-accelerator-spi.md)）：唯一 `DeferXRedisAcceleratorFactory`（Tier 1）→ 唯一 `DeferXRedisConnectionProvider`（Tier 2，`shared`/`managed`）→ 唯一或 `@Primary` 的 `RedisConnectionFactory`（Tier 3，已验证 Lettuce 与 Redisson；`RedissonConnectionFactory` 时唤醒走原生 `getTopic`）。Factory/Provider 多于 1 个或两类并存一律快失败，**不用 `@Primary` 消歧 SPI**。为 `true` 但缺依赖/缺工厂/前缀无法确定时启动失败，不静默降级；启用后 Redis 仍只是加速器，DB 兜底永不移除 |
 | 3 | `deferx.redis.prefix` | 未配置时尝试自动生成 `deferx:<环境>:<应用名>` | 仅当 Starter 与 Redis 都启用时解析。显式非空值优先；未配置时只有 `spring.application.name` 与唯一激活 profile 均可靠（匹配 `[A-Za-z0-9._-]+`）才自动生成，否则启动失败。ZSET 为 `<prefix>:queue`，唤醒频道为 `<prefix>:wake`；同组副本前缀必须一致，滚动发布不改名 |
 | 4 | `deferx.worker.enabled` | `true` | 本实例是否领取、执行与回收过期租约。`false` 时调度 API 仍可用，仅不消费不恢复；至少要有其他副本承担消费 |
 | 5 | `deferx.worker.concurrency` | `4` | 每实例本地执行槽数，须 `>= 1`。多副本合计槽数受下游并发与连接池余量约束；满载不预领 |
@@ -440,7 +440,39 @@ public enum TerminalFailureSubReason {
 - 序列化与基础设施异常：`schedule` 中事件 JSON 序列化失败包装为 `IllegalStateException`（消息形如 `事件 JSON 序列化失败: <异常简单类名>`，原始 cause 保留），不伪装成参数错误或业务结果；消费端解码失败同样包装为 `IllegalStateException`（`事件 JSON 反序列化失败: ...` / `事件业务标识编码失败: ...` 等），由 Worker 按有界重试处理、不调用监听方法。数据库/连接/锁等异常保留原始异常向外传播，不伪装成 `AlreadyExists`、`NOT_FOUND` 等业务结果；在外层事务内捕获时需自行评估事务回滚语义。
 - 结果以事务内 DB 裁决为准：不能在并发失败后把操作改指向“同键新建的任务”；按 ID 定位后的条件变更只针对该 ID。
 
-## 9. 相关文档与验证边界
+## 9. Redis 三档接入（ADR-0021）
+
+公开配置仍只有 19 项：连接参数不进 `deferx.redis.*`。四个公开类型都在 `deferx-spring-boot-autoconfigure`，不进 `deferx-core`。
+
+**Tier 3（默认，约 90%）**：引入 `spring-boot-starter-data-redis`，容器里唯一或 `@Primary` 的 `RedisConnectionFactory` 即加速工厂。业务 Redis 与 DeferX 共用这一座。
+
+**Tier 2（物理隔离）**：业务已有 Redis，还要给 DeferX 单独连一台，且**不能**把那座工厂再注册成 `RedisConnectionFactory` Bean（会挤掉 `RedisAutoConfiguration`）。
+
+```java
+@Bean
+DeferXRedisConnectionProvider deferXRedisConnectionProvider() {
+    RedisConnectionFactory isolated = /* 接入方自己 new 的 Lettuce/Jedis 工厂，不要 @Bean */;
+    return DeferXRedisConnectionProvider.managed(isolated);
+}
+```
+
+- `shared(factory)`：工厂已是容器 Bean 或由第三方 Starter 持有，DeferX 不初始化、不销毁。
+- `managed(factory)`：DeferX 托管生命周期；**入参若已是容器 Bean 则启动失败**。只在 `deferx.enabled` 与 `deferx.redis.enabled` 都为 true 时初始化。
+- `@Primary` 只留给业务侧的 `RedisConnectionFactory`，不能拿来在两个 Provider 之间消歧。
+
+**Tier 1（无 Spring Data Redis）**：注册唯一 `DeferXRedisAcceleratorFactory`。可运行示范：[examples/redisun-accelerator-demo/](../../examples/redisun-accelerator-demo/)。
+
+```java
+@Bean
+DeferXRedisAcceleratorFactory deferXRedisAcceleratorFactory(
+        @Value("${demo.redis.address}") String address) {
+    return target -> new RedisunDeferXAccelerator(address, target);
+}
+```
+
+冲突快失败关键字：`需要唯一 DeferXRedisAcceleratorFactory`、`需要唯一 DeferXRedisConnectionProvider`、`不能同时注册 DeferXRedisAcceleratorFactory 与 DeferXRedisConnectionProvider`、`managed(...) 的工厂不得再注册为容器 Bean`。排障表见运维手册第 7 节。
+
+## 10. 相关文档与验证边界
 
 - 运维视角（建表权限、Redis 灰度/降级、`status=4` 人工复核、积压应急、启动失败排查、容量与选型）：[运维排障手册](operations-guide.md)。
 - 指标、告警规则、Grafana 面板与只读 SQL：[观测资产包](observability/README.md)。
