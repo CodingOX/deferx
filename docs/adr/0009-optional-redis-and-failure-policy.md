@@ -9,3 +9,5 @@ V1 以 Redis 6.2.x 为最低正式验收目标，命令尽量兼容 5.0；这不
 共享 Redis 时，由 [ADR-0013](./0013-application-resource-isolation.md) 约束任务 ZSET 与唤醒频道的应用和环境前缀。
 
 连接工厂已配置而 Redis 暂时离线时，不因加速组件阻断应用启动或 DB 调度。运行中断连时同样依靠 DB 兜底；恢复后先恢复订阅，再主动重查队头。代价是故障期间发现可能变慢。业务应用其他模块自身对 Redis 的强依赖不在本 Starter 的控制范围内。
+
+物理隔离工厂与原生加速 SPI 见 [ADR-0021](./0021-redis-isolation-and-native-accelerator-spi.md)：默认仍复用唯一工厂；仅显式 `managed(...)` 才允许 DeferX 托管一座独立工厂；类路径缺少 Spring Data Redis 时，若提供唯一 `DeferXRedisAcceleratorFactory` 亦可启用加速。

@@ -63,3 +63,7 @@ _Avoid_: 等待重试、单次尝试失败
 **同应用内消费**：
 任务由创建它的应用负责处理，实际执行可以发生在该应用的另一个实例上。
 _Avoid_: 仅限本机执行、跨应用投递
+
+**Redis 加速**：
+可选的低延迟到期发现与唤醒路径。任务事实仍以数据库为准；加速不可用时由数据库调度兜底。接入分三档（ADR-0021）：默认复用唯一/`@Primary` 的 `RedisConnectionFactory`；物理隔离用 `DeferXRedisConnectionProvider`；无 Spring Data Redis 时用 `DeferXRedisAcceleratorFactory`。
+_Avoid_: Redis 队列、待执行队列
