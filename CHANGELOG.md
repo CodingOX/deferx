@@ -16,7 +16,8 @@
 相对 `0.1.0` 的增量：
 
 ### Added
-- **Redis 物理隔离与原生加速 SPI（[ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)）**：在 `deferx-spring-boot-autoconfigure` 公开 4 个类型（`DeferXRedisTarget`、`DeferXRedisAccelerator`、`DeferXRedisAcceleratorFactory`、`DeferXRedisConnectionProvider`），三档接入——无 Spring Data Redis 的原生客户端（Tier 1）、显式 `shared` / `managed` 独立工厂（Tier 2）、默认复用宿主唯一或 `@Primary` 工厂（Tier 3）。不改 19 项配置、`deferx-core` 既有 15 个公开契约与双库 DDL。核验见 [2026-12-29-redis-spi-and-redisun-verification.md](docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)。
+
+- **Redis 物理隔离与原生加速 SPI（[ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)）**：在 `deferx-spring-boot-autoconfigure` 公开 4 个类型（`DeferXRedisTarget`、`DeferXRedisAccelerator`、`DeferXRedisAcceleratorFactory`、`DeferXRedisConnectionProvider`），三档接入——无 Spring Data Redis 的原生客户端（Tier 1）、显式 `shared` / `managed` 独立工厂（Tier 2）、默认复用宿主唯一或 `@Primary` 工厂（Tier 3）。不改 19 项配置、`deferx-core` 既有 15 个公开契约与双库 DDL。核验见 [2026-12-29-redis-spi-and-redisun-verification.md](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)。
 - **redisun 原生加速示范**：独立工程 `examples/redisun-accelerator-demo/` 验证 Tier 1（不进根 reactor / autoconfigure 测试依赖）。双库 × Redis 6.2 已测唤醒快于扫描、断连 DB 兜底与 `CLIENT KILL TYPE pubsub` 后恢复加速；redisun 1.4.0 无公开 EVAL，示范不宣称 Lua 原子弹出。
 
 ### Changed

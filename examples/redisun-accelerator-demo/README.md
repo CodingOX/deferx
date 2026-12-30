@@ -35,4 +35,4 @@ mvn -B -f examples/redisun-accelerator-demo/pom.xml test
 - 不要再挂 `DeferXRedisConnectionProvider`（与 Factory 并存会启动失败）。冲突快失败不针对业务侧自己的 `RedisConnectionFactory`；本示范类路径没有 Spring Data Redis，因此没有该 Bean
 - `redisun` 1.4.0 无公开 EVAL / Sentinel / Cluster；示范用 `zadd`/`zrem`/`publish`，`popDue` 不读分值、不 `zrange`；命令与订阅必须拆成两个客户端且命令加锁串行
 - 不进 autoconfigure 的 `scope=test`，不是主矩阵门禁
-- 核验记录：[docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md](../../docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)
+- 核验记录：[docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)

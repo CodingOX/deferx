@@ -10,4 +10,4 @@
 - **事件**：仅整体读写 JSON 文本，MySQL 用 utf8mb4 LONGTEXT，PG 用 TEXT。不依赖数据库 JSON 运算或索引。
 - **重试**：监听方法仅覆盖最大领取次数、初始退避、最大退避；未覆盖项继承全局配置。执行池、续租等运行参数由应用控制。
 
-依据见[版本调研](../reviews/2026-12-23-database-version-options.md)。[建表设计稿](../sql/2026-12-23-deferx-schema.md)中的主键实现后续由 [ADR-0008](./0008-java-baseline-and-task-identity.md) 确认。
+依据见[版本调研](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-database-version-options.md)。[建表设计稿](../sql/2026-12-23-deferx-schema.md)中的主键实现后续由 [ADR-0008](./0008-java-baseline-and-task-identity.md) 确认。

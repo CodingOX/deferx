@@ -1,6 +1,6 @@
 # 调度结果、事务归属与同步监听
 
-2026-12-23 · 已确认。[Java API 契约](../reviews/2026-12-23-java-api.md) 定义具体签名，延续 [ADR-0006](./0006-persistent-identity-retry-and-recovery.md) 的领取与幂等语义。
+2026-12-23 · 已确认。延续 [ADR-0006](./0006-persistent-identity-retry-and-recovery.md) 的领取与幂等语义。对外签名见[使用手册的公开 API 速查](../guides/usage-guide.md#8-公开-api-速查源码核验)；[原始 API 评审](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-java-api.md)仅用于追溯。
 
 - 创建返回 `Created(taskId)` 或 `AlreadyExists`。后者不附带 ID：冲突后再次查询可能已经读到同键的下一条任务。取消和改期分别用枚举区分成功、已领取、已结束和未找到，不以布尔值混淆原因。查询用 `Optional`，只返回活跃快照。
 - 创建、改期和取消加入已有的同数据源本地事务，没有外层事务时自开短事务。有外层事务时，取得任务 ID 不代表已经提交。创建可指定绝对时间或相对延迟；延迟从调用时的 DB 时间起算，不随提交时间漂移。改期只接收绝对时间，避免重复请求把截止时间越推越迟。

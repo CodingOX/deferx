@@ -4,4 +4,4 @@
 
 - **记录与通知**：保留期内以 DB 已提交的 `FAILED` 行为准。确认提交后尽力输出结构化日志和低基数指标，接入方用已有观测平台告警。重试中、失权或提交结果未知不算已确认的最终失败。提交后崩溃可能漏报，故不承诺逐条通知，也不内置消息渠道或可靠失败回调。
 - **补偿**：先核实业务状态和外部结果；确有必要时经授权的业务入口直接补偿或用当前数据重新调度。保留原任务终态，不重置次数、复活旧任务或覆盖同键活跃任务。新任务有新的执行 ID，跨任务去重依赖业务操作标识或原子状态条件。
-- **契约**：延续 [ADR-0006](./0006-persistent-identity-retry-and-recovery.md) 的领取与重试规则和 [ADR-0010](./0010-java-api-contract.md) 的仅活跃查询。历史定位是只读运维操作，不是新增业务 API。详见[运维边界与验收项](../reviews/2026-12-23-v1-failure-operations.md)。
+- **契约**：延续 [ADR-0006](./0006-persistent-identity-retry-and-recovery.md) 的领取与重试规则和 [ADR-0010](./0010-java-api-contract.md) 的仅活跃查询。历史定位是只读运维操作，不是新增业务 API。详见[运维边界与验收项](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-v1-failure-operations.md)。

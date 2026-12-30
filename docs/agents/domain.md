@@ -8,7 +8,7 @@
 - [docs/adr/](../adr/)：阅读与本次工作相关的架构决策，不必逐份通读无关 ADR。
 - [docs/specs/](../specs/)：实施与验收契约；V1 Worker 以 [Worker 规格](../specs/2026-12-23-deferx-v1-worker.md) 为准。
 - 按需阅读 [V1 技术设计](../2026-12-22-v1-design.md) 了解问题陈述与接入示例；实现以 ADR / specs / DDL 为准。
-- 按需参考 [docs/reviews/](../reviews/) 的接口及配置评审和 [docs/sql/](../sql/) 的双库 DDL；遵守根目录 [AGENTS.md](../../AGENTS.md) 的真相源与修改红线。
+- [docs/sql/](../sql/) 是双库 DDL 的真相源；旧评审按需追溯 [v0.2.0 归档](https://github.com/CodingOX/deferx/tree/v0.2.0/docs/reviews)，不作为当前契约。遵守根目录 [AGENTS.md](../../AGENTS.md) 的真相源与修改红线。
 
 若领域文档尚不存在，可继续工作，不因缺失而提前创建空文档；`/domain-modeling` 在术语或决策真正收敛时维护它们。已明确为权威实现契约的文档缺失时，不得凭猜测补齐实现契约。
 
@@ -21,7 +21,6 @@
     ├── 2026-12-22-v1-design.md  # V1 叙事总览；实现以 ADR / specs / DDL 为准
     ├── adr/                     # 全仓架构决策
     ├── specs/                   # 实施与验收规格
-    ├── reviews/                 # 设计与契约评审
     └── sql/                     # 双库 DDL
 ```
 

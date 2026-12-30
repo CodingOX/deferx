@@ -33,4 +33,4 @@
 - **不是可靠失败投递**：本决策不解决「DB 已提交但进程崩溃导致通知丢失」；仍要求逐条必达的业务场景需另立需求评估持久化通道。
 - **不替代精确账本**：内存指标会随重启清零并按副本分散，区间精确失败总数与单条历史排查仍以 DB `status=4`（保留期内）为准。
 - **保留期约束不变**：默认 `failed-retention=30d` 仍会按 `finished_at` 分批清理已进入 `FAILED` 终态的行；`PENDING` 与 `PROCESSING` 活跃任务永不被清理。需要长期保留的业务应显式调大或设为 `never`（永久保留不等于已完成归档）。
-- **设计草案详情**：公开接口签名、指标映射清单、口径红线、验收项与待确认点见[设计草案](../reviews/2026-12-25-observability-and-failure-notifier-draft.md)。
+- **设计草案详情**：公开接口签名、指标映射清单、口径红线、验收项与待确认点见[设计草案](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-25-observability-and-failure-notifier-draft.md)。

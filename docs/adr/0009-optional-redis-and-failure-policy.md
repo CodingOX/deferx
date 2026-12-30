@@ -1,6 +1,6 @@
 # Redis 显式启用，配置错误与服务故障分开处理
 
-2026-12-23 · 已确认。补充 [ADR-0003](./0003-worker-scheduling-and-lease.md)，依据见[兼容性调研](../reviews/2026-12-23-redis-compatibility.md)。
+2026-12-23 · 已确认。补充 [ADR-0003](./0003-worker-scheduling-and-lease.md)，依据见[兼容性调研](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-redis-compatibility.md)。
 
 V1 以 Redis 6.2.x 为最低正式验收目标，命令尽量兼容 5.0；这不是已验证的版本清单。默认纯 DB。自动配置模块的 Spring Data Redis 依赖为 Maven optional，聚合 Starter 不传递引入 Redis 客户端。现有应用即使有 Redis，也只有显式设置 `deferx.redis.enabled=true` 才使用加速。
 

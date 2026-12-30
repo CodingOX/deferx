@@ -25,7 +25,7 @@
 - **[FAQ](docs/guides/faq.md)**: [Does `schedule()` block checkout?](docs/guides/faq.md#schedule-失败会不会让下单失败) · [Why duplicate execution?](docs/guides/faq.md#为什么监听器可能重复执行) · [What if Redis goes down?](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [Why didn't a due task run?](docs/guides/faq.md#任务到期了为什么还没执行) · [How to compensate terminal failures?](docs/guides/faq.md#最终失败后怎么补偿)
 
 > [!NOTE]
-> Core behavior is verified on MySQL 5.7/8.0, PostgreSQL 15, and standalone Redis 6.2. See the [V1 Acceptance Report](docs/reviews/2026-12-25-issue16-v1-acceptance.md) for the exact test matrix and disclosed `NOT VERIFIED` boundaries.
+> Core behavior is verified on MySQL 5.7/8.0, PostgreSQL 15, and standalone Redis 6.2. See the [V1 Acceptance Report](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-25-issue16-v1-acceptance.md) for the exact test matrix and disclosed `NOT VERIFIED` boundaries.
 > Deep-dive guides, ADRs, and review records under `docs/` are currently written in Chinese.
 
 ---
@@ -225,7 +225,7 @@ Runnable example projects: [Java Order Timeout Demo](examples/order-timeout-demo
 
 ## Configuration Overview (19 V1 Properties)
 
-DeferX runs out of the box with zero configuration (pure DB mode, worker and cleanup enabled). IDE autocomplete is provided via `META-INF/spring-configuration-metadata.json`. Full semantics: [V1 Configuration Reference](docs/reviews/2026-12-23-v1-configuration.md).
+DeferX runs out of the box with zero configuration (pure DB mode, worker and cleanup enabled). IDE autocomplete is provided via `META-INF/spring-configuration-metadata.json`. See the [configuration reference](docs/guides/usage-guide.md#3-19-项配置逐项速查) for details and multi-replica constraints.
 
 | Group | Property | Default | Description |
 | --- | --- | --- | --- |
@@ -313,20 +313,17 @@ Check the Surefire output to make sure each named test class actually ran; a suc
 
 **Contracts & Integration**
 - [GLOSSARY.md](GLOSSARY.md) — Domain glossary and ubiquitous language
-- [Java API Contract](docs/reviews/2026-12-23-java-api.md) — `DeferXScheduler`, result types, and disabled semantics
-- [V1 Configuration Reference](docs/reviews/2026-12-23-v1-configuration.md) — All 19 properties, defaults, and multi-replica constraints
+- [Java API Reference](docs/guides/usage-guide.md#8-公开-api-速查源码核验) — `DeferXScheduler`, listener context, and result types
+- [Configuration Reference](docs/guides/usage-guide.md#3-19-项配置逐项速查) — All 19 properties, defaults, and multi-replica constraints
 - [Dual-DB DDL Contract](docs/sql/2026-12-23-deferx-schema.md) · [MySQL DDL](docs/sql/deferx-mysql.sql) · [PostgreSQL DDL](docs/sql/deferx-postgresql.sql)
-- [First App Integration Checklist](docs/reviews/2026-12-23-first-app-checklist.md) · [Failure Operations & Compensation](docs/reviews/2026-12-23-v1-failure-operations.md)
+- [Failure Review & Compensation](docs/guides/operations-guide.md#4-status4-人工复核与业务补偿非编辑状态) — How to investigate terminal failures before taking action
 
 **Architecture & Specifications**
 - [ADR Index](docs/adr/) — Highlights: [Event Key & Retry Evolution (ADR-0018)](docs/adr/0018-event-key-and-retry-evolution.md), [Metrics Bridge & Failure Notifier (ADR-0019)](docs/adr/0019-observability-bridge-and-failure-notifier.md), [Redis Isolation & Native Accelerator SPI (ADR-0021)](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)
 - [V1 Overall Specification](docs/specs/2026-12-23-deferx-v1.md) · [Worker Specification](docs/specs/2026-12-23-deferx-v1-worker.md)
 - [V1 Design Narrative](docs/2026-12-22-v1-design.md) *(narrative only, not a contract)*
 
-**Verification & Releases**
-- [V1 Acceptance Report (#16)](docs/reviews/2026-12-25-issue16-v1-acceptance.md) — Full verified test matrix and `NOT VERIFIED` boundaries
-- [Redis Failure Verification](docs/reviews/2026-12-24-redis-failure-verification.md) · [All Reviews & Verification Records](docs/reviews/)
-- [CHANGELOG.md](CHANGELOG.md)
+**Release History:** [CHANGELOG.md](CHANGELOG.md)
 
 ---
 

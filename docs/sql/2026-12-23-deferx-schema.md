@@ -15,7 +15,7 @@
 
 目标是改善索引写入局部性，不要求连续编号。可选用同一生成器内支持同毫秒递增的实现；不依赖跨实例、进程重启或时钟回拨时的严格顺序，也不能据此推断事务提交次序。调度仍以 `execute_at` 和 DB 时间为准，ID 仅用于同分值排序，不保证先进先出。
 
-JDK 17 的 [UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html#randomUUID()) 生成 v4。v7 已在 [Java 17 最小应用](../reviews/2026-12-23-java17-compatibility.md)中验证 [UUID Creator](https://github.com/f4b6a3/uuid-creator/blob/uuid-creator-6.1.1/README.md) 的 `UuidCreator.getTimeOrderedEpoch()`，不自行实现发号器。尚未引入依赖或确定库版本。
+JDK 17 的 [UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/UUID.html#randomUUID()) 生成 v4。v7 已在 [Java 17 最小应用](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-java17-compatibility.md)中验证 [UUID Creator](https://github.com/f4b6a3/uuid-creator/blob/uuid-creator-6.1.1/README.md) 的 `UuidCreator.getTimeOrderedEpoch()`，不自行实现发号器。尚未引入依赖或确定库版本。
 
 ## 零字符处理（已确认）
 
@@ -27,7 +27,7 @@ JDK 17 的 [UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/ap
 
 ## 写入与索引契约
 
-`event_type` 和 `active_key` 绑定 UTF-8 字节，不做归一化。`business_key` 存可读文本，`VARCHAR(512)` 按字符计，不能替代应用的 512 字节校验。无标识写两个 NULL；空串对应零长度字节而非 NULL。终态只清空 `active_key`，保留原文。时间均按 UTC 毫秒绑定读写；`updated_at` 随每次变更更新，不靠会话时区或隐式默认值。计划时间入参窗口与对齐不在本文定义，见 [时间入参与持久化边界](../reviews/2026-12-23-java-api.md#时间入参与持久化边界)。
+`event_type` 和 `active_key` 绑定 UTF-8 字节，不做归一化。`business_key` 存可读文本，`VARCHAR(512)` 按字符计，不能替代应用的 512 字节校验。无标识写两个 NULL；空串对应零长度字节而非 NULL。终态只清空 `active_key`，保留原文。时间均按 UTC 毫秒绑定读写；`updated_at` 随每次变更更新，不靠会话时区或隐式默认值。计划时间入参窗口与对齐不在本文定义，见 [时间入参与持久化边界](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-java-api.md#时间入参与持久化边界)。
 
 | 索引 | 键列 | 用途 |
 | --- | --- | --- |
@@ -62,6 +62,6 @@ JDK 17 的 [UUID.randomUUID()](https://docs.oracle.com/en/java/javase/17/docs/ap
 - 验证 UUIDv7 同毫秒批量生成、时钟回拨、多实例并发、任务重试 ID 稳定和两库字节序往返；比较 v4/v7 写入，不以 ID 顺序判定提交先后。
 - 验证业务标识或完整备注含实际零字符时，写入前拒绝，字面 `\u0000` 不被误拒绝。失败摘要用含零字符、超长文字和补充平面字符的样本核对转义后的长度及无断裂代理对；含敏感原文的失败用例只保存分类或允许的脱敏摘要，失败状态仍能正常提交。
 - 两库分别建空表，核对 19 列、主键和四个二级索引（`idx_deferx_task_finished` 为 `status, finished_at, id`）；验证字节边界、多字节字符、尾空格、空串、无键重复、终态释放及重新创建。验证清理后重启，新 ID 不会被旧句柄定位。
-- PG 仅针对活跃唯一索引用 `ON CONFLICT (event_type, active_key) DO NOTHING`；MySQL 只识别指定唯一索引重复，不用 `INSERT IGNORE`。冲突分类、外层事务与验收归属 [活跃唯一冲突与事务](../reviews/2026-12-23-java-api.md#活跃唯一冲突与事务)。
+- PG 仅针对活跃唯一索引用 `ON CONFLICT (event_type, active_key) DO NOTHING`；MySQL 只识别指定唯一索引重复，不用 `INSERT IGNORE`。冲突分类、外层事务与验收归属 [活跃唯一冲突与事务](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-java-api.md#活跃唯一冲突与事务)。
 - 两 Worker 验证同批争抢、跨租约边界的锁等待、过期重领、迟到回写、最后一次领取崩溃、取消与改期竞争；核对纯 DB 与 Redis 降级两条路径。记录数据库和驱动实际版本，静态解析不能替代这些验收。
 - 清理（未执行）：混合三种终态与活跃/退避行时，只删各启用终态且 `finished_at <` 该状态 DB cutoff 的行；等于 cutoff 的行保留；`never` 即使更早积累的历史也跳过；删除复核不得误伤待执行或处理中。核对批上限与多副本并发可重复发现且幂等。双库对上述查询做 EXPLAIN，记录扫描量，不承诺性能。

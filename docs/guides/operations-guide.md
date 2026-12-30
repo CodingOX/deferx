@@ -41,7 +41,7 @@ Starter **不自动建表**，也不执行任何 DDL 迁移；接入方迁移流
 
 - 组件：MySQL `8.0.45`、PostgreSQL `15.20`、Redis `6.2.24`（原生 `linux/amd64`）；应用为同一 Fat JAR 双副本 `app-1` + `app-2`，零业务耗时监听器。
 - 应用配置：`deferx.worker.concurrency=8`（每副本，合计 16 槽位）；HikariCP `maximum-pool-size=20`、`minimum-idle=4`、`connection-timeout=5000ms`；`scan-interval` 留空保留模式感知默认（纯 DB `1s` / Redis `10s`）；租约 `30s` / 续租 `10s` / 上限 `5m`。除 `E2` 清理场景外关闭自动清理。
-- 数据来源：[`#26` 双库高压积压与混沌实测](../reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md)（历史基线，**其中 P0 Redis 写入自死锁已由 `#27` 修复**，不得再当作现状）、[`#27` 双库定向优化与同口径复测](../reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)（当前行为）。
+- 数据来源：[`#26` 双库高压积压与混沌实测](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md)（历史基线，**其中 P0 Redis 写入自死锁已由 `#27` 修复**，不得再当作现状）、[`#27` 双库定向优化与同口径复测](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)（当前行为）。
 - 压测监听器没有业务动作、没有下游调用与长耗时；真实业务持续量还取决于监听耗时、业务 SQL、连接池余量、DB 规格与副本数，**真实业务容量属 `NOT VERIFIED`，上线前必须用自身监听器压测**。
 
 ### 2.1 实测吞吐与积压排空（`#27` 优化后）
@@ -254,6 +254,6 @@ Starter **不自动建表**，也不执行任何 DDL 迁移；接入方迁移流
 
 ## 8. 验证记录与未验证边界
 
-- **已实测依据（来自仓库评审报告，本文不重跑压测）**：双库容量/冲突/Redis 断网恢复/清理步长数字来自 [`2026-12-26-x86-64-backlog-and-chaos-benchmark.md`](../reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md) 与 [`2026-12-26-issue27-backlog-optimization-and-rebenchmark.md`](../reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)；历史 P0 已由 `#27` 修复，不再作为现状描述。
+- **已实测依据（来自仓库评审报告，本文不重跑压测）**：双库容量/冲突/Redis 断网恢复/清理步长数字来自 [`2026-12-26-x86-64-backlog-and-chaos-benchmark.md`](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md) 与 [`2026-12-26-issue27-backlog-optimization-and-rebenchmark.md`](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)；历史 P0 已由 `#27` 修复，不再作为现状描述。
 - **VERIFIED（本次文档交付验证）**：只读 SQL 在隔离临时容器（MySQL 8.0.45 / PostgreSQL 15.20，加载仓内权威 DDL，合成夹具）真实执行与 `EXPLAIN` 索引核对；文档链接与锚点检查；19 项配置与配置清单/源码/metadata 对照；Prometheus 规则语法与代表性单测、Grafana JSON 解析；详见 [观测资产包 README](observability/README.md#7-验证状态清单)。
 - **NOT VERIFIED**：真实业务监听器下的日容量与延迟、Jedis 客户端及生产级 Redis 集群/哨兵高可用拓扑（实测为单机 Redis 6.2.24 搭配 Lettuce 与 Redisson 3.52.0）、跨版本滚动发布中的 C1 破坏性变更演练、人工补偿流程的实际业务演练；这些需接入方按自身系统验证后再上线。

@@ -3,9 +3,9 @@
 ## 仓库定位与真相源
 
 - DeferX 是 Spring Boot 延迟任务调度 Starter：DB 为任务真相源，Redis 为可选低延迟唤醒。
-- 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；可实现契约：`docs/specs/`（V1 总规格与 Worker 规格）。评审与核验：`docs/reviews/`；建表：`docs/sql/`。`docs/2026-12-22-v1-design.md` 只是叙事，不是契约。
+- 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；可实现契约：`docs/specs/`（V1 总规格与 Worker 规格）。历史评审与核验见 [v0.2.0 归档](https://github.com/CodingOX/deferx/tree/v0.2.0/docs/reviews)，不作为当前接入契约；建表：`docs/sql/`。`docs/2026-12-22-v1-design.md` 只是叙事，不是契约。
 - **当前制品**：Maven Central 正式版 `0.2.0`（tag `v0.2.0`）；`main` 的 reactor / 各模块 POM 仍为 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。日常开发不要把 POM 改成已发布号。给人看的指南写适用下限 `0.2.0+`；Maven 坐标与 `-Ddeferx.version=` 才写真实已发布号。发版扫描见「文档与 Git 约定」。
-- **V1 状态**：核心基线与优先矩阵已实测通过，仍有明确披露的 `NOT VERIFIED` 项，禁止写成无条件全项通过。验收总览：[issue16](docs/reviews/2026-12-25-issue16-v1-acceptance.md)；版本增量：`CHANGELOG.md`。待决项：`docs/reviews/2026-12-23-v1-scope-alignment.md`。
+- **V1 状态**：核心基线与优先矩阵已实测通过，仍有明确披露的 `NOT VERIFIED` 项，禁止写成无条件全项通过。验收总览：[issue16](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-25-issue16-v1-acceptance.md)；版本增量：`CHANGELOG.md`。历史范围对齐见 [V1 范围记录](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-23-v1-scope-alignment.md)。
 
 ## 目录速查
 
@@ -60,14 +60,14 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 - **持久化与调度契约禁止偏离**（ADR-0002/0004/0007/0012）：单表 `deferx_task` 保存活跃与终态；唯一约束只限制活跃任务；不引入 Leader、额外待执行队列或 `SKIP LOCKED`。
 - **事件路由键**：`event_type` 必须来自显式稳定的 `@DeferXType` 名称，禁止用 Java 全限定类名（ADR-0001/0011）。
 - **技术基线**：纯 Java 17（不引入 Kotlin 运行时）、Spring Boot 3.0.x 起的 3.x，三模块 `deferx-core` / `deferx-spring-boot-autoconfigure` / `deferx-spring-boot-starter`，`maven.compiler.release=17`；不引入 Java 21 独有 API 或虚拟线程（ADR-0008）。
-- **Redis 可选且默认关闭**：只有显式 `deferx.redis.enabled=true` 才启用；配置错误启动失败，暂时离线不得阻断启动或 DB 调度；前缀按应用+环境隔离，无可靠前缀则启动失败（ADR-0009/0013）。三档解析见 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)（核验：[2026-12-29](docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)）：唯一 `DeferXRedisAcceleratorFactory` → 唯一 `DeferXRedisConnectionProvider`（`shared`/`managed`）→ 唯一或 `@Primary` 的 `RedisConnectionFactory`。Factory/Provider 多于 1 个或两类并存一律快失败，**不用 `@Primary` 消歧 SPI**。`managed(...)` 是对 ADR-0009「不新建连接池」的局部修订；入参若已是容器 Bean 则快失败。
-- **命名契约**（ADR-0016/0017）：`groupId` `io.github.codingox`、包名 `io.github.codingox.deferx`；配置前缀 `deferx.*`、环境变量 `DEFERX_`、表名 `deferx_task`、索引/约束 `uk_deferx_task_*` / `idx_deferx_task_*` / `ck_deferx_task_*`；公开配置 V1 **仅 19 项**（`docs/reviews/2026-12-23-v1-configuration.md`）。
+- **Redis 可选且默认关闭**：只有显式 `deferx.redis.enabled=true` 才启用；配置错误启动失败，暂时离线不得阻断启动或 DB 调度；前缀按应用+环境隔离，无可靠前缀则启动失败（ADR-0009/0013）。三档解析见 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)（核验：[2026-12-29](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)）：唯一 `DeferXRedisAcceleratorFactory` → 唯一 `DeferXRedisConnectionProvider`（`shared`/`managed`）→ 唯一或 `@Primary` 的 `RedisConnectionFactory`。Factory/Provider 多于 1 个或两类并存一律快失败，**不用 `@Primary` 消歧 SPI**。`managed(...)` 是对 ADR-0009「不新建连接池」的局部修订；入参若已是容器 Bean 则快失败。
+- **命名契约**（ADR-0016/0017）：`groupId` `io.github.codingox`、包名 `io.github.codingox.deferx`；配置前缀 `deferx.*`、环境变量 `DEFERX_`、表名 `deferx_task`、索引/约束 `uk_deferx_task_*` / `idx_deferx_task_*` / `ck_deferx_task_*`；公开配置 V1 **仅 19 项**（[配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)）。
 - **活跃唯一冲突**：只把已识别的 `uk_deferx_task_active` 在内层 JDBC 转为 `AlreadyExists`；不吞主键冲突、死锁与超时，且不得把外层业务事务标成 rollbackOnly。
 - **术语**：写作与命名用 `GLOSSARY.md`，注意 `_Avoid_`（不要把业务标识叫「任务 ID」「执行标识」）。
 
 ## 文档与 Git 约定
 
-- `docs/reviews/` 与 `docs/specs/` 文件名 `YYYY-MM-DD-` 前缀；ADR 为 `docs/adr/NNNN-slug.md`，编号递增不复用。
+- `docs/specs/` 文件名用 `YYYY-MM-DD-` 前缀；ADR 为 `docs/adr/NNNN-slug.md`，编号递增不复用。
 - Conventional Commits（`docs:`、`feat:`、`fix:`）。无用户显式授权时 **不** `commit` / 建分支 / 合并 / `push` / 提 PR。
 - 远端：`origin` = `github.com:CodingOX/deferx`，默认分支 `main`。
 - 改 ADR / DDL / 规格时，同步检查 `README.md`、`GLOSSARY.md` 与 `skills/deferx-integration/references/`。
@@ -75,8 +75,8 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 - **每次发版必扫**（按类处理，禁止漏扫、禁止改历史记录）：
   - **跟最新已发布号走**：`README.md` / `README.zh-CN.md` / `docs/guides/usage-guide.md` 的 `<version>`；`examples/*/README.md` 里给独立消费者的 Maven Central 号与 `-Ddeferx.version=`；本文件「当前制品」。徽章若仍指向具体版本目录或 tag，一并改到最新号，或改成不钉版本的动态徽章。
   - **默认不改号**：指南头「适用版本 / 适用制品」保持下限 `0.2.0+`，只有破坏性抬高兼容地板时才改；「自 x.y.z 起」的特性引入句只在该特性首次出现时写一次。
-  - **不要改**：`CHANGELOG.md` 历史节、ADR、`docs/reviews/` 核验记录、各模块 POM 的 SNAPSHOT。`skills/deferx-integration/` 用 `${deferx.version}` 占位，不要写死号。使用手册「代码基线 / 与 vX 源码核对」只在对照新 tag 重核签名后才刷新。
-- 验收产物：`docs/reviews/artifacts/<topic>/` 只入仓精简摘要（`.md`/`.tsv`、关键失败片段、`.diff`/`.patch`、`.sha256`）；新的全量 Surefire `TEST-*.xml` 与完整 `*.log` 默认不入仓。
+  - **不要改**：`CHANGELOG.md` 历史节、ADR、历史核验归档、各模块 POM 的 SNAPSHOT。`skills/deferx-integration/` 用 `${deferx.version}` 占位，不要写死号。使用手册「代码基线 / 与 vX 源码核对」只在对照新 tag 重核签名后才刷新。
+- 验收产物：不要重建 `docs/reviews/`。源码 Git 只保留与相关规格、指南或变更直接相关的精简摘要及必要的脱敏证据。全量 Surefire `TEST-*.xml`、原始日志与其他临时产物保存在本地忽略目录 `.scratch/`、仓外归档或 CI 制品中，不提交到源码 Git。
 
 ## Agent skills
 

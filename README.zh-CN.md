@@ -25,7 +25,7 @@
 - **[常见问题](docs/guides/faq.md)**：[`schedule` 失败会挡下单吗？](docs/guides/faq.md#schedule-失败会不会让下单失败) · [为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
 
 > [!NOTE]
-> 核心能力已在 MySQL 5.7/8.0、PostgreSQL 15 与单机 Redis 6.2 完成验收。完整实测范围与 `NOT VERIFIED` 边界见 [V1 验收报告](docs/reviews/2026-12-25-issue16-v1-acceptance.md)。
+> 核心能力已在 MySQL 5.7/8.0、PostgreSQL 15 与单机 Redis 6.2 完成验收。完整实测范围与 `NOT VERIFIED` 边界见 [V1 验收报告](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-25-issue16-v1-acceptance.md)。
 
 ---
 
@@ -221,7 +221,7 @@ public class DeferXNotifierConfig {
 
 ## 配置概览（V1 固定 19 项）
 
-省略全部配置即可按默认值直接运行（纯 DB、启用 Worker 与自动清理）；编译期已生成 `META-INF/spring-configuration-metadata.json` 支持 IDE 自动补全。完整语义与多副本约束见 [V1 配置清单](docs/reviews/2026-12-23-v1-configuration.md)。
+省略全部配置即可按默认值直接运行（纯 DB、启用 Worker 与自动清理）；编译期已生成 `META-INF/spring-configuration-metadata.json` 支持 IDE 自动补全。完整语义与多副本约束见[配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)。
 
 | 分组 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -307,20 +307,17 @@ mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am "-Dsurefire.f
 
 **接入与契约**
 - [GLOSSARY.md](GLOSSARY.md) — 领域术语表与统一语言
-- [Java API 契约](docs/reviews/2026-12-23-java-api.md) — `DeferXScheduler`、结果类型与禁用语义
-- [V1 配置清单](docs/reviews/2026-12-23-v1-configuration.md) — 19 项配置、默认值与多副本约束
+- [Java API 速查](docs/guides/usage-guide.md#8-公开-api-速查源码核验) — `DeferXScheduler`、监听上下文与结果类型
+- [配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查) — 19 项配置、默认值与多副本约束
 - [双库 DDL 说明](docs/sql/2026-12-23-deferx-schema.md) · [MySQL](docs/sql/deferx-mysql.sql) · [PostgreSQL](docs/sql/deferx-postgresql.sql)
-- [首个应用接入清单](docs/reviews/2026-12-23-first-app-checklist.md) · [失败处置与补偿](docs/reviews/2026-12-23-v1-failure-operations.md)
+- [最终失败复核与补偿](docs/guides/operations-guide.md#4-status4-人工复核与业务补偿非编辑状态) — 采取补偿动作前如何核对任务与业务事实
 
 **架构与规格**
 - [ADR 决策目录](docs/adr/) — 重点：[业务标识与重试演进 (ADR-0018)](docs/adr/0018-event-key-and-retry-evolution.md)、[指标桥接与失败通知回调 (ADR-0019)](docs/adr/0019-observability-bridge-and-failure-notifier.md)、[Redis 隔离与原生加速 SPI (ADR-0021)](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)
 - [V1 整体规格](docs/specs/2026-12-23-deferx-v1.md) · [Worker 实现与验收规格](docs/specs/2026-12-23-deferx-v1-worker.md)
 - [V1 技术设计总览（叙事）](docs/2026-12-22-v1-design.md)
 
-**验收与变更**
-- [V1 整体验收报告 (#16)](docs/reviews/2026-12-25-issue16-v1-acceptance.md) — 全轮次实测矩阵与 `NOT VERIFIED` 边界
-- [Redis 故障核验记录](docs/reviews/2026-12-24-redis-failure-verification.md) · [评审与核验记录目录](docs/reviews/)
-- [CHANGELOG.md](CHANGELOG.md)
+**版本变更**：[CHANGELOG.md](CHANGELOG.md)
 
 ---
 

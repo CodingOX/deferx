@@ -1,6 +1,0 @@
-=== DeferXCoreMarker ===
-  major version: 61
-=== DeferXAutoConfiguration ===
-  major version: 61
-=== WorkerObservability ===
-  major version: 61

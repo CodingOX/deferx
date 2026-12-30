@@ -4,7 +4,7 @@
 - **适用制品**：`0.2.0+`
 - **资产验证基线**：`6c41ef81a25391ff8e4e8e2d1b24750385bf2b57`（2026-12-26 实测；本轮文档更新未复跑 `promtool` / 只读 SQL）
 - **配套文档**：[使用手册](../usage-guide.md) · [运维排障手册](../operations-guide.md) · [仓库 README](../../../README.md)
-- **契约依据**：[ADR-0019 可选指标桥接与失败通知回调](../../adr/0019-observability-bridge-and-failure-notifier.md) · [设计草案（已确认并实测）](../../reviews/2026-12-25-observability-and-failure-notifier-draft.md) · [最终失败运维边界](../../reviews/2026-12-23-v1-failure-operations.md)
+- **契约依据**：[ADR-0019 可选指标桥接与失败通知回调](../../adr/0019-observability-bridge-and-failure-notifier.md)；实际处置见[最终失败复核与补偿](../operations-guide.md#4-status4-人工复核与业务补偿非编辑状态)。
 
 > **先读边界**：本目录是可直接拷贝使用/按需裁剪的**示例资产**，不是 SLO 承诺。Starter 不内置告警发送器、阈值、静默规则、Prometheus registry 或抓取端点；告警路由与阈值由接入方按自身业务和压测结果确定。DB `deferx_task` 是精确账本，指标/日志/通知是 at-most-once 观测结果。
 

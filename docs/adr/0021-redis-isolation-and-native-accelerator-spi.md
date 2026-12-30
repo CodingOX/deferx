@@ -1,6 +1,6 @@
 # Redis 物理隔离与原生加速 SPI（三档接入）
 
-2026-12-29 · **已确认（阶段一已落地；阶段二 redisun 示范已实测，含已披露的 NOT VERIFIED）**。核验见 [2026-12-29-redis-spi-and-redisun-verification.md](../reviews/2026-12-29-redis-spi-and-redisun-verification.md)。补充并局部修订 [ADR-0009](./0009-optional-redis-and-failure-policy.md)，沿用 [ADR-0013](./0013-application-resource-isolation.md) 的前缀隔离。不修改双库 DDL、五态模型、19 项公开配置、`deferx-core` 既有 15 个公开契约，以及默认纯 DB / 默认复用宿主唯一 `RedisConnectionFactory` 的运行时语义。详细草案与阶段验收清单见 [设计草案](../reviews/2026-12-29-redis-isolation-and-native-spi-draft.md)。
+2026-12-29 · **已确认（阶段一已落地；阶段二 redisun 示范已实测，含已披露的 NOT VERIFIED）**。核验见 [2026-12-29-redis-spi-and-redisun-verification.md](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)。补充并局部修订 [ADR-0009](./0009-optional-redis-and-failure-policy.md)，沿用 [ADR-0013](./0013-application-resource-isolation.md) 的前缀隔离。不修改双库 DDL、五态模型、19 项公开配置、`deferx-core` 既有 15 个公开契约，以及默认纯 DB / 默认复用宿主唯一 `RedisConnectionFactory` 的运行时语义。详细草案与阶段验收清单见 [设计草案](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-isolation-and-native-spi-draft.md)。
 
 默认路径仍是：显式 `deferx.redis.enabled=true` 后复用容器唯一（或 `@Primary`）`RedisConnectionFactory`。多 Redis 源、业务与 DeferX 拆实例、以及类路径不含 Spring Data Redis 的原生客户端，改为三档公开接缝，禁止把 40+ 项连接参数搬进 `deferx.redis.*`，也禁止用第二个 `RedisConnectionFactory` Bean 去挤掉 Spring Boot `RedisAutoConfiguration`。
 
@@ -108,4 +108,4 @@ afterCommit 同步 Redis 索引（PENDING 则 ZADD 当前 `execute_at`，否则 
 ## 实现分期（确认后的工程顺序，不是新的产品决策）
 
 1. **阶段一（已落地）**：落地 4 个公开类型、三档解析、冲突快失败、`BoundedDeferXRedisIndex` 抽取、`SpiDeferXWakeSubscription`、managed 生命周期；L1 覆盖三档与冲突；不改 19 项配置与 `deferx-core`。
-2. **阶段二（已实测）**：`examples/redisun-accelerator-demo/` + 真容器断连恢复；核验记录见 [2026-12-29-redis-spi-and-redisun-verification.md](../reviews/2026-12-29-redis-spi-and-redisun-verification.md)，原始日志不入仓。已测断连期间 DB 兜底零丢失，以及 `CLIENT KILL TYPE pubsub` 后 NUMSUB 归零再恢复加速（双库场景 4，scan-interval=10s 下 due-now 亚秒完成）。
+2. **阶段二（已实测）**：`examples/redisun-accelerator-demo/` + 真容器断连恢复；核验记录见 [2026-12-29-redis-spi-and-redisun-verification.md](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)，原始日志不入仓。已测断连期间 DB 兜底零丢失，以及 `CLIENT KILL TYPE pubsub` 后 NUMSUB 归零再恢复加速（双库场景 4，scan-interval=10s 下 due-now 亚秒完成）。

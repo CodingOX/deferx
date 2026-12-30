@@ -6,7 +6,7 @@
 - **定位**：面向接入方研发的使用说明。术语以 [GLOSSARY.md](../../GLOSSARY.md) 为准；行为与契约以 [ADR 目录](../adr/)、[V1 规格](../specs/2026-12-23-deferx-v1.md)、[Worker 规格](../specs/2026-12-23-deferx-v1-worker.md) 和双库 [权威 DDL](../sql/2026-12-23-deferx-schema.md) 为准，本文不新增或改写契约。
 - **配套文档**：[运维排障手册](operations-guide.md) · [观测资产包](observability/README.md) · [仓库 README](../../README.md)
 
-> 本文中的公开签名均按上述代码基线源码核对；19 项配置与 [配置清单](../reviews/2026-12-23-v1-configuration.md) 逐项对照。容量数字来自双库实测报告，见《运维排障手册》[容量与选型](operations-guide.md#2-容量与选型实测边界)。本文是使用说明，不是新契约或 SLA 承诺。
+> 本文的公开签名和 19 项配置均按上述代码基线的源码核对。容量数字来自双库实测报告，见《运维排障手册》[容量与选型](operations-guide.md#2-容量与选型实测边界)。本文是使用说明，不是新契约或 SLA 承诺。
 
 ## 1. 5 分钟接入
 
@@ -497,6 +497,6 @@ DeferXRedisAcceleratorFactory deferXRedisAcceleratorFactory(
 
 - 运维视角（建表权限、Redis 灰度/降级、`status=4` 人工复核、积压应急、启动失败排查、容量与选型）：[运维排障手册](operations-guide.md)。
 - 指标、告警规则、Grafana 面板与只读 SQL：[观测资产包](observability/README.md)。
-- 契约依据：[GLOSSARY.md](../../GLOSSARY.md) · [Java API 契约](../reviews/2026-12-23-java-api.md) · [V1 配置清单](../reviews/2026-12-23-v1-configuration.md) · [双库建表说明](../sql/2026-12-23-deferx-schema.md) · [最终失败运维边界](../reviews/2026-12-23-v1-failure-operations.md) · [双库积压与混沌实测](../reviews/2026-12-26-x86-64-backlog-and-chaos-benchmark.md) · [积压优化与复测](../reviews/2026-12-26-issue27-backlog-optimization-and-rebenchmark.md)。
-- **已验证（VERIFIED）**：本文公开签名、配置默认值/校验、状态与重试语义已逐项对照基线源码；19 项配置与配置清单对照；文档内链接可解析；示例引用依赖的接口存在。
-- **未验证（NOT VERIFIED）**：本文示例代码未作为独立工程编译运行（订单关单示范见 [V1 验收报告](../reviews/2026-12-25-issue16-v1-acceptance.md)；redisun 示范见 [ADR-0021 核验记录](../reviews/2026-12-29-redis-spi-and-redisun-verification.md)）；真实业务接入后的幂等实现、容量与告警阈值需按接入方业务实测确定。
+- 容量数据来源与适用范围见《运维排障手册》[容量与选型](operations-guide.md#2-容量与选型实测边界)；不要把压测结果当成生产容量承诺。
+- **已验证（VERIFIED）**：本文公开签名、配置默认值和校验、状态与重试语义已逐项对照基线源码；文档内链接可解析；示例引用依赖的接口存在。
+- **未验证（NOT VERIFIED）**：本文示例代码未作为独立工程编译运行（订单关单示范见 [V1 验收报告](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-25-issue16-v1-acceptance.md)；redisun 示范见 [ADR-0021 核验记录](https://github.com/CodingOX/deferx/blob/v0.2.0/docs/reviews/2026-12-29-redis-spi-and-redisun-verification.md)）；真实业务接入后的幂等实现、容量与告警阈值需按接入方业务实测确定。
