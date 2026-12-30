@@ -2,7 +2,7 @@
 
 **面向 Spring Boot 3 的事务型延迟任务调度 Starter** —— 以关系型数据库为唯一真相源，可配 Redis 近实时唤醒，无需额外部署消息中间件。
 
-[English](README.md) | **简体中文**
+[English](./README.md) | **简体中文**
 
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.codingox/deferx-spring-boot-starter?label=Maven%20Central)](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/)
 [![GitHub Release](https://img.shields.io/github/v/release/CodingOX/deferx)](https://github.com/CodingOX/deferx/releases/latest)
