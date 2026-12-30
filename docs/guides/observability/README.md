@@ -1,7 +1,8 @@
 # DeferX 观测资产包（可选指标、告警、面板与只读 SQL）
 
-- **文档日期**：2026-12-26
-- **适用基线**：`0.1.0-SNAPSHOT`，代码基线 `6c41ef81a25391ff8e4e8e2d1b24750385bf2b57`
+- **文档日期**：2026-12-30
+- **适用制品**：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）
+- **资产验证基线**：`6c41ef81a25391ff8e4e8e2d1b24750385bf2b57`（2026-12-26 实测；本轮文档更新未复跑 `promtool` / 只读 SQL）
 - **配套文档**：[使用手册](../usage-guide.md) · [运维排障手册](../operations-guide.md) · [仓库 README](../../../README.md)
 - **契约依据**：[ADR-0019 可选指标桥接与失败通知回调](../../adr/0019-observability-bridge-and-failure-notifier.md) · [设计草案（已确认并实测）](../../reviews/2026-12-25-observability-and-failure-notifier-draft.md) · [最终失败运维边界](../../reviews/2026-12-23-v1-failure-operations.md)
 

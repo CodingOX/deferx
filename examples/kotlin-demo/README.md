@@ -1,7 +1,7 @@
 # DeferX Kotlin 接入兼容示范
 
 > 独立消费者示范工程，**仅用于接入兼容性验证与示例说明**，不是正式发布的制品，也不代表生产容量/告警配置建议。
-> Starter 当前版本仍为 `0.1.0-SNAPSHOT`，需要先在仓库根用 JDK 17 安装到本地 Maven 仓库（见「运行」）。`0.1.0-RC1` 尚未发布，本样例当前实测均使用本地 `0.1.0-SNAPSHOT` 工件。
+> 从本仓源码跑测试时 Starter 版本为 `0.1.0-SNAPSHOT`，需要先在仓库根用 JDK 17 安装到本地 Maven 仓库（见「运行」）。独立消费者可用 Maven Central 已发布的 `0.2.0`（`-Ddeferx.version=0.2.0`）。
 
 ## 定位与边界
 
@@ -37,7 +37,7 @@
 | Kotlin 编译器 / stdlib / reflect | `1.9.25` | 样例 `pom.xml` 的 `kotlin.version` | 不依赖 Boot BOM 管理的 Kotlin 版本，也不传播至 Starter |
 | Kotlin `jvmTarget` | `17` | `kotlin.jvmTarget` | 产物字节码 major version 61 |
 | Spring Boot | `3.0.13` | `-Dspring-boot.version=3.5.16` | Jackson、MySQL/PG 驱动版本跟随所选 Boot BOM |
-| DeferX Starter | `0.1.0-SNAPSHOT` | `-Ddeferx.version=...` | 仅公开坐标，不引用任何内部 module 源码；RC1 发布后才可用 `0.1.0-RC1` |
+| DeferX Starter | `0.1.0-SNAPSHOT` | `-Ddeferx.version=...` | 仅公开坐标，不引用任何内部 module 源码；独立消费者可用 Maven Central `0.2.0` |
 | Testcontainers | `1.21.4` | `testcontainers.version` | BOM 先于 Boot BOM 导入以固定版本 |
 
 ## Kotlin 与 Starter 私有 Jackson / 代理的兼容要点
@@ -83,7 +83,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean install
 >
 > 本机同时做多工单隔离时，可为上述命令及下面的样例命令追加 `-Dmaven.repo.local=<独立本地仓库目录>`，避免与主工作树或其他执行的同版本 SNAPSHOT 制品互相覆盖。
 >
-> `0.1.0-RC1` 尚未实际发布；只有发布完成后才可在全新/隔离本地仓库中用 `-Ddeferx.version=0.1.0-RC1` 做独立消费者验收，本次矩阵使用的是本地 `0.1.0-SNAPSHOT`。
+> 独立消费者可跳过仓根 `install`，直接 `-Ddeferx.version=0.2.0` 使用 Maven Central 制品。本仓源码矩阵默认仍用本地 `0.1.0-SNAPSHOT`。
 
 1. 默认组合：Temurin Java 17.0.15 + Spring Boot 3.0.13（MySQL 8.0.45 5 个 + PostgreSQL 15.20 5 个，共 10 个真实容器用例）：
 

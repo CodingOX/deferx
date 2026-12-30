@@ -5,7 +5,7 @@
 ## 定位与边界
 
 - 独立 Maven 工程（不继承 `deferx-parent`，不加入根 `pom.xml` `<modules>`）。
-- 通过 `io.github.codingox:deferx-spring-boot-starter:0.1.0-SNAPSHOT` 与 `@SpringBootApplication` 自动装配接入，不手工 `@Import(DeferXAutoConfiguration.class)`。
+- 本仓源码验证依赖 `io.github.codingox:deferx-spring-boot-starter:0.1.0-SNAPSHOT`（先在仓根 `mvn install`）；已发布消费者可改用 Maven Central 的 `0.2.0`。通过 `@SpringBootApplication` 自动装配接入，不手工 `@Import(DeferXAutoConfiguration.class)`。
 - 不引入 Redis 客户端依赖或 Kotlin 运行时依赖，验证纯 DB 模式下默认开箱即用。
 - 不复制建表 SQL：容器测试通过 `-Ddeferx.repo.root` 直接加载仓库权威脚本 `docs/sql/deferx-mysql.sql` 与 `docs/sql/deferx-postgresql.sql`。
 
