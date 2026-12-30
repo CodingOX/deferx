@@ -1,6 +1,6 @@
 # DeferX
 
-**面向 Spring Boot 3 的事务型延迟任务调度 Starter** —— 以关系型数据库为唯一真相源，Redis 作为可选低延迟唤醒层，无需额外部署消息中间件。
+**面向 Spring Boot 3 的事务型延迟任务调度 Starter** —— 以关系型数据库为唯一真相源，可配 Redis 近实时唤醒，无需额外部署消息中间件。
 
 [English](README.md) | **简体中文**
 
@@ -42,8 +42,8 @@
   - 支持全局与监听级重试策略（`maxAttempts` 在创建时固定，退避时间由执行副本计算）。
   - 显式抛出 `NonRetryableDeferXException` 立即进入最终失败，不再重试。
   - 优雅关停期间持续续租，不提前释放已领取任务的执行权。
-- **可选 Redis 低延迟唤醒**：
-  - 默认关闭（纯 DB 运行）。显式开启 `deferx.redis.enabled=true` 后，Redis 仅传递唤醒信号，不承载业务载荷与可靠性语义；离线时自动退回 DB 扫描兜底。
+- **推荐 Redis 低延迟唤醒**（纯 DB 也能跑）：
+  - 应用里已有 Redis 时建议打开 `deferx.redis.enabled=true`：到期近实时唤醒，扫描间隔从 1s 放宽到 10s。没有 Redis、或 Redis 掉线：自动退回 DB 扫描，任务照样执行。Redis 只传唤醒信号，不承载载荷与可靠性。
   - 已验证 Lettuce 与 Redisson（检测到 `RedissonConnectionFactory` 时自动切换至原生 `RTopic` 订阅，对接入方透明且无需新增依赖或配置）。
   - `0.2.0` 起支持 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md) 三档加速：原生 `DeferXRedisAcceleratorFactory`（可不引入 Spring Data Redis，见 [redisun 示范](examples/redisun-accelerator-demo/)）、独立连接 `DeferXRedisConnectionProvider`（`shared` / `managed`），以及默认 `RedisConnectionFactory`。
 - **可选指标桥接与最终失败通知 SPI**：
@@ -181,6 +181,16 @@ public class OrderTimeoutListener {
 }
 ```
 
+跑通以上 5 步即可纯 DB 工作。应用里**已有 Redis** 时，建议接着打开低延迟唤醒：
+
+```yaml
+deferx:
+  redis:
+    enabled: true
+```
+
+Redis 只传唤醒信号，不承载载荷；掉线自动退回 DB 扫描。验证降级见[运维手册 · Redis 灰度降级](docs/guides/operations-guide.md#3-redis-灰度降级与恢复)。
+
 ### 6. 可选：Micrometer 指标与最终失败回调
 
 - **Micrometer**：类路径存在 `MeterRegistry` 且容器中有对应 Bean 时自动装配，导出 `deferx.worker.*` 与 `deferx.task.*` 低基数指标（不含 `taskId` / `businessKey` / `payload`）。
@@ -216,7 +226,7 @@ public class DeferXNotifierConfig {
 | 分组 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | 全局 | `deferx.enabled` | `true` | 全局开关；关闭后零探测 DB，调用 `DeferXScheduler` 抛禁用异常 |
-| Redis | `deferx.redis.enabled` | `false` | 显式启用可选 Redis 低延迟唤醒加速 |
+| Redis | `deferx.redis.enabled` | `false` | 有 Redis 时建议开启低延迟唤醒；默认关闭，纯 DB 可跑 |
 | Redis | `deferx.redis.prefix` | 自动解析 | 隔离前缀（如 `deferx:prod:order-service`）；无可靠来源时启动失败 |
 | Worker | `deferx.worker.enabled` | `true` | 本实例是否参与领取、执行与过期租约恢复 |
 | Worker | `deferx.worker.concurrency` | `4` | 单实例并发执行槽（`>= 1`） |

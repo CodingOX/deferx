@@ -1,6 +1,6 @@
 # DeferX
 
-**Transactional delayed task scheduling for Spring Boot 3** — your relational database is the single source of truth, Redis is an optional low-latency wake-up layer, and no external message broker is required.
+**Transactional delayed task scheduling for Spring Boot 3** — your relational database is the single source of truth, Redis is recommended for near-real-time wake-up when you already run it, and no extra message broker is required.
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -43,8 +43,8 @@
   - Global and listener-level retry policies (`maxAttempts` is fixed at creation; backoff is computed by the executing instance).
   - Throw `NonRetryableDeferXException` to terminate immediately without further retries.
   - Graceful shutdown keeps renewing leases for in-flight tasks instead of releasing ownership prematurely.
-- **Optional Redis Low-Latency Wake-Up**:
-  - Disabled by default (pure DB mode). When `deferx.redis.enabled=true`, Redis carries wake-up signals only — never payload or durability guarantees — and falls back seamlessly to DB polling if Redis is unreachable.
+- **Recommended Redis Low-Latency Wake-Up** (pure DB still works):
+  - If the app already has Redis, turn on `deferx.redis.enabled=true` for near-real-time due wake-up and a wider scan interval (`1s` → `10s`). Without Redis — or if Redis goes down — DeferX falls back to DB polling and tasks still run. Redis carries wake-up signals only, never payload or durability.
   - Verified with Lettuce and Redisson (auto-switches wake-up subscription to native `RTopic` when `RedissonConnectionFactory` is detected, with no extra config).
   - Since `0.2.0`, supports [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md) 3-tier acceleration: custom `DeferXRedisAcceleratorFactory` (no Spring Data Redis required; see [redisun demo](examples/redisun-accelerator-demo/)), dedicated `DeferXRedisConnectionProvider` (`shared` / `managed`), or default `RedisConnectionFactory`.
 - **Optional Metrics & Terminal Failure SPI**:
@@ -184,6 +184,16 @@ public class OrderTimeoutListener {
 }
 ```
 
+The five steps above are enough to run on pure DB. If the app **already has Redis**, turn on low-latency wake-up next:
+
+```yaml
+deferx:
+  redis:
+    enabled: true
+```
+
+Redis carries wake-up signals only — never payload. If Redis is down, DeferX falls back to DB polling. See [Operations Guide · Redis fallback](docs/guides/operations-guide.md#3-redis-灰度降级与恢复).
+
 ### 6. Optional: Micrometer Metrics & Terminal Failure Callback
 
 - **Micrometer**: Auto-enabled when `MeterRegistry` is on the classpath and registered as a bean. Exports low-cardinality `deferx.worker.*` and `deferx.task.*` metrics (never tags `taskId`, `businessKey`, or payload).
@@ -220,7 +230,7 @@ DeferX runs out of the box with zero configuration (pure DB mode, worker and cle
 | Group | Property | Default | Description |
 | --- | --- | --- | --- |
 | Global | `deferx.enabled` | `true` | Master switch; when `false`, skips all DB probes and `DeferXScheduler` throws a disabled exception |
-| Redis | `deferx.redis.enabled` | `false` | Explicitly enable optional Redis low-latency wake-up |
+| Redis | `deferx.redis.enabled` | `false` | Recommended when Redis is already available; default off so pure DB still runs |
 | Redis | `deferx.redis.prefix` | Auto-resolved | Isolation prefix (e.g. `deferx:prod:order-service`); fails fast at startup if unresolved |
 | Worker | `deferx.worker.enabled` | `true` | Whether this instance claims tasks, runs listeners, and recovers expired leases |
 | Worker | `deferx.worker.concurrency` | `4` | Max concurrent execution slots per instance (`>= 1`) |
