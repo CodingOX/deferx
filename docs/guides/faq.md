@@ -1,6 +1,6 @@
 # DeferX 常见问题
 
-适用版本：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）。首次接入可先看 [5 分钟快速入门](../../README.zh-CN.md#5-分钟快速接入) 或 [订单超时关单示例](../../examples/order-timeout-demo/README.md#前置步骤)。
+适用版本：`0.2.0+`。首次接入可先看 [5 分钟快速入门](../../README.zh-CN.md#5-分钟快速接入) 或 [订单超时关单示例](../../examples/order-timeout-demo/README.md#前置步骤)。
 
 - [应用启动失败，先查什么？](#应用启动失败先查什么)
 - [`schedule()` 失败会不会让下单失败？](#schedule-失败会不会让下单失败)

@@ -1,7 +1,7 @@
 # DeferX 使用手册
 
 - **文档日期**：2026-12-30
-- **适用版本**：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）
+- **适用版本**：`0.2.0+`
 - **代码基线**：`245378433202bdb1b2cabdbc472119547828cfe6`（tag `v0.2.0`）
 - **定位**：面向接入方研发的使用说明。术语以 [GLOSSARY.md](../../GLOSSARY.md) 为准；行为与契约以 [ADR 目录](../adr/)、[V1 规格](../specs/2026-12-23-deferx-v1.md)、[Worker 规格](../specs/2026-12-23-deferx-v1-worker.md) 和双库 [权威 DDL](../sql/2026-12-23-deferx-schema.md) 为准，本文不新增或改写契约。
 - **配套文档**：[运维排障手册](operations-guide.md) · [观测资产包](observability/README.md) · [仓库 README](../../README.md)

@@ -4,7 +4,7 @@
 
 - DeferX 是 Spring Boot 延迟任务调度 Starter：DB 为任务真相源，Redis 为可选低延迟唤醒。
 - 领域术语：`GLOSSARY.md`；架构决策：`docs/adr/`；可实现契约：`docs/specs/`（V1 总规格与 Worker 规格）。评审与核验：`docs/reviews/`；建表：`docs/sql/`。`docs/2026-12-22-v1-design.md` 只是叙事，不是契约。
-- **当前制品**：Maven Central 正式版 `0.2.0`（tag `v0.2.0`）；`main` 的 reactor / 各模块 POM 仍为 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。给人看的接入示例写 `0.2.0`；不要在日常开发把 POM 改成已发布号。
+- **当前制品**：Maven Central 正式版 `0.2.0`（tag `v0.2.0`）；`main` 的 reactor / 各模块 POM 仍为 `0.1.0-SNAPSHOT` 与 `<tag>HEAD</tag>`。日常开发不要把 POM 改成已发布号。给人看的指南写适用下限 `0.2.0+`；Maven 坐标与 `-Ddeferx.version=` 才写真实已发布号。发版扫描见「文档与 Git 约定」。
 - **V1 状态**：核心基线与优先矩阵已实测通过，仍有明确披露的 `NOT VERIFIED` 项，禁止写成无条件全项通过。验收总览：[issue16](docs/reviews/2026-12-25-issue16-v1-acceptance.md)；版本增量：`CHANGELOG.md`。待决项：`docs/reviews/2026-12-23-v1-scope-alignment.md`。
 
 ## 目录速查
@@ -71,6 +71,11 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 - Conventional Commits（`docs:`、`feat:`、`fix:`）。无用户显式授权时 **不** `commit` / 建分支 / 合并 / `push` / 提 PR。
 - 远端：`origin` = `github.com:CodingOX/deferx`，默认分支 `main`。
 - 改 ADR / DDL / 规格时，同步检查 `README.md`、`GLOSSARY.md` 与 `skills/deferx-integration/references/`。
+- **对外版本文案**：指南只写适用下限（当前 `0.2.0+`），不要写「当前正式版 / `main` 仍为 SNAPSHOT / 历史版本列表」。Maven 坐标与 `-Ddeferx.version=` 必须是真实已发布号（Maven 不认 `0.2.0+`）。
+- **每次发版必扫**（按类处理，禁止漏扫、禁止改历史记录）：
+  - **跟最新已发布号走**：`README.md` / `README.zh-CN.md` / `docs/guides/usage-guide.md` 的 `<version>`；`examples/*/README.md` 里给独立消费者的 Maven Central 号与 `-Ddeferx.version=`；本文件「当前制品」。徽章若仍指向具体版本目录或 tag，一并改到最新号，或改成不钉版本的动态徽章。
+  - **默认不改号**：指南头「适用版本 / 适用制品」保持下限 `0.2.0+`，只有破坏性抬高兼容地板时才改；「自 x.y.z 起」的特性引入句只在该特性首次出现时写一次。
+  - **不要改**：`CHANGELOG.md` 历史节、ADR、`docs/reviews/` 核验记录、各模块 POM 的 SNAPSHOT。`skills/deferx-integration/` 用 `${deferx.version}` 占位，不要写死号。使用手册「代码基线 / 与 vX 源码核对」只在对照新 tag 重核签名后才刷新。
 - 验收产物：`docs/reviews/artifacts/<topic>/` 只入仓精简摘要（`.md`/`.tsv`、关键失败片段、`.diff`/`.patch`、`.sha256`）；新的全量 Surefire `TEST-*.xml` 与完整 `*.log` 默认不入仓。
 
 ## Agent skills

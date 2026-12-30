@@ -4,8 +4,8 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.codingox/deferx-spring-boot-starter?label=Maven%20Central)](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/)
-[![GitHub Release](https://img.shields.io/badge/Release-v0.2.0-blue)](https://github.com/CodingOX/deferx/releases/tag/v0.2.0)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.codingox/deferx-spring-boot-starter?label=Maven%20Central)](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/)
+[![GitHub Release](https://img.shields.io/github/v/release/CodingOX/deferx)](https://github.com/CodingOX/deferx/releases/latest)
 [![Java](https://img.shields.io/badge/Java-17%2B-orange)](#5-minute-quick-start)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.0%20--%203.5-brightgreen)](#5-minute-quick-start)
 [![License](https://img.shields.io/badge/License-MITNC--1.1-lightgrey)](LICENSE)
@@ -20,7 +20,7 @@
 
 ---
 
-- **Quick Start**: [5-Minute Setup](#5-minute-quick-start) · [Run Order Timeout Demo (Docker)](examples/order-timeout-demo/README.md#前置步骤) · Latest release `0.2.0` on [Maven Central](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/) ([GitHub Release](https://github.com/CodingOX/deferx/releases/tag/v0.2.0); `main` source stays `0.1.0-SNAPSHOT`; previous releases: `0.1.0`, `0.1.0-RC1`)
+- **Quick Start**: [5-Minute Setup](#5-minute-quick-start) · [Run Order Timeout Demo (Docker)](examples/order-timeout-demo/README.md#前置步骤)
 - **Advanced Configuration**: [Enable Redis & Verify Fallback](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [Capacity & Pool Tuning](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 Properties Reference](docs/guides/usage-guide.md#3-19-项配置逐项速查)
 - **[FAQ](docs/guides/faq.md)**: [Does `schedule()` block checkout?](docs/guides/faq.md#schedule-失败会不会让下单失败) · [Why duplicate execution?](docs/guides/faq.md#为什么监听器可能重复执行) · [What if Redis goes down?](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [Why didn't a due task run?](docs/guides/faq.md#任务到期了为什么还没执行) · [How to compensate terminal failures?](docs/guides/faq.md#最终失败后怎么补偿)
 

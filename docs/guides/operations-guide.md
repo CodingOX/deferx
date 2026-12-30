@@ -1,7 +1,7 @@
 # DeferX 运维排障手册
 
 - **文档日期**：2026-12-30
-- **适用版本**：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）
+- **适用版本**：`0.2.0+`
 - **代码基线**：`245378433202bdb1b2cabdbc472119547828cfe6`（tag `v0.2.0`）
 - **定位**：面向平台/接入方运维的建表权限、容量选型、Redis 灰度降级、最终失败人工复核、积压应急与启动快失败排查。术语以 [GLOSSARY.md](../../GLOSSARY.md) 为准；契约以 [ADR 目录](../adr/)、[双库建表说明](../sql/2026-12-23-deferx-schema.md) 与[权威 DDL](../sql/2026-12-23-deferx-schema.md) 为准。
 - **配套文档**：[使用手册](usage-guide.md) · [观测资产包](observability/README.md)（只读 SQL、Prometheus 告警规则、Grafana 面板）· [仓库 README](../../README.md)

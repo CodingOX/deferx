@@ -4,8 +4,8 @@
 
 [English](README.md) | **简体中文**
 
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.codingox/deferx-spring-boot-starter?label=Maven%20Central)](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/)
-[![GitHub Release](https://img.shields.io/badge/Release-v0.2.0-blue)](https://github.com/CodingOX/deferx/releases/tag/v0.2.0)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.codingox/deferx-spring-boot-starter?label=Maven%20Central)](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/)
+[![GitHub Release](https://img.shields.io/github/v/release/CodingOX/deferx)](https://github.com/CodingOX/deferx/releases/latest)
 [![Java](https://img.shields.io/badge/Java-17%2B-orange)](#5-分钟快速接入)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.0%20--%203.5-brightgreen)](#5-分钟快速接入)
 [![License](https://img.shields.io/badge/License-MITNC--1.1-lightgrey)](LICENSE)
@@ -20,7 +20,7 @@
 
 ---
 
-- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤) · 当前正式版 `0.2.0` 已发布至 [Maven Central](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/)（[GitHub Release](https://github.com/CodingOX/deferx/releases/tag/v0.2.0)；`main` 源码保持 `0.1.0-SNAPSHOT`；历史版本：`0.1.0`、`0.1.0-RC1`）
+- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)
 - **进阶配置**：[启用 Redis 并验证降级](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [调整并发与连接池](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 项配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)
 - **[常见问题](docs/guides/faq.md)**：[`schedule` 失败会挡下单吗？](docs/guides/faq.md#schedule-失败会不会让下单失败) · [为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
 
