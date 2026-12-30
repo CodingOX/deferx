@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 500" width="1120" height="500" role="img" aria-labelledby="title desc">
+  <title id="title">DeferX Architecture</title>
+  <desc id="desc">Transactional delayed task scheduling for Spring Boot 3: business writes and deferx_task commit in the same local DB transaction, leaderless in-app workers poll and claim with fenced leases, and optional Redis provides low-latency wake-up with automatic DB fallback.</desc>
+
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+    </style>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#58A6FF"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2DD4BF"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#F59E0B"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#8B949E"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="1" y="1" width="1118" height="498" rx="16" fill="#0D1117" stroke="#30363D" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="28" y="37" class="sans" font-size="20" font-weight="700" fill="#F0F6FC">DeferX</text>
+  <text x="104" y="37" class="sans" font-size="15" font-weight="500" fill="#8B949E">·  Architecture at a Glance</text>
+  <text x="28" y="57" class="sans" font-size="12.5" fill="#8B949E">Transactional delayed tasks in Spring Boot 3 — relational DB as source of truth, optional Redis wake-up</text>
+
+  <!-- Header Badges -->
+  <g transform="translate(806, 23)">
+    <rect x="0" y="0" width="106" height="24" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="53" y="16" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#C9D1D9">Spring Boot 3</text>
+
+    <rect x="114" y="0" width="76" height="24" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="152" y="16" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#C9D1D9">Java 17+</text>
+
+    <rect x="198" y="0" width="88" height="24" rx="12" fill="#122338" stroke="#1F6FEB" stroke-width="1"/>
+    <text x="242" y="16" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#58A6FF">Zero Broker</text>
+  </g>
+
+  <line x1="28" y1="72" x2="1092" y2="72" stroke="#21262D" stroke-width="1"/>
+
+  <!-- ==================== COLUMN 1: SCHEDULE ==================== -->
+  <!-- Card 1A: Producer -->
+  <rect x="28" y="88" width="290" height="202" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <rect x="44" y="102" width="176" height="22" rx="11" fill="#122338"/>
+  <text x="132" y="117" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.4" fill="#58A6FF">1 · SCHEDULE (YOUR APP)</text>
+
+  <text x="44" y="146" class="sans" font-size="15" font-weight="700" fill="#F0F6FC">Business Service</text>
+  <text x="44" y="165" class="sans" font-size="12" fill="#8B949E">Joins the same local transaction</text>
+
+  <rect x="44" y="178" width="258" height="96" rx="8" fill="#0D1117" stroke="#30363D" stroke-width="1"/>
+  <text x="56" y="198" class="mono" font-size="11.5" font-weight="600" fill="#58A6FF">@Transactional</text>
+  <text x="56" y="218" class="mono" font-size="11.5" fill="#C9D1D9">orderRepo.save(order);</text>
+  <text x="56" y="238" class="mono" font-size="11.5" font-weight="600" fill="#F0F6FC">scheduler.schedule(event, 30m);</text>
+  <line x1="56" y1="248" x2="290" y2="248" stroke="#21262D" stroke-width="1"/>
+  <text x="56" y="264" class="mono" font-size="10.5" fill="#8B949E">@DeferXType  ·  @DeferXKey</text>
+
+  <!-- Card 1B: Transactional Boundary -->
+  <rect x="28" y="308" width="290" height="96" rx="12" fill="#161B22" stroke="#30363D" stroke-width="1.2"/>
+  <text x="44" y="330" class="sans" font-size="12.5" font-weight="700" fill="#F0F6FC">Transactional Boundary</text>
+  <circle cx="49" cy="349" r="3.5" fill="#F85149"/>
+  <text x="59" y="353" class="sans" font-size="11.3" fill="#C9D1D9">DB / lock fail → rolls back business TX</text>
+  <circle cx="49" cy="369" r="3.5" fill="#58A6FF"/>
+  <text x="59" y="373" class="sans" font-size="11.3" fill="#C9D1D9">Active key exists → AlreadyExists (no-op)</text>
+  <circle cx="49" cy="389" r="3.5" fill="#2DD4BF"/>
+  <text x="59" y="393" class="sans" font-size="11.3" fill="#C9D1D9">Redis / worker fail → TX stays committed</text>
+
+  <!-- ==================== ARROW 1 -> 2 ==================== -->
+  <line x1="318" y1="186" x2="401" y2="186" stroke="#58A6FF" stroke-width="2.2" marker-end="url(#arrow-blue)"/>
+  <text x="361" y="176" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#58A6FF">Same Local TX</text>
+  <text x="361" y="203" text-anchor="middle" class="sans" font-size="10.5" fill="#8B949E">atomic commit</text>
+
+  <!-- ==================== COLUMN 2: STORAGE & OPTIONAL REDIS ==================== -->
+  <!-- Card 2A: Relational Database (Primary) -->
+  <rect x="406" y="88" width="320" height="186" rx="12" fill="#101D2E" stroke="#388BFD" stroke-width="1.6"/>
+  <rect x="422" y="102" width="232" height="22" rx="11" fill="#1F6FEB"/>
+  <text x="538" y="117" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.4" fill="#FFFFFF">2 · DATABASE (SOURCE OF TRUTH)</text>
+
+  <text x="422" y="145" class="sans" font-size="14.5" font-weight="700" fill="#F0F6FC">MySQL · PostgreSQL</text>
+
+  <!-- Inner Business Tables Box -->
+  <rect x="422" y="158" width="288" height="42" rx="8" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="434" y="176" class="sans" font-size="12" font-weight="700" fill="#F0F6FC">Business Tables</text>
+  <text x="434" y="192" class="sans" font-size="11" fill="#8B949E">Orders, payments, and your domain state</text>
+
+  <!-- Inner deferx_task Box -->
+  <rect x="422" y="208" width="288" height="52" rx="8" fill="#0D1117" stroke="#388BFD" stroke-width="1.2"/>
+  <text x="434" y="227" class="mono" font-size="12" font-weight="700" fill="#58A6FF">deferx_task</text>
+  <text x="521" y="227" class="sans" font-size="11" font-weight="600" fill="#8B949E">(single table · UTC time)</text>
+  <text x="434" y="247" class="sans" font-size="10.5" fill="#C9D1D9">Active-key unique index · lease · status=4 ledger</text>
+
+  <!-- Vertical Dashed Connector DB -> Redis -->
+  <line x1="452" y1="274" x2="452" y2="307" stroke="#F59E0B" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow-amber)"/>
+  <text x="466" y="297" class="sans" font-size="11" font-weight="600" fill="#FBBF24">Post-commit index · auto DB scan fallback</text>
+
+  <!-- Card 2B: Optional Redis Wake-Up -->
+  <rect x="406" y="312" width="320" height="92" rx="12" fill="#1C1810" stroke="#D97706" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <rect x="422" y="324" width="168" height="20" rx="10" fill="#2D220E" stroke="#92400E" stroke-width="1"/>
+  <text x="506" y="338" text-anchor="middle" class="sans" font-size="10" font-weight="700" letter-spacing="0.4" fill="#FBBF24">OPTIONAL · DEFAULT OFF</text>
+
+  <text x="422" y="362" class="sans" font-size="13.5" font-weight="700" fill="#F0F6FC">Redis Low-Latency Wake-Up</text>
+  <text x="422" y="380" class="sans" font-size="11.2" fill="#C9D1D9">Wake-up signal only — no payload, no durability</text>
+  <text x="422" y="396" class="sans" font-size="10.6" fill="#8B949E">Lettuce · Redisson (RTopic) · ADR-0021 SPI</text>
+
+  <!-- ==================== ARROWS 2 -> 3 ==================== -->
+  <!-- Solid Teal DB -> Workers -->
+  <line x1="726" y1="186" x2="809" y2="186" stroke="#2DD4BF" stroke-width="2.2" marker-end="url(#arrow-teal)"/>
+  <text x="769" y="176" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#2DD4BF">Poll &amp; Claim</text>
+  <text x="769" y="203" text-anchor="middle" class="sans" font-size="10.5" fill="#8B949E">renew &amp; fence</text>
+
+  <!-- Dashed Amber Redis -> Workers -->
+  <path d="M 726 358 L 769 358 L 769 246 L 809 246" fill="none" stroke="#F59E0B" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arrow-amber)"/>
+  <text x="769" y="376" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#FBBF24">Wake-up</text>
+  <text x="769" y="390" text-anchor="middle" class="sans" font-size="10" fill="#D97706">(optional)</text>
+
+  <!-- ==================== COLUMN 3: CONSUME & HOOKS ==================== -->
+  <!-- Card 3A: Workers -->
+  <rect x="814" y="88" width="278" height="202" rx="12" fill="#0E2022" stroke="#14B8A6" stroke-width="1.4"/>
+  <rect x="830" y="102" width="222" height="22" rx="11" fill="#133336"/>
+  <text x="941" y="117" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" letter-spacing="0.4" fill="#2DD4BF">3 · CONSUME (SAME APP · 1..N)</text>
+
+  <text x="830" y="146" class="sans" font-size="15" font-weight="700" fill="#F0F6FC">Leaderless Workers</text>
+  <text x="830" y="165" class="mono" font-size="11.5" font-weight="600" fill="#2DD4BF">@DeferXListener</text>
+
+  <rect x="830" y="178" width="246" height="28" rx="6" fill="#0D1117" stroke="#1F4A4E" stroke-width="1"/>
+  <text x="842" y="196" class="sans" font-size="11.2" fill="#C9D1D9">Fenced lease · renewal &amp; recovery</text>
+
+  <rect x="830" y="212" width="246" height="28" rx="6" fill="#0D1117" stroke="#1F4A4E" stroke-width="1"/>
+  <text x="842" y="230" class="sans" font-size="11.2" fill="#C9D1D9">Bounded retries · NonRetryable fast-fail</text>
+
+  <rect x="830" y="246" width="246" height="28" rx="6" fill="#0D1117" stroke="#1F4A4E" stroke-width="1"/>
+  <text x="842" y="264" class="sans" font-size="11.2" fill="#C9D1D9">Re-check DB state · idempotent update</text>
+
+  <!-- Vertical Connector Workers -> Optional Hooks -->
+  <line x1="953" y1="290" x2="953" y2="307" stroke="#8B949E" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-slate)"/>
+
+  <!-- Card 3B: Optional Hooks -->
+  <rect x="814" y="312" width="278" height="92" rx="12" fill="#161B22" stroke="#484F58" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <rect x="830" y="324" width="114" height="20" rx="10" fill="#21262D"/>
+  <text x="887" y="338" text-anchor="middle" class="sans" font-size="10" font-weight="700" letter-spacing="0.4" fill="#C9D1D9">OPTIONAL HOOKS</text>
+
+  <text x="830" y="362" class="sans" font-size="11.8" font-weight="700" fill="#F0F6FC">Micrometer</text>
+  <text x="903" y="362" class="mono" font-size="10.5" fill="#8B949E">deferx.worker.* / task.*</text>
+
+  <text x="830" y="381" class="mono" font-size="11" font-weight="700" fill="#F0F6FC">DeferXTerminalFailureNotifier</text>
+  <text x="830" y="396" class="sans" font-size="10.5" fill="#8B949E">Sanitized callback after DB status=4 commits</text>
+
+  <!-- ==================== BOTTOM GUARANTEES STRIP ==================== -->
+  <g transform="translate(28, 424)">
+    <rect x="0" y="0" width="254" height="54" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="14" y="22" class="sans" font-size="12" font-weight="700" fill="#F0F6FC">Intent Never Lost</text>
+    <text x="14" y="40" class="sans" font-size="11" fill="#8B949E">Task row shares your business DB TX</text>
+
+    <rect x="270" y="0" width="254" height="54" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="284" y="22" class="sans" font-size="12" font-weight="700" fill="#F0F6FC">Active-Only Dedup</text>
+    <text x="284" y="40" class="sans" font-size="11" fill="#8B949E">Key auto-released on terminal state</text>
+
+    <rect x="540" y="0" width="254" height="54" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="554" y="22" class="sans" font-size="12" font-weight="700" fill="#F0F6FC">Plain SQL · Leaderless</text>
+    <text x="554" y="40" class="sans" font-size="11" fill="#8B949E">No broker, no leader, no SKIP LOCKED</text>
+
+    <rect x="810" y="0" width="254" height="54" rx="10" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+    <text x="824" y="22" class="sans" font-size="12" font-weight="700" fill="#F0F6FC">Graceful Degradation</text>
+    <text x="824" y="40" class="sans" font-size="11" fill="#8B949E">Pure DB default; auto Redis fallback</text>
+  </g>
+</svg>

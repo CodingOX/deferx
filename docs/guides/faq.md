@@ -1,6 +1,6 @@
 # DeferX 常见问题
 
-适用版本：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）。首次接入可先看 [5 分钟快速入门](../../README.md#5-分钟快速接入) 或 [订单超时关单示例](../../examples/order-timeout-demo/README.md#前置步骤)。
+适用版本：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）。首次接入可先看 [5 分钟快速入门](../../README.zh-CN.md#5-分钟快速接入) 或 [订单超时关单示例](../../examples/order-timeout-demo/README.md#前置步骤)。
 
 - [应用启动失败，先查什么？](#应用启动失败先查什么)
 - [`schedule()` 失败会不会让下单失败？](#schedule-失败会不会让下单失败)
@@ -41,7 +41,7 @@
 - 业务写入和 `schedule()` 必须在可代理的同一 `@Transactional` 里。Java 自调用或 Kotlin `final` 会拆开事务：这时 `schedule` 失败**不会**自动回滚你已经另开事务提交掉的订单。
 - 没有外层事务时，Starter 自开短事务提交任务；它管不到你别的事务里已经提交的业务行。
 
-详见[README 可靠性分界](../../README.md#适用场景与边界不做什么)与[事务与活跃去重](usage-guide.md#2-事务与活跃去重)。
+详见[README 可靠性分界](../../README.zh-CN.md#可靠性分界意图不丢)与[事务与活跃去重](usage-guide.md#2-事务与活跃去重)。
 
 ## 为什么 `schedule()` 返回 `AlreadyExists`？
 

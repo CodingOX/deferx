@@ -1,53 +1,97 @@
 # DeferX
 
-DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 Starter：以数据库为唯一任务真相源，在同一应用内完成任务创建与消费，支持多实例无中心调度；Redis 为可选的低延迟唤醒组件，不可用时自动退回 DB 兜底。
+**Transactional delayed task scheduling for Spring Boot 3** — your relational database is the single source of truth, Redis is an optional low-latency wake-up layer, and no external message broker is required.
 
-- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)。当前正式版 `0.2.0` 已发布到 [Maven Central](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/)（[GitHub Release](https://github.com/CodingOX/deferx/releases/tag/v0.2.0)）；`main` 源码仍为 `0.1.0-SNAPSHOT`。此前正式版为 `0.1.0`，候选版为 `0.1.0-RC1`。
-- **进阶配置**：[启用 Redis 并验证降级](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [调整并发与连接池](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 项配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)
-- **[常见问题](docs/guides/faq.md)**：[`schedule` 失败会挡下单吗？](docs/guides/faq.md#schedule-失败会不会让下单失败) · [为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
+**English** | [简体中文](README.zh-CN.md)
+
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.codingox/deferx-spring-boot-starter?label=Maven%20Central)](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/)
+[![GitHub Release](https://img.shields.io/badge/Release-v0.2.0-blue)](https://github.com/CodingOX/deferx/releases/tag/v0.2.0)
+[![Java](https://img.shields.io/badge/Java-17%2B-orange)](#5-minute-quick-start)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.0%20--%203.5-brightgreen)](#5-minute-quick-start)
+[![License](https://img.shields.io/badge/License-MITNC--1.1-lightgrey)](LICENSE)
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/deferx-architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/deferx-architecture-light.svg" />
+    <img alt="DeferX Architecture: Same-Transaction DB Source of Truth, Leaderless In-App Workers, Optional Redis Wake-Up" src="docs/assets/deferx-architecture-light.svg" width="100%" />
+  </picture>
+</p>
+
+---
+
+- **Quick Start**: [5-Minute Setup](#5-minute-quick-start) · [Run Order Timeout Demo (Docker)](examples/order-timeout-demo/README.md#前置步骤) · Latest release `0.2.0` on [Maven Central](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/) ([GitHub Release](https://github.com/CodingOX/deferx/releases/tag/v0.2.0); `main` source stays `0.1.0-SNAPSHOT`; previous releases: `0.1.0`, `0.1.0-RC1`)
+- **Advanced Configuration**: [Enable Redis & Verify Fallback](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [Capacity & Pool Tuning](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 Properties Reference](docs/guides/usage-guide.md#3-19-项配置逐项速查)
+- **[FAQ](docs/guides/faq.md)**: [Does `schedule()` block checkout?](docs/guides/faq.md#schedule-失败会不会让下单失败) · [Why duplicate execution?](docs/guides/faq.md#为什么监听器可能重复执行) · [What if Redis goes down?](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [Why didn't a due task run?](docs/guides/faq.md#任务到期了为什么还没执行) · [How to compensate terminal failures?](docs/guides/faq.md#最终失败后怎么补偿)
 
 > [!NOTE]
-> 核心能力已在 MySQL 5.7/8.0、PostgreSQL 15 与单机 Redis 6.2 完成验收，完整验证范围与 `NOT VERIFIED` 边界见 [V1 验收报告](docs/reviews/2026-12-25-issue16-v1-acceptance.md)。
+> Core behavior is verified on MySQL 5.7/8.0, PostgreSQL 15, and standalone Redis 6.2. See the [V1 Acceptance Report](docs/reviews/2026-12-25-issue16-v1-acceptance.md) for the exact test matrix and disclosed `NOT VERIFIED` boundaries.
+> Deep-dive guides, ADRs, and review records under `docs/` are currently written in Chinese.
 
-## 核心特性
+---
 
-- **强类型事件与稳定路由**：通过 `@DeferXType` 声明显式事件类型名称（禁止使用 Java 全限定类名作持久化路由键），同一应用内通过 `@DeferXListener` 绑定消费方法。
-- **仅对活跃任务去重**：标记 `@DeferXKey` 后，同一「事件类型 + 业务标识」至多存在一条活跃任务；进入终态（成功 / 取消 / 最终失败）后标识自动释放，可再次创建。
-- **双库一致契约，无中心调度**：基于 MySQL 与 PostgreSQL 的共同能力实现（单表 `deferx_task`），不引入 Leader、`SKIP LOCKED` 或额外待执行队列；全实例平等参与领取、续租与过期恢复。
-- **有界重试与租约保护**：支持全局与监听级重试策略（`maxAttempts` 创建时固定，退避按裁决副本计算）；显式抛出 `NonRetryableDeferXException` 直接进入最终失败；关停不提前释放已领取任务的执行权。
-- **可选 Redis 低延迟唤醒**：默认关闭纯 DB 运行；显式启用 `deferx.redis.enabled=true` 后，Redis 仅传递唤醒信号，不承载业务载荷与可靠性语义。已验证 Lettuce 与 Redisson（检测到 `RedissonConnectionFactory` 时唤醒订阅自动走原生 `RTopic`，对接入方透明且不新增依赖/配置）。`0.2.0` 起另支持 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md) 三档加速（原生 Accelerator / 独立连接 Provider / 默认工厂）；无 Spring Data Redis 的示范见 [redisun](examples/redisun-accelerator-demo/)。
-- **可选观测桥接与最终失败通知 SPI**：存在 Micrometer `MeterRegistry` 时自动桥接低基数指标；支持注册 `DeferXTerminalFailureNotifier` 获取终态提交后的脱敏回调。
+## Key Features
 
-## 适用场景与边界（不做什么）
+- **Transactional by Design**: Schedule delayed tasks inside the same local database transaction as your business write — commit together or roll back together.
+- **Strongly Typed Events & Active-Only Deduplication**:
+  - Bind events with explicit, stable `@DeferXType` names (never Java fully qualified class names) and handle them in-app via `@DeferXListener`.
+  - Mark a field with `@DeferXKey` to allow **at most one active task** per `(eventType, businessKey)`. Once the task reaches a terminal state (succeeded, cancelled, or terminally failed), the key is automatically released for future tasks.
+- **Leaderless Multi-Instance Scheduling on Plain SQL**:
+  - Single table (`deferx_task`) with a consistent contract across MySQL and PostgreSQL.
+  - No leader election, no `SKIP LOCKED`, and no separate pending queue — every app instance participates equally in claiming, lease renewal, and expired-lease recovery.
+- **Bounded Retries & Lease Fencing**:
+  - Global and listener-level retry policies (`maxAttempts` is fixed at creation; backoff is computed by the executing instance).
+  - Throw `NonRetryableDeferXException` to terminate immediately without further retries.
+  - Graceful shutdown keeps renewing leases for in-flight tasks instead of releasing ownership prematurely.
+- **Optional Redis Low-Latency Wake-Up**:
+  - Disabled by default (pure DB mode). When `deferx.redis.enabled=true`, Redis carries wake-up signals only — never payload or durability guarantees — and falls back seamlessly to DB polling if Redis is unreachable.
+  - Verified with Lettuce and Redisson (auto-switches wake-up subscription to native `RTopic` when `RedissonConnectionFactory` is detected, with no extra config).
+  - Since `0.2.0`, supports [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md) 3-tier acceleration: custom `DeferXRedisAcceleratorFactory` (no Spring Data Redis required; see [redisun demo](examples/redisun-accelerator-demo/)), dedicated `DeferXRedisConnectionProvider` (`shared` / `managed`), or default `RedisConnectionFactory`.
+- **Optional Metrics & Terminal Failure SPI**:
+  - Auto-bridges low-cardinality Micrometer metrics (`deferx.worker.*`, `deferx.task.*`) whenever a `MeterRegistry` bean is present.
+  - Register a `DeferXTerminalFailureNotifier` bean to receive sanitized callbacks after a terminal failure (`status=4`) commits to the database.
 
-**责任边界**：DeferX 负责限制并发、校验执行权并提供运行指标和失败诊断。租约过期后，DeferX 能拒绝旧执行者回写任务结果，但不能撤销已经发出的业务请求。接入方需为外部调用设置超时，并保证重复执行不会产生重复副作用。详见[使用手册 §6](docs/guides/usage-guide.md#6-失败重试同步通知外移与丢弃语义)。
+---
 
-**适合**：订单超时关单、延迟通知/重试回调、定时核销/状态复核等与业务写入同事务、需多实例高可用且可幂等重试的短时延迟任务。
+## When to Use & Boundaries
 
-**可靠性分界（意图不丢）**：延迟任务行是和业务写入同生共死的意图，不是提交后再投的消息。`schedule()` 加入同一本地事务：意图没写上，业务行也不该单独成功。Worker 与 Redis 是提交之后的外系统——可以慢、可以重试，不能把已提交的业务撤掉。
+### Best Fit vs. Non-Goals
 
-| 发生了什么 | 已提交的业务会被回滚吗 |
+**Good fit**: Short-lived, idempotent delayed tasks coupled to a business transaction within the same service — such as order timeout cancellation, delayed webhook/notification retries, and scheduled state reconciliation across multiple app replicas.
+
+**Explicitly NOT built for**:
+
+- **No auto-DDL**: The starter never creates or migrates tables; run the authoritative SQL scripts through your own migration pipeline.
+- **Not a cross-application MQ**: Tasks are produced and consumed within the same application (across any of its replicas).
+- **Not a high-throughput queue**: Scheduling writes one extra row in your business DB, and claiming uses row locks without `SKIP LOCKED`. Do not use it to replace a dedicated MQ/stream processor or handle routine 10k+/sec bursts. See [Capacity & Sizing Boundaries](docs/guides/operations-guide.md#2-容量与选型实测边界).
+- **No physical DLQ or one-click replay**: Terminal failures stay in `deferx_task` (`status=4`, optionally retained forever via `failed-retention=never`). Alert routing and business compensation remain the application's responsibility.
+- **Best-effort failure notifications**: `DeferXTerminalFailureNotifier` is a synchronous, at-most-once callback; the authoritative ledger is DB `status=4`.
+- **No Cron or strict millisecond SLA**: Designed for delayed execution; actual latency depends on scan interval, database load, and connection pool headroom.
+
+### Transactional Reliability ("Intent Never Lost")
+
+A delayed task row represents a business **intent** that lives or dies with your business write — not a post-commit message. `schedule()` joins your active local transaction so the business row cannot succeed if the intent fails to persist. Workers and Redis act strictly *after* commit: they can lag or fail without ever rolling back committed business data.
+
+| What Happens | Rolls Back Your Business Transaction? |
 | --- | --- |
-| DB 连接 / 锁 / 序列化失败 | **会**（创建期异常，外层事务回滚） |
-| 同键已有活跃任务 | **不会**（返回 `AlreadyExists`） |
-| Redis 索引同步失败 | **不会**（DB 已提交，扫描兜底） |
-| Worker 领取或监听失败 | **不会**（只重试或最终失败该任务） |
+| DB connection, lock, or event serialization failure | **Yes** — creation throws, rolling back the outer transaction |
+| Active task already exists for the same key | **No** — returns `ScheduleResult.AlreadyExists` cleanly |
+| Redis wake-up index sync fails | **No** — DB is already committed; DB scan picks it up |
+| Worker claim or listener execution fails later | **No** — only that task is retried or marked terminally failed |
 
-分支细则见 [FAQ：`schedule()` 失败会不会让下单失败](docs/guides/faq.md#schedule-失败会不会让下单失败)。
+See [FAQ: Does `schedule()` failure roll back order creation?](docs/guides/faq.md#schedule-失败会不会让下单失败) for full edge cases.
 
-**明确不做**：
-- **不自动建表**：Starter 不托管 DDL 迁移，接入方需自行执行权威建表脚本。
-- **不跨应用共享队列 / 不作通用 MQ**：同一事件的生产与消费须位于同一应用。
-- **不是高吞吐队列**：创建与业务同库多写一行，领取靠行锁、无 `SKIP LOCKED`。适合订单关单这类中小流量、可幂等的短时延迟；不适合替代 MQ/流处理，也不适合把同秒万级以上洪峰当常规。数字与劝退见[容量与选型](docs/guides/operations-guide.md#2-容量与选型实测边界)。
-- **不提供物理死信队列或一键重放**：最终失败保留在 `deferx_task`（`status=4`），支持 `failed-retention=never` 永久保留；告警路由与业务补偿由接入方负责。
-- **不承诺 Notification 必达**：`DeferXTerminalFailureNotifier` 为同步调用的 at-most-once 尽力通知；精确账本以 DB `status=4` 为准。
-- **不支持 Cron 表达式或精确毫秒级 SLA**：面向延迟任务调度，具体时延受扫描周期、数据库负载与连接池余量影响。
+### Responsibility Boundary
 
-## 5 分钟快速接入
+DeferX bounds worker concurrency, fences stale executions by rejecting write-back after lease expiry, and surfaces metrics and failure diagnostics. However, **it cannot undo external side effects already dispatched by a slow listener**. Applications must set timeouts on outbound calls and make listeners idempotent against the latest database state. See [Usage Guide §6](docs/guides/usage-guide.md#6-失败重试同步通知外移与丢弃语义).
 
-环境基线：Java 17+、Spring Boot `3.0.x`～`3.5.x`、MySQL 5.7/8.0（InnoDB）或 PostgreSQL 15。
+---
 
-### 1. 添加依赖
+## 5-Minute Quick Start
+
+**Requirements**: Java 17+, Spring Boot `3.0.x`–`3.5.x`, and **MySQL 5.7+ (InnoDB)** or **PostgreSQL 15+** *(minimum supported versions; V1 acceptance verified on MySQL 5.7/8.0 and PostgreSQL 15)*.
+
+### 1. Add the Starter Dependency
 
 ```xml
 <dependency>
@@ -57,17 +101,17 @@ DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 
 </dependency>
 ```
 
-> Starter 不强制传递引入 `spring-jdbc`、`spring-data-redis`、`redisson` 或 `micrometer-core`。业务侧需自行提供数据源与事务管理器（例如 `spring-boot-starter-jdbc`）；仅在启用 Redis 加速时再引入 Redis 依赖（Lettuce 或 Redisson），仅在需要导出指标时引入 Micrometer。
+> The starter does **not** pull in `spring-jdbc`, `spring-data-redis`, `redisson`, or `micrometer-core` transitively. Provide your own `DataSource` and transaction manager (e.g. `spring-boot-starter-jdbc`), and only add Redis or Micrometer dependencies if you enable those features.
 
-### 2. 初始化数据库表
+### 2. Initialize the Database Table
 
-从仓库获取对应方言脚本并由业务侧迁移流程执行（严禁改动索引与唯一约束语义）：
+Apply the authoritative DDL script via your migration tool (do **not** alter index or unique constraint semantics):
 
-- MySQL：[docs/sql/deferx-mysql.sql](docs/sql/deferx-mysql.sql)
-- PostgreSQL：[docs/sql/deferx-postgresql.sql](docs/sql/deferx-postgresql.sql)
-- 表结构与清理契约说明：[docs/sql/2026-12-23-deferx-schema.md](docs/sql/2026-12-23-deferx-schema.md)
+- MySQL: [docs/sql/deferx-mysql.sql](docs/sql/deferx-mysql.sql)
+- PostgreSQL: [docs/sql/deferx-postgresql.sql](docs/sql/deferx-postgresql.sql)
+- Schema & cleanup contract: [docs/sql/2026-12-23-deferx-schema.md](docs/sql/2026-12-23-deferx-schema.md)
 
-### 3. 定义强类型延迟事件
+### 3. Define a Strongly Typed Event
 
 ```java
 import io.github.codingox.deferx.DeferXKey;
@@ -80,7 +124,7 @@ public record OrderTimeoutEvent(
 }
 ```
 
-### 4. 在同事务中安排任务
+### 4. Schedule Inside Your Business Transaction
 
 ```java
 import io.github.codingox.deferx.DeferXScheduler;
@@ -101,23 +145,24 @@ public class OrderService {
 
     @Transactional
     public void createOrder(String orderNo) {
-        // 1. 写入业务订单（与 DeferX 共用同一 DataSource / 事务管理器）
+        // 1. Persist your business entity (sharing the same DataSource & TransactionManager)
         ScheduleResult result = deferXScheduler.schedule(
                 new OrderTimeoutEvent(orderNo),
                 Duration.ofMinutes(30)
         );
         if (result instanceof ScheduleResult.Created created) {
-            // 事务提交后生效；created.taskId() 仅在提交成功后有效
+            // Takes effect on commit; created.taskId() is only valid after the transaction commits
         } else if (result instanceof ScheduleResult.AlreadyExists) {
-            // 同类型 + 同业务标识已有活跃任务，不覆盖原任务、不破坏外层事务
+            // An active task with the same (eventType, businessKey) already exists;
+            // original task is preserved and the outer transaction stays healthy
         }
     }
 }
 ```
 
-指定绝对时刻请传 `java.time.Instant`（UTC 时间线）。界面上的本地墙钟须先转成 `Instant`，不要把 MySQL 会话时区或业务表 `TIMESTAMP` 直接拿来比。细则见[使用手册 · 时间口径](docs/guides/usage-guide.md#11-时间口径)。
+> **Time semantics**: Relative `Duration` delays are anchored to the database clock at schedule time. For an absolute execution time, pass a UTC `java.time.Instant` (convert local wall-clock input first; do not compare directly against MySQL session time zones or `TIMESTAMP` columns). Details: [Usage Guide · Time Semantics](docs/guides/usage-guide.md#11-时间口径).
 
-### 5. 编写幂等监听（复核 DB 最新状态）
+### 5. Implement an Idempotent Listener
 
 ```java
 import io.github.codingox.deferx.DeferXContext;
@@ -131,17 +176,18 @@ public class OrderTimeoutListener {
     @DeferXListener(maxAttempts = 5, initialBackoff = "10s", maxBackoff = "1m")
     @Transactional
     public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
-        // 提示：reschedule 仅更新调度时间而不改写已持久化的事件载荷，
-        // 监听内务必查询数据库最新业务状态并做条件更新（以 context.taskId() 作副作用幂等键）。
-        // 不可重试的业务终态异常可抛出 NonRetryableDeferXException 立即终止。
+        // Always re-read the latest business state from the DB and use conditional updates
+        // (reschedule() updates executeAt without rewriting the stored event payload).
+        // Use context.taskId() as a stable idempotency key across retries.
+        // Throw NonRetryableDeferXException to terminate immediately on non-retryable errors.
     }
 }
 ```
 
-### 6. 可选：Micrometer 指标与最终失败通知回调
+### 6. Optional: Micrometer Metrics & Terminal Failure Callback
 
-- **Micrometer**：类路径存在 `MeterRegistry` 且容器中有对应 Bean 时自动装配，输出 `deferx.worker.*` 与 `deferx.task.*` 低基数指标（不含 `taskId` / `businessKey` / `payload`）。
-- **最终失败回调**：注册 `DeferXTerminalFailureNotifier` Bean 即可在 DB 确认提交 `status=4` 后收到脱敏事件 `DeferXTerminalFailureEvent`。回调在 Worker 收尾线程**同步调用**，外部 IO 请务必自行提交到有界异步线程池，避免阻塞执行槽释放：
+- **Micrometer**: Auto-enabled when `MeterRegistry` is on the classpath and registered as a bean. Exports low-cardinality `deferx.worker.*` and `deferx.task.*` metrics (never tags `taskId`, `businessKey`, or payload).
+- **Terminal Failure Callback**: Register a `DeferXTerminalFailureNotifier` bean to receive a sanitized `DeferXTerminalFailureEvent` after DB `status=4` commits. Because it is invoked **synchronously** on the worker completion thread, offload any external I/O to a bounded async executor so worker slots are not blocked:
 
 ```java
 import io.github.codingox.deferx.DeferXTerminalFailureNotifier;
@@ -156,104 +202,121 @@ public class DeferXNotifierConfig {
     @Bean
     public DeferXTerminalFailureNotifier deferXTerminalFailureNotifier(Executor alertExecutor) {
         return event -> alertExecutor.execute(() -> {
-            // at-most-once 尽力通知：仅使用脱敏字段（taskId / eventType / category / subReason / lastError）
+            // At-most-once best-effort notification using sanitized fields only:
+            // taskId, eventType, category, subReason, lastError
         });
     }
 }
 ```
 
-完整可运行的示范工程见 [examples/order-timeout-demo/](examples/order-timeout-demo/)。
+Runnable example projects: [Java Order Timeout Demo](examples/order-timeout-demo/) · [Kotlin Dual-DB Demo](examples/kotlin-demo/README.md) · [redisun Native Accelerator Demo](examples/redisun-accelerator-demo/README.md)
 
-## Agent Skill：接入、排障与审查
+---
 
-入口：[DeferX Integration Skill](skills/deferx-integration/SKILL.md)。把**整个** `skills/deferx-integration/` 目录复制到目标工程的 Agent Skills 路径（或按宿主约定引入），不要只拷 `SKILL.md`。该目录自包含接入步骤、注意点、排障手册、19 项配置、公开 API 与双库权威 DDL，业务仓不需要再挂本仓库的 `docs/`。不要把连接串、凭据或真实业务载荷传入对话。
+## Configuration Overview (19 V1 Properties)
 
-- **接入**：「用 `deferx-integration` 为 Kotlin / PostgreSQL 生成纯 DB 的接入脚手架，业务写入与任务创建共用事务。」也可指定 Java 或 MySQL。
-- **排障**：「用 `deferx-integration` 排查启动失败 / 到期不执行 / AlreadyExists / 重复投递。」
-- **审查**：「用 `deferx-integration` 只读审查这次 DeferX 接入改动，逐项给出七条护栏的结论、证据和上线阻断项。」
+DeferX runs out of the box with zero configuration (pure DB mode, worker and cleanup enabled). IDE autocomplete is provided via `META-INF/spring-configuration-metadata.json`. Full semantics: [V1 Configuration Reference](docs/reviews/2026-12-23-v1-configuration.md).
 
-可运行的双语参考：[Java 订单超时示范](examples/order-timeout-demo/README.md) · [Kotlin 双库兼容示范](examples/kotlin-demo/README.md) · [redisun 原生加速示范](examples/redisun-accelerator-demo/README.md)。
-
-## 配置概览（V1 固定 19 项）
-
-省略全部配置即可按默认值运行（纯 DB、启用 Worker 与自动清理）。完整语义与边界见 [V1 配置清单](docs/reviews/2026-12-23-v1-configuration.md)，编译期已生成 `META-INF/spring-configuration-metadata.json` 供 IDE 补全。
-
-| 分组 | 配置键 | 默认值 | 说明 |
+| Group | Property | Default | Description |
 | --- | --- | --- | --- |
-| 全局 | `deferx.enabled` | `true` | 全局开关；关闭后零探测 DB，调用 `DeferXScheduler` 抛禁用异常 |
-| Redis | `deferx.redis.enabled` | `false` | 显式启用可选 Redis 低延迟唤醒加速 |
-| Redis | `deferx.redis.prefix` | 自动解析 | 隔离前缀（如 `deferx:prod:order-service`）；无可靠来源时启动失败 |
-| Worker | `deferx.worker.enabled` | `true` | 本实例是否参与领取、执行与过期租约恢复 |
-| Worker | `deferx.worker.concurrency` | `4` | 单实例并发执行槽（`>= 1`） |
-| Worker | `deferx.worker.scan-interval` | `1s` / `10s` | DB 到期扫描间隔；纯 DB 或 Redis 离线 `1s`，Redis 正常 `10s` |
-| Worker | `deferx.worker.recovery-interval` | `5s` | 过期租约恢复检查间隔 |
-| Worker | `deferx.worker.shutdown-timeout` | `20s` | 优雅关停等待时长（停机期间持续续租） |
-| 执行 | `deferx.execution.lease-duration` | `30s` | 单次领取租约时长 |
-| 执行 | `deferx.execution.renew-interval` | `10s` | 执行期续租间隔 |
-| 执行 | `deferx.execution.max-duration` | `5m` | 单次领取最大续租期限（不得小于 `lease-duration`） |
-| 重试 | `deferx.retry.max-attempts` | `5` | 默认最大领取次数（含首次领取） |
-| 重试 | `deferx.retry.initial-backoff` | `10s` | 默认初始重试退避时长 |
-| 重试 | `deferx.retry.max-backoff` | `1m` | 默认最大重试退避时长 |
-| 清理 | `deferx.cleanup.enabled` | `true` | 本实例是否自动分批清理终态历史 |
-| 清理 | `deferx.cleanup.interval` | `1h` | 每轮清理结束后的等待间隔 |
-| 清理 | `deferx.cleanup.success-retention` | `30d` | 成功终态保留期 |
-| 清理 | `deferx.cleanup.cancelled-retention` | `30d` | 取消终态保留期 |
-| 清理 | `deferx.cleanup.failed-retention` | `30d` | 最终失败保留期，支持时长文本或 `never`（永久保留） |
+| Global | `deferx.enabled` | `true` | Master switch; when `false`, skips all DB probes and `DeferXScheduler` throws a disabled exception |
+| Redis | `deferx.redis.enabled` | `false` | Explicitly enable optional Redis low-latency wake-up |
+| Redis | `deferx.redis.prefix` | Auto-resolved | Isolation prefix (e.g. `deferx:prod:order-service`); fails fast at startup if unresolved |
+| Worker | `deferx.worker.enabled` | `true` | Whether this instance claims tasks, runs listeners, and recovers expired leases |
+| Worker | `deferx.worker.concurrency` | `4` | Max concurrent execution slots per instance (`>= 1`) |
+| Worker | `deferx.worker.scan-interval` | `1s` / `10s` | DB due-task scan interval (`1s` in pure DB / Redis outage; `10s` when Redis is healthy) |
+| Worker | `deferx.worker.recovery-interval` | `5s` | Interval for scanning and recovering expired execution leases |
+| Worker | `deferx.worker.shutdown-timeout` | `20s` | Graceful shutdown wait window (leases keep renewing during shutdown) |
+| Execution | `deferx.execution.lease-duration` | `30s` | Lease duration per claim |
+| Execution | `deferx.execution.renew-interval` | `10s` | Heartbeat interval to extend an active lease |
+| Execution | `deferx.execution.max-duration` | `5m` | Hard cap on lease renewals per claim (must be `>= lease-duration`) |
+| Retry | `deferx.retry.max-attempts` | `5` | Default max claim attempts (including the first claim) |
+| Retry | `deferx.retry.initial-backoff` | `10s` | Default initial retry backoff |
+| Retry | `deferx.retry.max-backoff` | `1m` | Default maximum retry backoff |
+| Cleanup | `deferx.cleanup.enabled` | `true` | Whether this instance batch-deletes expired terminal history |
+| Cleanup | `deferx.cleanup.interval` | `1h` | Wait interval after each cleanup pass |
+| Cleanup | `deferx.cleanup.success-retention` | `30d` | Retention window for succeeded tasks |
+| Cleanup | `deferx.cleanup.cancelled-retention` | `30d` | Retention window for cancelled tasks |
+| Cleanup | `deferx.cleanup.failed-retention` | `30d` | Retention window for terminal failures (duration or `never` to retain indefinitely) |
 
-## 模块结构
+---
 
-- `deferx-core/`：15 个公开契约（V1 原 11 个 + ADR-0019 新增 4 个最终失败通知 SPI），零 Spring / Micrometer / Redis / Kotlin 运行时依赖。
-- `deferx-spring-boot-autoconfigure/`：自动装配、19 项配置与元数据、Worker 调度引擎、JDBC 双库方言、可选 Redis Lua 索引、终态清理及可选 Micrometer 指标桥接。
-- `deferx-spring-boot-starter/`：依赖聚合模块，不传递引入可选依赖。
-- `examples/order-timeout-demo/`：独立订单超时关单示范工程（不参与根 `pom.xml` 构建）。
-- `examples/redisun-accelerator-demo/`：ADR-0021 Tier 1 redisun 原生加速示范（不参与根 `pom.xml` 构建，不进 autoconfigure 测试依赖）。
+## Agent Skill (Integration, Troubleshooting & Review)
 
-## 本地构建与验证
+Entry point: [DeferX Integration Skill](skills/deferx-integration/SKILL.md).
 
-以下示例显式指定 JDK 17（三个模块统一 `maven.compiler.release=17`）：
+Copy the **entire** `skills/deferx-integration/` directory into your target repository's Agent Skills path (do not copy `SKILL.md` alone). It is a self-contained bundle with setup steps, pitfalls, troubleshooting playbooks, all 19 properties, public APIs, and authoritative MySQL/PostgreSQL DDL — no external link to this repo's `docs/` is needed. Never paste credentials, connection strings, or real production payloads into agent chats.
+
+Example prompts:
+- **Integrate**: *"Use `deferx-integration` to scaffold a pure-DB DeferX setup for Kotlin + PostgreSQL sharing the business transaction."* (or Java / MySQL)
+- **Troubleshoot**: *"Use `deferx-integration` to diagnose startup failure / due tasks not running / `AlreadyExists` / duplicate delivery."*
+- **Review**: *"Use `deferx-integration` to do a read-only review of this DeferX integration PR against all seven guardrails, listing conclusions, evidence, and release blockers."*
+
+---
+
+## Project Structure & Local Build
+
+### Modules
+
+- `deferx-core/` — 15 public contracts (11 original V1 + 4 ADR-0019 terminal failure notifier SPI); zero Spring, Micrometer, Redis, or Kotlin runtime dependencies.
+- `deferx-spring-boot-autoconfigure/` — Auto-configuration, 19 properties + metadata, worker engine, MySQL/PostgreSQL JDBC dialects, optional Redis Lua index & ADR-0021 SPI, terminal cleanup, and Micrometer bridge.
+- `deferx-spring-boot-starter/` — Dependency aggregator with no transitive optional dependencies.
+- `examples/order-timeout-demo/` — Standalone Java order-timeout demo (outside root reactor).
+- `examples/kotlin-demo/` — Standalone Kotlin dual-DB demo (outside root reactor).
+- `examples/redisun-accelerator-demo/` — Standalone ADR-0021 Tier 1 native `redisun` accelerator demo (outside root reactor).
+
+### Build & Verify Locally
+
+All core modules target Java 17 (`maven.compiler.release=17`):
 
 ```bash
-# 编译并运行全仓 L1 快测与架构/配置元数据护栏（默认排除 container 标签）
+# Compile and run fast L1 unit tests + architecture/metadata guardrails (excludes @Tag("container"))
 JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean test
 
-# 本地安装至 ~/.m2 供业务工程或示范工程试用
+# Install to local ~/.m2 for testing with sample or business apps
 JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean install
 
-# 核验 Starter 聚合依赖树（确认无可选或禁用传递依赖）
+# Verify starter dependency tree (confirm zero unwanted transitive optional deps)
 JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B dependency:tree -pl deferx-spring-boot-starter -am
 
-# 定向运行双库基础探针（需本机 Docker，直接加载 docs/sql/ 权威 DDL）
+# Run targeted MySQL / PostgreSQL baseline container probes (requires Docker; loads docs/sql/ DDL directly)
 JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=MySqlBaselineProbeContainerTest
 JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=PostgresBaselineProbeContainerTest
 ```
 
-## 文档导航
+---
 
-**使用与运维**
-- [常见问题](docs/guides/faq.md) — 启动失败、`schedule` 与下单是否同回滚、活跃去重、监听幂等、Redis 掉线、到期积压与最终失败补偿
-- [使用手册](docs/guides/usage-guide.md) — 5 分钟接入、事务与活跃去重、19 项配置速查、改期/取消、DB 最新状态幂等复核、最终失败通知外移与丢弃语义、C1 字段/键演进红线、公开签名
-- [运维排障手册](docs/guides/operations-guide.md) — 建表权限、容量/洪峰/Redis/HikariCP/cleanup 调优、Redis 灰度降级、`status=4` 人工复核与补偿、积压应急、启动快失败排查
-- [观测资产包](docs/guides/observability/README.md) — 可选 Micrometer 指标语义、Prometheus 告警规则、Grafana 面板、[MySQL](docs/guides/observability/mysql-readonly-queries.sql) / [PostgreSQL](docs/guides/observability/postgresql-readonly-queries.sql) 只读运维 SQL
+## Documentation
 
-**接入与契约**
-- [GLOSSARY.md](GLOSSARY.md) — 领域术语表与统一语言
-- [Java API 契约](docs/reviews/2026-12-23-java-api.md) — `DeferXScheduler`、结果类型与禁用语义
-- [V1 配置清单](docs/reviews/2026-12-23-v1-configuration.md) — 19 项配置、默认值与多副本约束
-- [双库 DDL 说明](docs/sql/2026-12-23-deferx-schema.md) · [MySQL](docs/sql/deferx-mysql.sql) · [PostgreSQL](docs/sql/deferx-postgresql.sql)
-- [首个应用接入清单](docs/reviews/2026-12-23-first-app-checklist.md) · [失败处置与补偿](docs/reviews/2026-12-23-v1-failure-operations.md)
+*(Most linked deep-dive documents below are currently in Chinese.)*
 
-**架构与规格**
-- [ADR 决策目录](docs/adr/) — 重点：[业务标识与重试演进 (ADR-0018)](docs/adr/0018-event-key-and-retry-evolution.md)、[指标桥接与失败通知回调 (ADR-0019)](docs/adr/0019-observability-bridge-and-failure-notifier.md)、[Redis 隔离与原生加速 SPI (ADR-0021)](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)
-- [V1 整体规格](docs/specs/2026-12-23-deferx-v1.md) · [Worker 实现与验收规格](docs/specs/2026-12-23-deferx-v1-worker.md)
-- [V1 技术设计总览（叙事）](docs/2026-12-22-v1-design.md)
+**Guides & Operations**
+- [FAQ](docs/guides/faq.md) — Startup failures, transaction rollback, deduplication, listener idempotency, Redis outages, backlog, and failure compensation
+- [Usage Guide](docs/guides/usage-guide.md) — Setup, transactions & deduplication, 19 properties, reschedule/cancel, idempotent DB checks, async failure notifications, schema evolution guardrails, and public signatures
+- [Operations Guide](docs/guides/operations-guide.md) — DDL permissions, capacity/burst/HikariCP/cleanup tuning, Redis canary fallback, `status=4` manual review & compensation, backlog response, and startup fail-fast troubleshooting
+- [Observability Pack](docs/guides/observability/README.md) — Micrometer metrics, Prometheus alert rules, Grafana dashboard, and read-only SQL for [MySQL](docs/guides/observability/mysql-readonly-queries.sql) / [PostgreSQL](docs/guides/observability/postgresql-readonly-queries.sql)
 
-**验收与变更**
-- [V1 整体验收报告 (#16)](docs/reviews/2026-12-25-issue16-v1-acceptance.md) — 全轮次实测矩阵与 `NOT VERIFIED` 边界
-- [Redis 故障核验记录](docs/reviews/2026-12-24-redis-failure-verification.md) · [评审与核验记录目录](docs/reviews/)
+**Contracts & Integration**
+- [GLOSSARY.md](GLOSSARY.md) — Domain glossary and ubiquitous language
+- [Java API Contract](docs/reviews/2026-12-23-java-api.md) — `DeferXScheduler`, result types, and disabled semantics
+- [V1 Configuration Reference](docs/reviews/2026-12-23-v1-configuration.md) — All 19 properties, defaults, and multi-replica constraints
+- [Dual-DB DDL Contract](docs/sql/2026-12-23-deferx-schema.md) · [MySQL DDL](docs/sql/deferx-mysql.sql) · [PostgreSQL DDL](docs/sql/deferx-postgresql.sql)
+- [First App Integration Checklist](docs/reviews/2026-12-23-first-app-checklist.md) · [Failure Operations & Compensation](docs/reviews/2026-12-23-v1-failure-operations.md)
+
+**Architecture & Specifications**
+- [ADR Index](docs/adr/) — Highlights: [Event Key & Retry Evolution (ADR-0018)](docs/adr/0018-event-key-and-retry-evolution.md), [Metrics Bridge & Failure Notifier (ADR-0019)](docs/adr/0019-observability-bridge-and-failure-notifier.md), [Redis Isolation & Native Accelerator SPI (ADR-0021)](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md)
+- [V1 Overall Specification](docs/specs/2026-12-23-deferx-v1.md) · [Worker Specification](docs/specs/2026-12-23-deferx-v1-worker.md)
+- [V1 Design Narrative](docs/2026-12-22-v1-design.md) *(narrative only, not a contract)*
+
+**Verification & Releases**
+- [V1 Acceptance Report (#16)](docs/reviews/2026-12-25-issue16-v1-acceptance.md) — Full verified test matrix and `NOT VERIFIED` boundaries
+- [Redis Failure Verification](docs/reviews/2026-12-24-redis-failure-verification.md) · [All Reviews & Verification Records](docs/reviews/)
 - [CHANGELOG.md](CHANGELOG.md)
 
-## 许可证
+---
 
-DeferX 当前版本采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)，标识为 `LicenseRef-MITNC-1.1`，版权署名为 `Copyright (c) 2026 CodingOX`。这是源码可用（source-available）许可证，不是 OSI 认可的开源许可证。
+## License
 
-此前已按 [Apache-2.0](https://github.com/CodingOX/deferx/blob/ad8e0473b21693d1bce123322e4b2885e2dc8ab8/LICENSE) 公开的修订，仍可依据当时的许可条款使用。
+The current version of DeferX is licensed under the [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`), `Copyright (c) 2026 CodingOX`. This is a **source-available** license, not an OSI-approved open-source license.
+
+Earlier revisions published under [Apache-2.0](https://github.com/CodingOX/deferx/blob/ad8e0473b21693d1bce123322e4b2885e2dc8ab8/LICENSE) remain usable under their original Apache-2.0 terms.
