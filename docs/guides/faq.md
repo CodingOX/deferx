@@ -1,12 +1,14 @@
 # DeferX 常见问题
 
-适用版本：`0.1.0-SNAPSHOT`。首次接入可先看 [5 分钟快速入门](../../README.md#5-分钟快速接入) 或 [订单超时关单示例](../../examples/order-timeout-demo/README.md#前置步骤)。
+适用版本：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）。首次接入可先看 [5 分钟快速入门](../../README.md#5-分钟快速接入) 或 [订单超时关单示例](../../examples/order-timeout-demo/README.md#前置步骤)。
 
 - [应用启动失败，先查什么？](#应用启动失败先查什么)
+- [`schedule()` 失败会不会让下单失败？](#schedule-失败会不会让下单失败)
 - [为什么 `schedule()` 返回 `AlreadyExists`？](#为什么-schedule-返回-alreadyexists)
 - [为什么监听器可能重复执行？](#为什么监听器可能重复执行)
 - [Redis 掉线后任务还会执行吗？](#redis-掉线后任务还会执行吗)
 - [任务到期了，为什么还没执行？](#任务到期了为什么还没执行)
+- [安排任务时必须用哪个时区？](#安排任务时必须用哪个时区)
 - [最终失败后怎么补偿？](#最终失败后怎么补偿)
 
 ## 应用启动失败，先查什么？
@@ -18,6 +20,28 @@
 - 校验 `deferx_task` 失败：核对应用实际连接的库和 schema，按迁移流程执行对应的 [MySQL](../sql/deferx-mysql.sql) 或 [PostgreSQL](../sql/deferx-postgresql.sql) 建表脚本。
 
 详见[按报错关键字排查](operations-guide.md#7-启动快失败排查)。
+
+## `schedule()` 失败会不会让下单失败？
+
+取决于失败发生在哪一层。延迟任务行是和订单同事务提交的**意图**；Worker 与 Redis 才是提交之后的外系统。
+
+**会挡住下单（整笔回滚）**
+
+- 外层已有同源本地事务，且 `schedule()` 抛出数据库 / 连接 / 锁 / 事件序列化等异常。
+- 意图没写上，不允许订单单独成功。这是刻意设计，不是事务提交后再发消息。
+
+**不会挡住下单**
+
+- 返回 `AlreadyExists`：同事件类型 + 同业务标识已有活跃任务；不覆盖、不把外层事务标为 rollback-only。
+- Redis 索引同步失败：任务已在 DB 提交，只打 WARN，靠数据库扫描兜底。
+- Worker 后来领取失败、监听抛错、重试耗尽：订单早已提交，只影响这条任务。
+
+**需要你自己保证绑在一起的**
+
+- 业务写入和 `schedule()` 必须在可代理的同一 `@Transactional` 里。Java 自调用或 Kotlin `final` 会拆开事务：这时 `schedule` 失败**不会**自动回滚你已经另开事务提交掉的订单。
+- 没有外层事务时，Starter 自开短事务提交任务；它管不到你别的事务里已经提交的业务行。
+
+详见[README 可靠性分界](../../README.md#适用场景与边界不做什么)与[事务与活跃去重](usage-guide.md#2-事务与活跃去重)。
 
 ## 为什么 `schedule()` 返回 `AlreadyExists`？
 
@@ -51,6 +75,14 @@
 - `status=1`：任务已被领取，检查监听耗时和 `lease_until`。租约过期后由恢复循环处理，不要手工改回待执行。
 
 详见[积压识别与处置顺序](operations-guide.md#5-积压应急)。
+
+## 安排任务时必须用哪个时区？
+
+不必、也不能传时区。`schedule` / `reschedule` 的绝对时间是 `Instant`（UTC 时间线）；`Duration` 相对延迟从调用时读到的数据库 UTC 时间起算。用户界面上的本地墙钟由业务侧自己转成 `Instant` 再传入。
+
+MySQL 列是无时区 `DATETIME(3)`，Starter 按 UTC 毫秒写入，不要依赖会话 `time_zone`，也不要用 `TIMESTAMP`。PostgreSQL 是 `TIMESTAMPTZ(3)`，排查前先 `SET TIME ZONE 'UTC'`。
+
+详见[使用手册 · 时间口径](usage-guide.md#11-时间口径)。
 
 ## 最终失败后怎么补偿？
 

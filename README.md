@@ -2,9 +2,9 @@
 
 DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 Starter：以数据库为唯一任务真相源，在同一应用内完成任务创建与消费，支持多实例无中心调度；Redis 为可选的低延迟唤醒组件，不可用时自动退回 DB 兜底。
 
-- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)。当前正式版 `0.2.0` 发布至 Maven Central 后即可使用（`main` 分支源码仍为 `0.1.0-SNAPSHOT`；此前正式版为 `0.1.0` / 候选版 `0.1.0-RC1`）。
+- **快速入门**：[5 分钟接入](#5-分钟快速接入) · [跑通订单超时关单示例（需 Docker）](examples/order-timeout-demo/README.md#前置步骤)。当前正式版 `0.2.0` 已发布到 [Maven Central](https://repo1.maven.org/maven2/io/github/codingox/deferx-spring-boot-starter/0.2.0/)（[GitHub Release](https://github.com/CodingOX/deferx/releases/tag/v0.2.0)）；`main` 源码仍为 `0.1.0-SNAPSHOT`。此前正式版为 `0.1.0`，候选版为 `0.1.0-RC1`。
 - **进阶配置**：[启用 Redis 并验证降级](docs/guides/operations-guide.md#3-redis-灰度降级与恢复) · [调整并发与连接池](docs/guides/operations-guide.md#2-容量与选型实测边界) · [19 项配置速查](docs/guides/usage-guide.md#3-19-项配置逐项速查)
-- **[常见问题](docs/guides/faq.md)**：[为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
+- **[常见问题](docs/guides/faq.md)**：[`schedule` 失败会挡下单吗？](docs/guides/faq.md#schedule-失败会不会让下单失败) · [为什么会重复执行？](docs/guides/faq.md#为什么监听器可能重复执行) · [Redis 掉线怎么办？](docs/guides/faq.md#redis-掉线后任务还会执行吗) · [到期没跑怎么查？](docs/guides/faq.md#任务到期了为什么还没执行) · [最终失败怎么补偿？](docs/guides/faq.md#最终失败后怎么补偿)
 
 > [!NOTE]
 > 核心能力已在 MySQL 5.7/8.0、PostgreSQL 15 与单机 Redis 6.2 完成验收，完整验证范围与 `NOT VERIFIED` 边界见 [V1 验收报告](docs/reviews/2026-12-25-issue16-v1-acceptance.md)。
@@ -15,7 +15,7 @@ DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 
 - **仅对活跃任务去重**：标记 `@DeferXKey` 后，同一「事件类型 + 业务标识」至多存在一条活跃任务；进入终态（成功 / 取消 / 最终失败）后标识自动释放，可再次创建。
 - **双库一致契约，无中心调度**：基于 MySQL 与 PostgreSQL 的共同能力实现（单表 `deferx_task`），不引入 Leader、`SKIP LOCKED` 或额外待执行队列；全实例平等参与领取、续租与过期恢复。
 - **有界重试与租约保护**：支持全局与监听级重试策略（`maxAttempts` 创建时固定，退避按裁决副本计算）；显式抛出 `NonRetryableDeferXException` 直接进入最终失败；关停不提前释放已领取任务的执行权。
-- **可选 Redis 低延迟唤醒**：默认关闭纯 DB 运行；显式启用 `deferx.redis.enabled=true` 后，Redis 仅传递唤醒信号，不承载业务载荷与可靠性语义。已验证 Lettuce 与 Redisson（检测到 `RedissonConnectionFactory` 时唤醒订阅自动走原生 `RTopic`，对接入方透明且不新增依赖/配置）。
+- **可选 Redis 低延迟唤醒**：默认关闭纯 DB 运行；显式启用 `deferx.redis.enabled=true` 后，Redis 仅传递唤醒信号，不承载业务载荷与可靠性语义。已验证 Lettuce 与 Redisson（检测到 `RedissonConnectionFactory` 时唤醒订阅自动走原生 `RTopic`，对接入方透明且不新增依赖/配置）。`0.2.0` 起另支持 [ADR-0021](docs/adr/0021-redis-isolation-and-native-accelerator-spi.md) 三档加速（原生 Accelerator / 独立连接 Provider / 默认工厂）；无 Spring Data Redis 的示范见 [redisun](examples/redisun-accelerator-demo/)。
 - **可选观测桥接与最终失败通知 SPI**：存在 Micrometer `MeterRegistry` 时自动桥接低基数指标；支持注册 `DeferXTerminalFailureNotifier` 获取终态提交后的脱敏回调。
 
 ## 适用场景与边界（不做什么）
@@ -24,9 +24,21 @@ DeferX 是一个基于 Spring Boot 3 与关系型数据库的延迟任务调度 
 
 **适合**：订单超时关单、延迟通知/重试回调、定时核销/状态复核等与业务写入同事务、需多实例高可用且可幂等重试的短时延迟任务。
 
+**可靠性分界（意图不丢）**：延迟任务行是和业务写入同生共死的意图，不是提交后再投的消息。`schedule()` 加入同一本地事务：意图没写上，业务行也不该单独成功。Worker 与 Redis 是提交之后的外系统——可以慢、可以重试，不能把已提交的业务撤掉。
+
+| 发生了什么 | 已提交的业务会被回滚吗 |
+| --- | --- |
+| DB 连接 / 锁 / 序列化失败 | **会**（创建期异常，外层事务回滚） |
+| 同键已有活跃任务 | **不会**（返回 `AlreadyExists`） |
+| Redis 索引同步失败 | **不会**（DB 已提交，扫描兜底） |
+| Worker 领取或监听失败 | **不会**（只重试或最终失败该任务） |
+
+分支细则见 [FAQ：`schedule()` 失败会不会让下单失败](docs/guides/faq.md#schedule-失败会不会让下单失败)。
+
 **明确不做**：
 - **不自动建表**：Starter 不托管 DDL 迁移，接入方需自行执行权威建表脚本。
 - **不跨应用共享队列 / 不作通用 MQ**：同一事件的生产与消费须位于同一应用。
+- **不是高吞吐队列**：创建与业务同库多写一行，领取靠行锁、无 `SKIP LOCKED`。适合订单关单这类中小流量、可幂等的短时延迟；不适合替代 MQ/流处理，也不适合把同秒万级以上洪峰当常规。数字与劝退见[容量与选型](docs/guides/operations-guide.md#2-容量与选型实测边界)。
 - **不提供物理死信队列或一键重放**：最终失败保留在 `deferx_task`（`status=4`），支持 `failed-retention=never` 永久保留；告警路由与业务补偿由接入方负责。
 - **不承诺 Notification 必达**：`DeferXTerminalFailureNotifier` 为同步调用的 at-most-once 尽力通知；精确账本以 DB `status=4` 为准。
 - **不支持 Cron 表达式或精确毫秒级 SLA**：面向延迟任务调度，具体时延受扫描周期、数据库负载与连接池余量影响。
@@ -102,6 +114,8 @@ public class OrderService {
     }
 }
 ```
+
+指定绝对时刻请传 `java.time.Instant`（UTC 时间线）。界面上的本地墙钟须先转成 `Instant`，不要把 MySQL 会话时区或业务表 `TIMESTAMP` 直接拿来比。细则见[使用手册 · 时间口径](docs/guides/usage-guide.md#11-时间口径)。
 
 ### 5. 编写幂等监听（复核 DB 最新状态）
 
@@ -216,7 +230,7 @@ JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl def
 ## 文档导航
 
 **使用与运维**
-- [常见问题](docs/guides/faq.md) — 启动失败、活跃去重、监听幂等、Redis 掉线、到期积压与最终失败补偿
+- [常见问题](docs/guides/faq.md) — 启动失败、`schedule` 与下单是否同回滚、活跃去重、监听幂等、Redis 掉线、到期积压与最终失败补偿
 - [使用手册](docs/guides/usage-guide.md) — 5 分钟接入、事务与活跃去重、19 项配置速查、改期/取消、DB 最新状态幂等复核、最终失败通知外移与丢弃语义、C1 字段/键演进红线、公开签名
 - [运维排障手册](docs/guides/operations-guide.md) — 建表权限、容量/洪峰/Redis/HikariCP/cleanup 调优、Redis 灰度降级、`status=4` 人工复核与补偿、积压应急、启动快失败排查
 - [观测资产包](docs/guides/observability/README.md) — 可选 Micrometer 指标语义、Prometheus 告警规则、Grafana 面板、[MySQL](docs/guides/observability/mysql-readonly-queries.sql) / [PostgreSQL](docs/guides/observability/postgresql-readonly-queries.sql) 只读运维 SQL

@@ -1,7 +1,8 @@
 # DeferX 使用手册
 
-- **文档日期**：2026-12-26
-- **适用版本**：`0.1.0-SNAPSHOT`（代码基线 `6c41ef81a25391ff8e4e8e2d1b24750385bf2b57`）
+- **文档日期**：2026-12-30
+- **适用版本**：`0.2.0`（Maven Central；`main` 源码仍为 `0.1.0-SNAPSHOT`）
+- **代码基线**：`245378433202bdb1b2cabdbc472119547828cfe6`（tag `v0.2.0`）
 - **定位**：面向接入方研发的使用说明。术语以 [GLOSSARY.md](../../GLOSSARY.md) 为准；行为与契约以 [ADR 目录](../adr/)、[V1 规格](../specs/2026-12-23-deferx-v1.md)、[Worker 规格](../specs/2026-12-23-deferx-v1-worker.md) 和双库 [权威 DDL](../sql/2026-12-23-deferx-schema.md) 为准，本文不新增或改写契约。
 - **配套文档**：[运维排障手册](operations-guide.md) · [观测资产包](observability/README.md) · [仓库 README](../../README.md)
 
@@ -22,7 +23,7 @@
 <dependency>
     <groupId>io.github.codingox</groupId>
     <artifactId>deferx-spring-boot-starter</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -73,7 +74,7 @@ public class OrderService {
 }
 ```
 
-四个 `schedule` 重载见[第 8 节](#8-公开-api-速查源码核验)；相对延迟从**调用时取得的数据库时间**起算，不从提交时间起算。
+四个 `schedule` 重载见[第 8 节](#8-公开-api-速查源码核验)；相对延迟从**调用时取得的数据库时间**起算，不从提交时间起算。绝对时间口径见[1.1 时间口径](#11-时间口径)。
 
 **步骤 4：编写同步幂等监听**
 
@@ -138,6 +139,26 @@ public class DeferXNotifierConfig {
 - 启动时 Starter 会探测方言、校验 `deferx_task` 表与列（只读 `WHERE 1 = 0`），并扫描单个应用内每个事件类型的唯一监听方法。
 - 任意配置/监听/表结构/依赖错误都会**启动失败**而不是静默降级，排障关键字见《运维排障手册》[启动快失败排查](operations-guide.md#7-启动快失败排查)。典型错误：`deferx.enabled=true` 但缺少 JDBC 依赖、无/多个 DataSource、非绑定同源事务管理器、表缺失、`deferx.redis.enabled=true` 但缺少 Redis 工厂或无法确定前缀。
 - 完整可运行示范工程：[examples/order-timeout-demo/](../../examples/order-timeout-demo/)；无 Spring Data Redis 的加速示范：[examples/redisun-accelerator-demo/](../../examples/redisun-accelerator-demo/)。
+
+### 1.1 时间口径
+
+DeferX 没有时区参数。绝对时间一律是 `java.time.Instant`（UTC 时间线）；相对延迟 `Duration` 从**调用时读到的数据库 UTC 时间**起算，不是 JVM 本地时钟，也不是事务提交时刻。
+
+接入方若收集的是用户本地墙钟（例如 `Asia/Shanghai` 的 18:00），必须在调用 `schedule` / `reschedule` 之前自己转成 `Instant`：
+
+```java
+Instant scheduledAt = localDateTime.atZone(ZoneId.of("Asia/Shanghai")).toInstant();
+deferXScheduler.schedule(event, scheduledAt);
+```
+
+公开契约窗口为 `[1000-01-01T00:00:00Z, 9999-12-31T23:59:59Z]`，向上对齐到 UTC 毫秒；负 `Duration` 直接拒绝。到期与租约由**数据库时间**裁决：MySQL 用 `UTC_TIMESTAMP(3)`，PostgreSQL 用 `clock_timestamp()` 截到毫秒。
+
+| 库 | 列类型 | 写入约定 |
+| --- | --- | --- |
+| MySQL | `DATETIME(3)` | 无时区。Starter 按 UTC 毫秒绑定字面量，不走会话 `time_zone`。不要改用 `TIMESTAMP`：它会按会话时区换算，且 MySQL 5.7 卡在 2038，盖不住上述窗口 |
+| PostgreSQL | `TIMESTAMPTZ(3)` | 绑 `OffsetDateTime` + `ZoneOffset.UTC` |
+
+查表时把 MySQL 看到的数字当 UTC 墙钟读；PostgreSQL 显示会跟会话时区走，核对请先 `SET TIME ZONE 'UTC'`。业务表若自己用了 `TIMESTAMP` 或无时区墙钟，比较前先转成 `Instant`，不要直接跟 `deferx_task.execute_at` 比。
 
 ## 2. 事务与活跃去重
 
@@ -231,7 +252,7 @@ public class DeferXNotifierConfig {
 | `cancel(Class<?> eventType, Object key)` | 按键定位当前活跃任务 | 同上 |
 | `find(UUID taskId)` / `find(Class<?> eventType, Object key)` | 只读查询 | `Optional<DeferXSnapshot>`，只返回活跃快照 |
 
-- **`reschedule` 只接收绝对时间**（`Instant`），避免相对请求把截止时间越推越迟；只更新计划时间，**不改写事件载荷、业务标识、备注，也不重置已消耗次数**。
+- **`reschedule` 只接收绝对时间**（`Instant`），避免相对请求把截止时间越推越迟；只更新计划时间，**不改写事件载荷、业务标识、备注，也不重置已消耗次数**。时间口径见[1.1](#11-时间口径)。
 - 首次等待（未领取、`attempts=0`）：同步更新 `scheduled_at` 和 `execute_at`。
 - 退避等待（`attempts>0` 且 `status=0`）：只更新 `execute_at`，保留 `attempts` 与 `scheduled_at`。例如原计划 10:30、失败后退避至 10:40，改回 10:30 不是同值操作；改到 10:45 后快照仍为 `scheduledAt=10:30`、`executeAt=10:45`。
 - 目标时间向上对齐到 UTC 毫秒；对齐后若与当前 `execute_at` 相同，返回 `RESCHEDULED`（幂等成功）。
@@ -349,7 +370,7 @@ public void onOrderTimeout(OrderTimeoutEvent event, DeferXContext context) {
 
 ## 8. 公开 API 速查（源码核验）
 
-`deferx-core` 共 15 个公开契约：V1 原 11 个 + ADR-0019 新增 4 个（`DeferXTerminalFailureNotifier`、`DeferXTerminalFailureEvent`、`TerminalFailureCategory`、`TerminalFailureSubReason`）。以下签名与 2026-12-27 源码核对：
+`deferx-core` 共 15 个公开契约：V1 原 11 个 + ADR-0019 新增 4 个（`DeferXTerminalFailureNotifier`、`DeferXTerminalFailureEvent`、`TerminalFailureCategory`、`TerminalFailureSubReason`）。以下签名与 `v0.2.0`（`2453784`，2026-12-30）源码核对：
 
 ```java
 public interface DeferXScheduler {
