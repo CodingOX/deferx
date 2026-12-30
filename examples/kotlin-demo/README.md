@@ -73,42 +73,31 @@
 
 - 本机需要可用的 Docker 兼容容器引擎（`docker info` 成功），并能使用官方开源镜像 `mysql:8.0.45`、`postgres:15.20` 与 Testcontainers 1.21.4 默认公开 Ryuk 镜像 `testcontainers/ryuk:0.12.0`（本机无缓存时首次可从 Docker Hub / 公共镜像仓库拉取）。不需要也不得连接任何已有数据库；测试只用 Testcontainers 临时随机端口与独占临时容器。
 - 不要在无 Docker 的环境运行本样例的容器测试；它们不是 L1 内存测试。
-- 先在仓库根用 JDK 17 将当前 Starter 安装到本地 Maven 仓库（版本保持 `0.1.0-SNAPSHOT`）：
+- 在仓库根目录运行以下命令。先按本机环境切换到 JDK 17，用 `mvn -v` 确认 Maven 使用 Java 17，再把当前 Starter 安装到本地 Maven 仓库（版本保持 `0.1.0-SNAPSHOT`）。不指定 JDK 发行版或补丁版本。
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean install
+```sh
+mvn -B clean install
 ```
 
-> `$(/usr/libexec/java_home -v ...)` **仅 macOS 可用**。Linux、Windows 或其他环境请直接显式设置 `JAVA_HOME` 为本机 Temurin JDK 17.0.15（或 21.0.11）的安装目录，例如 `JAVA_HOME=/opt/temurin-17.0.15`，不要照搬 `java_home` 命令；以下矩阵命令保留 macOS 写法。
+> 本机同时做多工单隔离时，可为上述命令及下面的样例命令追加 `"-Dmaven.repo.local=<独立本地仓库目录>"`，避免与主工作树或其他执行的同版本 SNAPSHOT 制品互相覆盖。
 >
-> 本机同时做多工单隔离时，可为上述命令及下面的样例命令追加 `-Dmaven.repo.local=<独立本地仓库目录>`，避免与主工作树或其他执行的同版本 SNAPSHOT 制品互相覆盖。
->
-> 独立消费者可跳过仓根 `install`，直接 `-Ddeferx.version=0.2.0` 使用 Maven Central 制品。本仓源码矩阵默认仍用本地 `0.1.0-SNAPSHOT`。
+> 独立消费者可跳过仓根 `install`，在测试命令中追加 `"-Ddeferx.version=0.2.0"` 使用 Maven Central 制品。本仓源码矩阵默认仍用本地 `0.1.0-SNAPSHOT`。
 
-1. 默认组合：Temurin Java 17.0.15 + Spring Boot 3.0.13（MySQL 8.0.45 5 个 + PostgreSQL 15.20 5 个，共 10 个真实容器用例）：
+**JDK 17 + Spring Boot 3.0.13（默认）**：
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/kotlin-demo/pom.xml test \
-  -Ddeferx.repo.root="$(pwd)"
+```sh
+mvn -B -f examples/kotlin-demo/pom.xml test
 ```
 
-2. 兼容矩阵其余三格（同一份 Kotlin 测试源码，复用 JDK 17 编译的 Starter SNAPSHOT JAR，由样例 BOM 切换 Boot 版本；运行时均使用真实 Temurin）：
+**JDK 17 + Spring Boot 3.5.16**：
 
-```bash
-# Temurin Java 17.0.15 + Spring Boot 3.5.16
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/kotlin-demo/pom.xml test \
-  -Dspring-boot.version=3.5.16 -Ddeferx.repo.root="$(pwd)"
-
-# Temurin Java 21.0.11 + Spring Boot 3.0.13
-JAVA_HOME=$(/usr/libexec/java_home -v 21.0.11) mvn -B -f examples/kotlin-demo/pom.xml test \
-  -Dspring-boot.version=3.0.13 -Ddeferx.repo.root="$(pwd)"
-
-# Temurin Java 21.0.11 + Spring Boot 3.5.16
-JAVA_HOME=$(/usr/libexec/java_home -v 21.0.11) mvn -B -f examples/kotlin-demo/pom.xml test \
-  -Dspring-boot.version=3.5.16 -Ddeferx.repo.root="$(pwd)"
+```sh
+mvn -B -f examples/kotlin-demo/pom.xml test "-Dspring-boot.version=3.5.16"
 ```
 
-只跑单个用例/数据库可加 `-Dtest='MySql80KotlinDemoContainerTest#orderCommitDeliversExactKotlinEventPayload'`、`-Dtest='Postgres15KotlinDemoContainerTest'` 等 Surefire 选择器。
+验证 **JDK 21** 时，按本机环境切换 JDK，用 `mvn -v` 确认 Maven 使用 Java 21，再分别重跑上述两条测试命令。两组都复用 JDK 17 安装的 Starter，无需重新安装。
+
+只跑单个用例/数据库可加 `"-Dtest=MySql80KotlinDemoContainerTest#orderCommitDeliversExactKotlinEventPayload"`、`-Dtest=Postgres15KotlinDemoContainerTest` 等 Surefire 选择器。
 
 ## 实测结果（整改后最终矩阵）
 

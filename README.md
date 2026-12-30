@@ -277,22 +277,27 @@ Example prompts:
 
 ### Build & Verify Locally
 
-All core modules target Java 17 (`maven.compiler.release=17`):
+To build DeferX from source, use Maven with JDK 17. No specific JDK patch version is required. From the repository root, run `mvn -v` and check that Maven reports `Java version: 17.x`. If it reports another version, select JDK 17 using your usual environment setup.
 
-```bash
-# Compile and run fast L1 unit tests + architecture/metadata guardrails (excludes @Tag("container"))
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean test
+Compile and run the fast L1 tests and architecture/metadata checks (no Docker required):
 
-# Install to local ~/.m2 for testing with sample or business apps
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean install
-
-# Verify starter dependency tree (confirm zero unwanted transitive optional deps)
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B dependency:tree -pl deferx-spring-boot-starter -am
-
-# Run targeted MySQL / PostgreSQL baseline container probes (requires Docker; loads docs/sql/ DDL directly)
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=MySqlBaselineProbeContainerTest
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=PostgresBaselineProbeContainerTest
+```sh
+mvn -B clean test
 ```
+
+Optional:
+
+- **Use your local build in an example or another app:** `mvn -B clean install` installs the artifacts into your local Maven repository. Skip this if you're using a published release.
+- **Inspect the Starter dependency tree:** `mvn -B dependency:tree -pl deferx-spring-boot-starter -am`.
+
+**Run the MySQL and PostgreSQL baseline probes** (requires a running Docker environment; uses the DDL in `docs/sql/`):
+
+```sh
+mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am "-Dsurefire.failIfNoSpecifiedTests=false" -Dtest=MySqlBaselineProbeContainerTest
+mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am "-Dsurefire.failIfNoSpecifiedTests=false" -Dtest=PostgresBaselineProbeContainerTest
+```
+
+Check the Surefire output to make sure each named test class actually ran; a successful build alone can mean no tests matched.
 
 ---
 

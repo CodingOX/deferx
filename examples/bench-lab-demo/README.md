@@ -12,17 +12,21 @@
 
 ## 构建与打包
 
-前提：本地仓库 `~/.m2` 已安装当前版本的 `deferx-spring-boot-starter`。
+在仓库根目录运行以下命令。先按本机环境切换到 JDK 17，用 `mvn -v` 确认 Maven 使用 Java 17。不指定 JDK 发行版或补丁版本。若本地 Maven 仓库尚未安装当前版本的 Starter，先执行 `mvn -B clean install`。
 
-```bash
-# 仅构建打包（跳过容器测试）
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/bench-lab-demo/pom.xml clean package -DskipTests
+仅构建打包，不跑测试：
 
-# 含双库端到端容器测试（需本机 Docker）
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/bench-lab-demo/pom.xml clean package -Ddeferx.repo.root="$(pwd)"
+```sh
+mvn -B -f examples/bench-lab-demo/pom.xml clean package -DskipTests
 ```
 
-如需覆盖 Spring Boot 版本：追加 `-Dspring-boot.version=3.5.16`。
+打包并运行双库端到端容器测试（需要可用的 Docker 环境）：
+
+```sh
+mvn -B -f examples/bench-lab-demo/pom.xml clean package
+```
+
+如需覆盖 Spring Boot 版本：追加 `"-Dspring-boot.version=3.5.16"`。
 
 ## 启停命令（MySQL / PostgreSQL × 纯 DB / Redis）
 

@@ -273,22 +273,27 @@ public class DeferXNotifierConfig {
 
 ### 本地构建与验证
 
-核心模块统一使用 JDK 17 编译（`maven.compiler.release=17`）：
+从源码构建 DeferX 需要 Maven 和 JDK 17，不指定 JDK 补丁版本。在仓库根目录运行 `mvn -v`，确认 Maven 输出 `Java version: 17.x`。如果显示其他版本，按你当前环境的方式切换到 JDK 17。
 
-```bash
-# 编译并运行全仓 L1 快测与架构/配置元数据护栏（默认排除 container 标签）
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean test
+编译并运行 L1 快测及架构、配置元数据检查（无需 Docker）：
 
-# 本地安装至 ~/.m2 供业务工程或示范工程试用
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean install
-
-# 核验 Starter 聚合依赖树（确认无可选或禁用传递依赖）
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B dependency:tree -pl deferx-spring-boot-starter -am
-
-# 定向运行双库基础探针（需本机 Docker，直接加载 docs/sql/ 权威 DDL）
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=MySqlBaselineProbeContainerTest
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am -Dsurefire.failIfNoSpecifiedTests=false -Dtest=PostgresBaselineProbeContainerTest
+```sh
+mvn -B clean test
 ```
+
+按需执行：
+
+- **在示范工程或业务工程中使用本地构建产物**：`mvn -B clean install` 将产物安装到本地 Maven 仓库。使用已发布制品时可跳过。
+- **查看 Starter 依赖树**：`mvn -B dependency:tree -pl deferx-spring-boot-starter -am`。
+
+**运行 MySQL 和 PostgreSQL 基础探针**（需 Docker 已运行，直接使用 `docs/sql/` 的 DDL）：
+
+```sh
+mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am "-Dsurefire.failIfNoSpecifiedTests=false" -Dtest=MySqlBaselineProbeContainerTest
+mvn test -Pcontainer-test -pl deferx-spring-boot-autoconfigure -am "-Dsurefire.failIfNoSpecifiedTests=false" -Dtest=PostgresBaselineProbeContainerTest
+```
+
+查看 Surefire 输出，确认两个指定测试类确实执行。即使没匹配到测试，构建也可能显示成功。
 
 ---
 

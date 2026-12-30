@@ -4,19 +4,22 @@
 
 ## 前置步骤
 
-1. 本机 Docker 可用。
-2. 先在仓根把 Starter 装进本地仓库（JDK 17）：
+- 容器测试需要可用的 Docker 环境。
+- 按本机环境切换到 JDK 17，用 `mvn -v` 确认 Maven 使用 Java 17。不指定 JDK 发行版或补丁版本。
+- 权威 DDL 由测试按 `deferx.repo.root`（Surefire 默认指到仓根）加载，Starter 不自动建表。
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -DskipTests install
+在仓库根目录将 Starter 安装到本地 Maven 仓库：
+
+```sh
+mvn -B -DskipTests install
 ```
-
-3. 权威 DDL 由测试按 `-Ddeferx.repo.root`（Surefire 默认指到仓根）加载，Starter 不自动建表。
 
 ## 跑测试
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/redisun-accelerator-demo/pom.xml test
+仍在仓库根目录运行：
+
+```sh
+mvn -B -f examples/redisun-accelerator-demo/pom.xml test
 ```
 
 覆盖：

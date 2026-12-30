@@ -11,39 +11,29 @@
 
 ## 前置步骤
 
-先在仓库根目录用 JDK 17 将 Starter 安装到本地 Maven 仓库：
+在仓库根目录运行以下命令。先按本机环境切换到 JDK 17，用 `mvn -v` 确认 Maven 使用 Java 17，再将 Starter 安装到本地 Maven 仓库。不指定 JDK 发行版或补丁版本。
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B clean install
+```sh
+mvn -B clean install
 ```
 
 ## 运行命令
 
-1. Java 17 + Spring Boot 3.0.13（含 MySQL 5.7.44、MySQL 8.0.45、PostgreSQL 15 全量容器场景）：
+以下完整测试组合均包含容器测试，需要可用的 Docker 环境。
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/order-timeout-demo/pom.xml test \
-  -Dspring-boot.version=3.0.13 \
-  -Ddeferx.repo.root="$(pwd)"
+**JDK 17 + Spring Boot 3.0.13**（含 MySQL 5.7.44、MySQL 8.0.45、PostgreSQL 15 全量容器场景）：
+
+```sh
+mvn -B -f examples/order-timeout-demo/pom.xml test "-Dspring-boot.version=3.0.13"
 ```
 
-2. Java 17 + Spring Boot 3.5.16（排除 `mysql57`，因 Boot 3.5.x 管理 Connector/J 9.x）：
+**JDK 17 + Spring Boot 3.5.16**（排除 `mysql57`，因 Boot 3.5.x 管理 Connector/J 9.x）：
 
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 17.0.15) mvn -B -f examples/order-timeout-demo/pom.xml test \
-  -Dspring-boot.version=3.5.16 \
-  -DexcludedGroups=mysql57 \
-  -Ddeferx.repo.root="$(pwd)"
+```sh
+mvn -B -f examples/order-timeout-demo/pom.xml test "-Dspring-boot.version=3.5.16" -DexcludedGroups=mysql57
 ```
 
-3. Java 21 + Spring Boot 3.5.16（排除 `mysql57`，复用 JDK 17 编译的 Starter JAR）：
-
-```bash
-JAVA_HOME=$(/usr/libexec/java_home -v 21.0.11) mvn -B -f examples/order-timeout-demo/pom.xml test \
-  -Dspring-boot.version=3.5.16 \
-  -DexcludedGroups=mysql57 \
-  -Ddeferx.repo.root="$(pwd)"
-```
+验证 **JDK 21 + Spring Boot 3.5.16** 时，按本机环境切换 JDK，用 `mvn -v` 确认 Maven 使用 Java 21，再重跑上一条命令，复用 JDK 17 安装的 Starter。
 
 ## 覆盖场景
 
