@@ -7,7 +7,7 @@
 DeferX 解决的是**同应用、同库内的延迟任务**（订单超时关单、预约释放这类“到期后按最新业务状态裁决”）。下列情况应劝退，不要硬接：
 
 - 需要 Cron 表达式、自然日零点、跨应用投递或当通用消息队列
-- 业务监听无法做成幂等条件更新，又要求“绝不能执行两次”
+- 既不做 DB 最新状态校验、也不建业务侧防重机制（唯一键台账或原子占位），却要求“绝不能执行两次”
 - 要求最终失败通知 100% 必达（通知是 at-most-once，要对账 DB `status=4`）
 - 希望 Starter 自动建表，或滚动发布时动态改业务标识字段
 
@@ -79,7 +79,8 @@ JDBC 池用应用自己的 `spring.datasource.hikari.*`，不要发明 `deferx.d
 ### 事务代理
 
 - Java 自调用、Kotlin `final` 方法会绕过 `@Transactional`，业务行和任务行会不在一个事务里。Kotlin 类/方法用 `open`，或确认 `kotlin-spring`/all-open 已生效。
-- 业务入口必须经 Spring Bean 代理，不能 `new` 出来调。
+- 业务入口必须经 Spring Bean 代理，不能 `new` 出来调；外层 `@Transactional` 也不得经 `@Async` 或自建线程池异步调用 `schedule`/`reschedule`/`cancel`（切线程会脱离原事务）。
+- 老代码补齐 `@Transactional` 接入 DeferX 时，应摘掉调度调用链上的 `@Async`，并把同方法内的缓存清理、搜索索引同步、即时短信/推送等非事务外部副作用移至 `TransactionSynchronizationManager.afterCommit`，避免长事务占连或回滚污染。
 - 外层回滚后，业务行和 `deferx_task` 都应不存在这次写入。这是第一条要写的验证。
 
 ### AlreadyExists 不是任意 SQL 异常
@@ -88,16 +89,29 @@ JDBC 池用应用自己的 `spring.datasource.hikari.*`，不要发明 `deferx.d
 - 业务表自己的主键冲突、死锁、超时原样抛出，不要翻译成 `AlreadyExists`。
 - 示例里业务 `INSERT` 若先撞业务唯一约束，那是业务异常，不是 DeferX 结果。
 
-### 监听幂等
+### 监听幂等与事务边界
 
+- **监听执行期间框架不持 DB 连接**：DeferX 的领取与回写是独立短事务，调用 `@DeferXListener` 前领取事务已提交。纯 DB 状态流转监听可按需加 `@Transactional`；**含外部 HTTP/短信/推送 IO 的监听严禁在方法级加 `@Transactional`**（发外部请求期间占 0 条 DB 连接，仅占 Worker 执行槽与每 `renew-interval` 的毫秒级续租短事务），局部 DB 写操作单独下沉为短事务。
 - 租约过期、崩溃接管、重试都会再次进入监听；旧线程失权后也可能还在跑。
 - 同任务重试用 `context.taskId()`；跨任务（终态后新建）用业务操作标识或原子状态条件。
 - `claimToken` 每轮领取都变，不能当幂等键。
 - 载荷是创建时快照。改期**不改载荷**。截止时间以业务表当前值为准，不要读 `event.expiresAt()` 来决定放不放。
 
+#### 短信、推送等外部副作用：可选 Redis 限时防重
+
+业务优先避免重复触达、能接受偶发漏发时，推荐在监听中用 Redis 原子占位。它独立于 `deferx.redis.enabled`，不需要开启框架唤醒加速。**占位和发送不是同一个原子操作，不能保证恰好一次。**
+
+1. **发送前**执行 `SET <应用>:<环境>:dfx:dedup:<业务操作标识>:<渠道> <本次随机令牌> NX EX <秒数>`。同一次通知的重试复用键，不同提醒轮次、收件人和渠道分别占位。TTL 从占位时算，覆盖预计执行、重试和接管窗口；键过期或丢失后仍可能重发。
+2. **未抢到**只说明键已存在。前一次可能还在发送，也可能占位后就崩溃了。直接正常返回会结束本次任务，只有允许漏发时才这样跳过。Redis 请求异常不能当成命中。
+3. **发送成功**保留键至过期。仅在确认未发出且需要重试时，原子比对令牌并删除自己的占位（例如用 Lua），再抛出异常触发重试。不要无条件 `DEL`，否则旧线程可能删掉新执行者的占位。
+4. **超时或结果不明**不要直接释放重发；按业务操作标识查下游结果或对账。若既不能漏发也不能重复，优先选支持幂等键的下游，配合持久化业务台账跟踪确认与补偿，不能只靠 Redis。
+
+验证时模拟占位后崩溃、下游已受理但响应超时、旧线程在键过期重占后释放，分别检查漏发处理、重复触达和新占位是否保留。
+
 ### 改期 / 取消
 
 - `reschedule` 只收绝对 `Instant`，只改时间，不改载荷、键、备注，不重置次数。
+- **从覆盖式延时队列迁移（如 Redis 延时队列）**：旧队列“重复投递 = 覆盖”或“先删后加”的习惯不能直接映射成 `schedule`（命中活跃键返回 `AlreadyExists` 且不覆盖）。改期/提前触发入口应优先调用 `reschedule`，仅在返回 `NOT_FOUND` 或 `ALREADY_FINISHED` 时再补 `schedule`；不要机械地先 `cancel` 再 `schedule`。
 - `ALREADY_CLAIMED`：正在处理，不能承诺延期成功；监听仍按 DB 最新状态裁决。
 - `ALREADY_FINISHED` / `NOT_FOUND` 要有业务分支，不要当成成功。
 - 更新业务截止时间与 `reschedule` 放进同一事务；非 `RESCHEDULED` 时显式决定回滚还是改由业务处理。
@@ -105,7 +119,8 @@ JDBC 池用应用自己的 `spring.datasource.hikari.*`，不要发明 `deferx.d
 ### 时间口径
 
 - 相对延迟从**调用时读到的 DB 时间**起算，不是提交时间。外层事务很长时，计划时间不会跟着提交点后移。
-- 业务截止时间列若用无时区类型，会话时区须与写入口径一致（推荐连接初始化设 UTC：MySQL `SET time_zone = '+00:00'`，PostgreSQL `SET TIME ZONE 'UTC'`）。只改 JVM 时区不够。
+- 交给 DeferX 的绝对时刻是 `Instant`（时间线上的一个点）。业务墙钟只在调用处显式按固定业务 `ZoneId`（如 `ZoneId.of("Asia/Shanghai")`）转一次，**禁止隐式依赖 `ZoneId.systemDefault()`**（避免本地东八区通过、UTC 的 CI Runner 或容器偏移），不要为此改业务表时区。
+- 业务截止列沿用现有口径。无时区列的会话时区必须和写入同一口钟（东八区就继续东八区）；只改 JVM 时区不够。不要为了接入把整库改成 UTC。
 - 任务表：MySQL 是 UTC `DATETIME(3)`；PostgreSQL 是 `TIMESTAMPTZ(3)`。不要和业务表的无时区列混为一谈。
 
 ### 事件契约（C1）
@@ -138,7 +153,8 @@ JDBC 池用应用自己的 `spring.datasource.hikari.*`，不要发明 `deferx.d
 4. 先改期再到期 → 监听按业务表**新**截止时间裁决，不按旧载荷提前释放。
 5. `ALREADY_CLAIMED` / `NOT_FOUND` 有明确处理，没有把失败当成功提交。
 6. 连接会话非 UTC 时，到期前后的条件更新仍然正确（若业务列是无时区类型）。
-7. 若启用通知：队列饱和不阻塞 Worker 线程；丢弃可数；保留期内能按 `status=4` 对账。
+7. **L1 事件编解码契约快测（Kotlin 工程必做）**：用不注册 `KotlinModule`、仅注册 `JavaTimeModule` 且开启 `FAIL_ON_NULL_FOR_PRIMITIVES` 的独立 `ObjectMapper` 校验全部 `@DeferXType` 事件往返与唯一 `@field:DeferXKey`，在单测阶段直接拦截漏写 `@JsonCreator` / `@param:JsonProperty` 的失误。
+8. 若启用通知：队列饱和不阻塞 Worker 线程；丢弃可数；保留期内能按 `status=4` 对账。
 
 流量、连接池、清理预算必须用目标环境和真实监听器测，本 Skill 里的压测数字只是审查对照，不是 SLA。
 
